@@ -127,9 +127,10 @@ static const Chrome CHROME_SMALL = {
 // The large Clawd over the medium cards; the clock (Tiempos 44), the battery
 // (36 px) and the status line (mono 24) between the large and small headers'.
 // The clock and battery sit against the top edge, as in the small header, the
-// battery centred on the clock's digits; the clock centred on the panel.
+// battery centred on the clock's digits; the clock centred on the panel, 1 px
+// right so the 12-hour clock's widest time fits in Tiempos 34 (154 px).
 static const Chrome CHROME_MEDIUM = {
-    .margin = 8, .logo_y = 20, .title_y = 4, .batt_y = 7, .title_nudge = 0,
+    .margin = 8, .logo_y = 20, .title_y = 4, .batt_y = 7, .title_nudge = 1,
     .small_icons = false, .batt = LAYOUT_BATT_W_MID, .title_font = 1,
     .title_first = &font_tiempos_44,
     .status_font = &font_mono_24, .status_inset = 15, .band_min = 12, .band_max = 16,

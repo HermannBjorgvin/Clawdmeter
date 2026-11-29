@@ -264,8 +264,9 @@ static void test_medium_320x480(void) {
     TEST_ASSERT_FALSE(L.small_icons);
     TEST_ASSERT_EQUAL_INT16(LAYOUT_BATT_W_MID, L.batt_w);
     TEST_ASSERT_EQUAL_INT16(276, L.batt_x);     TEST_ASSERT_EQUAL_INT16(7, L.batt_y);
-    TEST_ASSERT_EQUAL_INT16(4, L.title_y[0]);   TEST_ASSERT_EQUAL_INT16(160, L.title_cx);
+    TEST_ASSERT_EQUAL_INT16(4, L.title_y[0]);   TEST_ASSERT_EQUAL_INT16(161, L.title_cx);
     TEST_ASSERT_EQUAL_PTR(&font_tiempos_44, L.title_font[0]);
+    TEST_ASSERT_EQUAL_PTR(&font_tiempos_34, L.title_font[1]);   // 12-hour clock: one size down
     TEST_ASSERT_EQUAL_PTR(&font_styrene_32, L.pct_font);
     TEST_ASSERT_EQUAL_PTR(&font_tiempos_34, L.ent_pct_font);
     TEST_ASSERT_EQUAL_PTR(&font_styrene_18, L.pill_font);
