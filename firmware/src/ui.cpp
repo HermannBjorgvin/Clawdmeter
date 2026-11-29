@@ -24,7 +24,8 @@ static Layout L = {};
 
 static_assert(LAYOUT_LOGO_SLOT == LOGO_HEIGHT && LAYOUT_LOGO_SLOT_SMALL == LOGO_SMALL_HEIGHT, "logo slot");
 static_assert(LAYOUT_LOGO_W == CLAWD_STILL_W && LAYOUT_LOGO_W_SMALL == CLAWD_STILL_SMALL_W, "corner Clawd");
-static_assert(LAYOUT_BATT_W == ICON_BATTERY_W && LAYOUT_BATT_W_SMALL == ICON_BATTERY_SMALL_W, "battery icon");
+static_assert(LAYOUT_BATT_W == ICON_BATTERY_W && LAYOUT_BATT_W_MID == ICON_BATTERY_MID_W
+              && LAYOUT_BATT_W_SMALL == ICON_BATTERY_SMALL_W, "battery icon");
 
 // Anthropic brand palette — design tokens live in theme.h
 #include "theme.h"
@@ -421,7 +422,16 @@ static lv_obj_t* make_pill(lv_obj_t* parent, const char* text) {
 }
 
 static void init_battery_icons(void) {
-    if (L.small_icons) {
+    if (L.batt_w == LAYOUT_BATT_W_MID) {
+        init_icon_dsc_rgb565a8(&battery_dscs[0], ICON_BATTERY_MID_W, ICON_BATTERY_MID_H, icon_battery_mid_data);
+        init_icon_dsc_rgb565a8(&battery_dscs[1], ICON_BATTERY_LOW_MID_W, ICON_BATTERY_LOW_MID_H, icon_battery_low_mid_data);
+        init_icon_dsc_rgb565a8(&battery_dscs[2], ICON_BATTERY_MEDIUM_MID_W, ICON_BATTERY_MEDIUM_MID_H, icon_battery_medium_mid_data);
+        init_icon_dsc_rgb565a8(&battery_dscs[3], ICON_BATTERY_FULL_MID_W, ICON_BATTERY_FULL_MID_H, icon_battery_full_mid_data);
+        init_icon_dsc_rgb565a8(&battery_dscs[4], ICON_BATTERY_CHARGING_MID_W, ICON_BATTERY_CHARGING_MID_H, icon_battery_charging_mid_data);
+        init_icon_dsc_rgb565a8(&battery_dscs[5], ICON_PLUG_ZAP_MID_W, ICON_PLUG_ZAP_MID_H, icon_plug_zap_mid_data);
+        return;
+    }
+    if (L.batt_w == LAYOUT_BATT_W_SMALL) {
         init_icon_dsc_rgb565a8(&battery_dscs[0], ICON_BATTERY_SMALL_W, ICON_BATTERY_SMALL_H, icon_battery_small_data);
         init_icon_dsc_rgb565a8(&battery_dscs[1], ICON_BATTERY_LOW_SMALL_W, ICON_BATTERY_LOW_SMALL_H, icon_battery_low_small_data);
         init_icon_dsc_rgb565a8(&battery_dscs[2], ICON_BATTERY_MEDIUM_SMALL_W, ICON_BATTERY_MEDIUM_SMALL_H, icon_battery_medium_small_data);

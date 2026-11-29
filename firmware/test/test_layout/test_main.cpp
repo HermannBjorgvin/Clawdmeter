@@ -253,21 +253,25 @@ static void test_compact_368x448(void) {
     TEST_ASSERT_EQUAL_INT16(-15, L.status_y);
 }
 
-// 320 wide is too narrow for the large rows: Styrene 36 numbers and
-// Styrene 20 pills and reset lines, not the 240x240 design's type.
+// 320 wide is too narrow for the large rows: Styrene 32 numbers and
+// Styrene 18 pills and reset lines, not the 240x240 design's type.
 static void test_medium_320x480(void) {
     L = layout_compute({ 320, 480, false });
-    TEST_ASSERT_EQUAL_INT16(16, L.card[0].x);   TEST_ASSERT_EQUAL_INT16(288, L.card[0].w);
-    TEST_ASSERT_EQUAL_INT16(100, L.card[0].y);  TEST_ASSERT_EQUAL_INT16(128, L.card[0].h);
-    TEST_ASSERT_EQUAL_INT16(244, L.card[1].y);
-    TEST_ASSERT_EQUAL_INT16(48, L.bar_y);       TEST_ASSERT_EQUAL_INT16(77, L.reset_y);
+    TEST_ASSERT_EQUAL_INT16(8, L.card[0].x);    TEST_ASSERT_EQUAL_INT16(304, L.card[0].w);
+    TEST_ASSERT_EQUAL_INT16(107, L.card[0].y);  TEST_ASSERT_EQUAL_INT16(133, L.card[0].h);
+    TEST_ASSERT_EQUAL_INT16(263, L.card[1].y);
+    TEST_ASSERT_EQUAL_INT16(49, L.bar_y);       TEST_ASSERT_EQUAL_INT16(79, L.reset_y);
     TEST_ASSERT_FALSE(L.small_icons);
-    TEST_ASSERT_EQUAL_PTR(&font_styrene_36, L.pct_font);
+    TEST_ASSERT_EQUAL_INT16(LAYOUT_BATT_W_MID, L.batt_w);
+    TEST_ASSERT_EQUAL_INT16(276, L.batt_x);     TEST_ASSERT_EQUAL_INT16(7, L.batt_y);
+    TEST_ASSERT_EQUAL_INT16(4, L.title_y[0]);   TEST_ASSERT_EQUAL_INT16(160, L.title_cx);
+    TEST_ASSERT_EQUAL_PTR(&font_tiempos_44, L.title_font[0]);
+    TEST_ASSERT_EQUAL_PTR(&font_styrene_32, L.pct_font);
     TEST_ASSERT_EQUAL_PTR(&font_tiempos_34, L.ent_pct_font);
-    TEST_ASSERT_EQUAL_PTR(&font_styrene_20, L.pill_font);
-    TEST_ASSERT_EQUAL_PTR(&font_styrene_20, L.reset_font);
+    TEST_ASSERT_EQUAL_PTR(&font_styrene_18, L.pill_font);
+    TEST_ASSERT_EQUAL_PTR(&font_styrene_18, L.reset_font);
     TEST_ASSERT_EQUAL_PTR(PILL_TEXT, L.pills);
-    TEST_ASSERT_EQUAL_PTR(&font_mono_32, L.status_font);
+    TEST_ASSERT_EQUAL_PTR(&font_mono_24, L.status_font);
     TEST_ASSERT_EQUAL_INT16(-15, L.status_y);
 }
 
