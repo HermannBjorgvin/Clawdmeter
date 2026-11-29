@@ -34,7 +34,7 @@ pins and hardware gotchas, which loads when you work in that folder.
   before changing what Clawd does, and update it with the change.
 - **Meters**: `ui.cpp` draws only the meters, where `layout.cpp` says.
   `layout_compute()` derives every position and font from `BoardCaps`'
-  width, height and `round_panel`: the largest of three tuned designs that
+  width, height and `round_panel`: the largest of four tuned designs that
   fits, then shape rules (narrow, tall, short, round). Strings it sizes for
   are in `ui_text.h`. Never branch on a board or exact size; add a shape rule
   and a `test_layout` panel (`docs/porting/adding-a-board.md`).

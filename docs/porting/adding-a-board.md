@@ -61,8 +61,9 @@ A board gets its layout from its shape alone: `layout_compute()` in
 the pairing hint. There is no per-board layout code, and `ui.cpp` only
 draws what the layout says.
 
-Three tuned designs set the type and spacing: large (480×480), compact
-(368×448) and small (240×240). A panel takes the largest one whose cards,
+Four tuned designs set the type and spacing: large (480×480), compact
+(368×448), medium (320×480: Styrene 36 numbers, Styrene 20 pills and reset
+lines) and small (240×240). A panel takes the largest one whose cards,
 title and status line fit, measured with the real fonts. Then, by shape:
 
 - **Narrow** (cards too narrow for their rows): short pill labels ("5h",

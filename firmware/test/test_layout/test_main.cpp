@@ -253,6 +253,24 @@ static void test_compact_368x448(void) {
     TEST_ASSERT_EQUAL_INT16(-15, L.status_y);
 }
 
+// 320 wide is too narrow for the large rows: Styrene 36 numbers and
+// Styrene 20 pills and reset lines, not the 240x240 design's type.
+static void test_medium_320x480(void) {
+    L = layout_compute({ 320, 480, false });
+    TEST_ASSERT_EQUAL_INT16(16, L.card[0].x);   TEST_ASSERT_EQUAL_INT16(288, L.card[0].w);
+    TEST_ASSERT_EQUAL_INT16(100, L.card[0].y);  TEST_ASSERT_EQUAL_INT16(128, L.card[0].h);
+    TEST_ASSERT_EQUAL_INT16(244, L.card[1].y);
+    TEST_ASSERT_EQUAL_INT16(48, L.bar_y);       TEST_ASSERT_EQUAL_INT16(77, L.reset_y);
+    TEST_ASSERT_FALSE(L.small_icons);
+    TEST_ASSERT_EQUAL_PTR(&font_styrene_36, L.pct_font);
+    TEST_ASSERT_EQUAL_PTR(&font_tiempos_34, L.ent_pct_font);
+    TEST_ASSERT_EQUAL_PTR(&font_styrene_20, L.pill_font);
+    TEST_ASSERT_EQUAL_PTR(&font_styrene_20, L.reset_font);
+    TEST_ASSERT_EQUAL_PTR(PILL_TEXT, L.pills);
+    TEST_ASSERT_EQUAL_PTR(&font_mono_32, L.status_font);
+    TEST_ASSERT_EQUAL_INT16(-15, L.status_y);
+}
+
 static void test_large_410x502(void) {
     L = layout_compute({ 410, 502, false });
     TEST_ASSERT_EQUAL_INT16(100, L.card[0].y);  TEST_ASSERT_EQUAL_INT16(150, L.card[0].h);
@@ -351,6 +369,7 @@ int main(int, char**) {
     RUN_TEST(test_every_panel_fits);
     RUN_TEST(test_large_480x480);
     RUN_TEST(test_compact_368x448);
+    RUN_TEST(test_medium_320x480);
     RUN_TEST(test_large_410x502);
     RUN_TEST(test_small_240x240);
     RUN_TEST(test_row_320x172);

@@ -6,6 +6,7 @@
 LV_FONT_DECLARE(font_tiempos_56);
 LV_FONT_DECLARE(font_tiempos_34);
 LV_FONT_DECLARE(font_styrene_48);
+LV_FONT_DECLARE(font_styrene_36);   // digits, "%" and "-" only: the percentage
 LV_FONT_DECLARE(font_styrene_28);
 LV_FONT_DECLARE(font_styrene_24);
 LV_FONT_DECLARE(font_styrene_20);
@@ -152,6 +153,17 @@ static const Design COMPACT = {
     .reset = &font_styrene_28, .pace = &font_styrene_16,
     .pair_y = { 40, 120, 160, 230 },
 };
+// 320x480 (LCD-3.5-C): too narrow for the large rows, tall enough not to
+// need the small type. Numbers in Styrene 36 (digits only), pills and reset
+// line in Styrene 20, between the small and large designs.
+static const Design MEDIUM = {
+    .chrome = &CHROME_LARGE, .top = 96, .margin = 16, .card_h = 120, .gap = 12,
+    .bar_y = 46, .bar_h = 16, .reset_y = 72,
+    .pad_x = 14, .pad_y = 12, .pill_pad_x = 14, .pill_pad_y = 4,
+    .pct = &font_styrene_36, .ent_pct = &font_tiempos_34, .pill = &font_styrene_20,
+    .reset = &font_styrene_20, .pace = &font_styrene_14,
+    .pair_y = { 40, 120, 160, 230 },
+};
 // 240x240 (LCD-1.54): type two steps down, cards about half as tall.
 static const Design SMALL = {
     .chrome = &CHROME_SMALL, .top = 44, .margin = 8, .card_h = 74, .gap = 6,
@@ -175,7 +187,7 @@ static const Design ROW = {
 };
 
 // Largest first; ROW only on a panel wider than it is tall.
-static const Design* const DESIGNS[] = { &LARGE, &COMPACT, &SMALL, &ROW };
+static const Design* const DESIGNS[] = { &LARGE, &COMPACT, &MEDIUM, &SMALL, &ROW };
 
 #define TITLE_GAP   4   // title keeps this far from the logo and the battery
 #define PILL_GAP    4   // the percentage keeps this far from its pill
