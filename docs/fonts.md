@@ -43,6 +43,10 @@ for size in 32 24 18; do
 done
 ```
 
+For the subset fonts (Styrene 32, Tiempos 44), also add a line under the
+`Opts:` header saying which glyphs they hold and that the line metrics are
+the full range's, so nobody draws other text with them.
+
 Keep `--no-compress`. This converter emits the LVGL 8 structure layout;
 match the generated files to the LVGL 9 structures used in this repository:
 

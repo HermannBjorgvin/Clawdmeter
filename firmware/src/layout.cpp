@@ -182,7 +182,7 @@ static const Design MEDIUM = {
     .pad_x = 14, .pad_y = 12, .pill_pad_x = 12, .pill_pad_y = 4,
     .pct = &font_styrene_32, .ent_pct = &font_tiempos_34, .pill = &font_styrene_18,
     .reset = &font_styrene_18, .pace = &font_styrene_14,
-    .pair_y = { 40, 120, 160, 230 },
+    .pair_y = { 36, 108, 144, 206 },   // the large designs' scaled to 110 px cards
 };
 // 240x240 (LCD-1.54): type two steps down, cards about half as tall.
 static const Design SMALL = {
@@ -385,7 +385,10 @@ static bool place_flow(Layout& L, const Design& d, const Chrome** chrome) {
     place_cards(L, d, d.margin, L.w - 2 * d.margin, d.top);
     if (d.row) fit_height(L, c);
     fit_title(L, c);
-    return cards_fit(L) && L.title_font[0] && status_top(L) - stack_bottom(L) >= c.band_min;
+    // A chrome with its own clock size takes the panel only where that size
+    // fits: a narrower one keeps the smaller design's header.
+    const bool title_ok = c.title_first ? L.title_font[0] == c.title_first : L.title_font[0] != nullptr;
+    return cards_fit(L) && title_ok && status_top(L) - stack_bottom(L) >= c.band_min;
 }
 
 // Narrow panels give up decoration before information: short pill labels,

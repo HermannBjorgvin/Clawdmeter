@@ -6,7 +6,7 @@
 // alone. No LVGL objects here, only font metrics, so test_layout runs it for
 // every supported panel size on the host.
 //
-// Three tuned designs (large 480x480, compact 368x448, small 240x240) set
+// Four tuned designs (large 480x480, compact 368x448, medium 320x480, small 240x240) set
 // the type and spacing. A panel takes the largest design that fits it, then
 // a few rules adapt it: narrow panels shorten labels and tighten spacing,
 // tall ones share out their spare height, a short one squeezes, a landscape
@@ -26,7 +26,7 @@ struct Layout {
 
     // Header: the corner Clawd's slot on the left, the battery on the
     // right, the clock (or "Usage") between them.
-    bool    small_icons;             // 40 px Clawd slot + 24 px battery (else 80 / 48)
+    bool    small_icons;             // 40 px Clawd slot (else 80)
     int16_t logo_x, logo_y;          // Clawd slot, top-left
     int16_t batt_w;                  // battery icon size: LAYOUT_BATT_W, _MID or _SMALL
     int16_t batt_x, batt_y;          // battery icon, top-left
