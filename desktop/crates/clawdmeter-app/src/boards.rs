@@ -195,6 +195,7 @@ pub const BOARDS: [BoardInfo; 32] = [
         summary: "320×172 · C6 · no touch",
         chip: "ESP32-C6",
         pwr_button: true,
+        rotation: false,
         buttons: &[(Button::Pwr, "BOOT")],
     },
     BoardInfo {
@@ -350,6 +351,7 @@ pub const BOARDS: [BoardInfo; 32] = [
         summary: "320×240 · touch · 3 touch buttons",
         chip: "ESP32",
         pwr_button: true,
+        rotation: false,
         buttons: &[(Button::Primary, "A"), (Button::Pwr, "B"), (Button::Secondary, "C")],
     },
     BoardInfo {
