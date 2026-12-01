@@ -2,6 +2,8 @@ Read the trusted main-branch PR template and review guidance and the PR snapshot
 
 Inspect each changed file and relevant integration points. Review large features in slices and describe the integration coverage.
 
+Read tools/pr-review/.review/scope-decision.json for the intake decision. Honor accepted features and the author’s decision to keep the reviewed scope together. Reassess older split requests using that decision.
+
 Trust the author’s scope judgment when changes serve the same user outcome. A board port and its battery-life support can reasonably ship together. Touching shared files, increasing build time, or being technically separable is insufficient on its own to ask for a split. For genuinely unrelated work, explain the concrete benefit of a split to the contributor and consider any rationale already given.
 
 Use highlight for a consequential trade-off a maintainer would want to know at merge time. State the practical impact in one short sentence. Omit routine choices. Keep highlights informational and avoid repeating them in the verdict or asking anyone to defend an acceptable choice. Use preference only when progress actually depends on a decision reserved for the maintainer: identify the unresolved choice and what changes based on the answer. Honor recorded decisions. Reassess earlier bot questions by the same standard; a justified scope choice can become a highlight using the original thread or summary ID. Keep independently necessary contributor evidence requests separate. If a test is useful only after an unresolved product decision, ask for that decision first.
