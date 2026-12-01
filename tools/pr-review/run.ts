@@ -46,10 +46,6 @@ const canPublish = stage === "publish" && input.active
 function liveStatus(code: string, revisionMatches: boolean) {
   if (!revisionMatches) return "New revision awaiting review"
   if (input.gaps.length) return "Review incomplete"
-  if (code !== "Recommend merge") return code
-  if (input.ci === "awaiting maintainer approval") return "Waiting for maintainer to approve CI"
-  if (input.ci === "pending") return "Waiting for CI"
-  if (input.ci === "failed") return "Contributor follow-up"
   return code
 }
 async function currentRevision() {
@@ -93,7 +89,6 @@ async function run() {
             previous,
             intake: prior,
             decisionReplies: data.decisionReplies.some(r => r.id === reply?.id) ? data.decisionReplies : [],
-            ci: input.ci,
             head: input.sha,
             comment,
             thread: context.threads.find((t) =>
