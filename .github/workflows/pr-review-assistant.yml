@@ -1,0 +1,72 @@
+name: PR review assistant
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Pull request number for a read-only run
+        required: true
+        type: string
+  pull_request_target:
+    types: [opened, reopened, ready_for_review, synchronize, review_requested]
+  issue_comment:
+    types: [created, edited]
+  workflow_run:
+    workflows: [Desktop, Firmware, PR review conversation]
+    types: [completed]
+  schedule:
+    - cron: '23 */4 * * *'
+permissions: {}
+jobs:
+  select:
+    if: >-
+      (github.event_name == 'workflow_dispatch' || vars.CLAWDMETER_AUTO_REVIEW == 'true' || vars.CLAWDMETER_PILOT_PRS != '') &&
+      (github.event_name != 'workflow_dispatch' || github.ref_name == github.event.repository.default_branch) &&
+      (github.event_name != 'issue_comment' || (github.event.issue.pull_request && github.event.comment.user.type != 'Bot'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      prs: ${{ steps.select.outputs.prs }}
+      trigger: ${{ steps.select.outputs.trigger }}
+      kind: ${{ steps.select.outputs.kind }}
+      commentId: ${{ steps.select.outputs.commentId }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - working-directory: tools/pr-review
+        run: npm ci --ignore-scripts --no-audit
+      - id: select
+        working-directory: tools/pr-review
+        env:
+          AUTO_REVIEW: ${{ vars.CLAWDMETER_AUTO_REVIEW }}
+          PILOT_PRS: ${{ vars.CLAWDMETER_PILOT_PRS }}
+          GH_TOKEN: ${{ github.token }}
+        run: node select.ts
+  review:
+    needs: select
+    if: needs.select.outputs.prs != '[]'
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        pr: ${{ fromJSON(needs.select.outputs.prs) }}
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: read
+      actions: read
+    uses: ./.github/workflows/pr-review-one.yml
+    with:
+      pr: ${{ matrix.pr }}
+      trigger: ${{ needs.select.outputs.trigger }}
+      kind: ${{ needs.select.outputs.kind }}
+      commentId: ${{ needs.select.outputs.commentId }}
+      publish: ${{ github.event_name != 'workflow_dispatch' }}
+    secrets:
+      claude_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
