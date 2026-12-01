@@ -3,6 +3,7 @@ import { courtesy, summaryItems } from "./history.ts"
 import { Octokit } from "@octokit/rest"
 import { createHash } from "node:crypto"
 import { type Input } from "./graph.ts"
+import { source as code } from "./source.ts"
 
 export const api = new Octokit({ auth: process.env.GH_TOKEN || undefined })
 const [owner, repo] = (process.env.GITHUB_REPOSITORY || "HermannBjorgvin/Clawdmeter").split("/")
@@ -86,12 +87,13 @@ export async function snapshot(number: number) {
   const { data: pr } = await api.rest.pulls.get(args)
   const active = pr.state === "open" && !pr.draft
   const gaps: string[] = []
-  const [files, comments, reviews, threads] = await Promise.all([
-    api.paginate(api.rest.pulls.listFiles, args),
+  const [checkout, comments, reviews, threads] = await Promise.all([
+    code.read(`${owner}/${repo}`, pr.base.sha, pr.head.sha),
     api.paginate(api.rest.issues.listComments, { ...target, issue_number: number, per_page: 100 }),
     api.paginate(api.rest.pulls.listReviews, args),
     process.env.GH_TOKEN ? reviewThreads(number) : Promise.resolve([] as Thread[]),
   ])
+  const { files, mergeBase } = checkout
   if (!process.env.GH_TOKEN) gaps.push("Authenticated review-thread data unavailable")
   const summary = comments.find(
     (c) => c.user?.login === "github-actions[bot]" && c.body?.startsWith(heading + "\n"),
@@ -145,17 +147,6 @@ export async function snapshot(number: number) {
     (m, i) => ({ id: "previous-" + (i + 1), text: m[0] }),
   )
   const relevantThreads = threads
-  if (files.length !== pr.changed_files) gaps.push("Incomplete changed-file list")
-  for (const f of files) {
-    if (
-      (f.additions || f.deletions) &&
-      (!f.patch ||
-        f.patch.split("\n").filter((l) => l.startsWith("+") || l.startsWith("-")).length !==
-          f.additions + f.deletions)
-    ) {
-      gaps.push("Incomplete patch for " + f.filename)
-    }
-  }
   const conversation = comments.filter((c) => {
     if (c.id === summary?.id || courtesy(c.body)) return false
     if (c.user?.login !== "github-actions[bot]") return true
@@ -186,12 +177,8 @@ export async function snapshot(number: number) {
     author: pr.user.login,
     base: pr.base.sha,
     head: pr.head.sha,
-    files: files.map((f) => ({
-      path: f.filename,
-      previous: f.previous_filename,
-      status: f.status,
-      patch: f.patch,
-    })),
+    mergeBase,
+    files,
     summaryChecks,
     comments: conversation.map((c) => ({
       id: c.id,
@@ -221,7 +208,7 @@ export async function snapshot(number: number) {
       /^(firmware\/|tools\/(ci|packaging)\/|\.github\/(workflows\/firmware\.yml$|actions\/setup-pio\/))/,
     ],
   ] as const
-  const affected = files.flatMap((f) => [f.filename, f.previous_filename ?? ""])
+  const affected = files.flatMap((f) => [f.path, f.previous ?? ""])
   const expected = relevant.filter(([, rule]) => affected.some((p) => rule.test(p)))
   const runs = expected.length
     ? await api.paginate(api.rest.actions.listWorkflowRunsForRepo, {

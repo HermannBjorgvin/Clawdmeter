@@ -5,8 +5,9 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import { inPilot, plan } from "./policy.ts"
 import { api, ciStatus, snapshot } from "./github.ts"
+import { source } from "./source.ts"
 
-test("publish, replay, reply and superseded publication against a simulated GitHub API", async () => {
+test("publish, replay, reply and superseded publication against a simulated GitHub API", async (t) => {
   const calls: string[] = []
   const saved: { id: number; user: { login: string }; body: string; created_at?: string; updated_at?: string }[] = []
   const events: string[] = []
@@ -16,6 +17,9 @@ test("publish, replay, reply and superseded publication against a simulated GitH
   let base = "b".repeat(40)
   const editors = new Map<number, string>()
   let head = "a".repeat(40)
+  t.mock.method(source, "read", async () => ({ mergeBase: base, files: [
+    { path: "README.md", status: "added", patch: "@@ -0,0 +1 @@\n+doc", binary: false },
+  ] }))
   const reviews: { id: number; state: string; body: string; commit_id?: string; user: { login: string } }[] = []
   let unrelatedAffirmation = false
   let threadBody = "I kept the two parts together."
@@ -92,8 +96,6 @@ test("publish, replay, reply and superseded publication against a simulated GitH
       data = { id: saved.at(-1)?.id }
     } else if (url.includes("/comments")) data = saved.map(c => ({ ...c, node_id: "issue-" + c.id }))
     else if (url.includes("/reviews")) data = reviews
-    else if (url.includes("/files"))
-      data = [{ filename: "README.md", patch: "@@ -0,0 +1 @@\n+doc", additions: 1, deletions: 0 }]
     else
       data = {
         state: "open",

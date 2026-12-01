@@ -114,7 +114,8 @@ async function run() {
     await writeFile(
       ".review/input.json",
       JSON.stringify(
-        { ...rest, files: files.map(({ patch, ...f }, i) => ({ ...f, source: "patch-" + i + ".txt" })) },
+        { ...rest, code: { head: "source/head", base: "source/base" },
+          files: files.map(({ patch, ...f }, i) => ({ ...f, source: "patch-" + i + ".txt" })) },
         null,
         2,
       ),

@@ -84,8 +84,8 @@ jobs:
           allowed_non_write_users: '*'
           prompt: Follow tools/pr-review/intake-prompt.md for the scope assessment.
           claude_args: >-
-            --model sonnet --effort low --max-turns 10 --tools "Read,StructuredOutput"
-            --allowedTools "Read(./tools/pr-review/.review/input.json),Read(./tools/pr-review/.review/patch-*.txt),Read(./tools/pr-review/intake-prompt.md),StructuredOutput"
+            --model sonnet --effort low --max-turns 10 --tools "Read,Glob,Grep,StructuredOutput"
+            --allowedTools "Read(./tools/pr-review/.review/**),Read(./tools/pr-review/intake-prompt.md),Glob,Grep,StructuredOutput"
             --json-schema '${{ steps.plan.outputs.intakeSchema }}'
       - id: gate
         if: steps.plan.outputs.needed == 'true'
@@ -105,8 +105,8 @@ jobs:
           prompt: Follow the trusted instructions in tools/pr-review/review-prompt.md.
           claude_args: >-
             --model opus --effort medium
-            --tools "Read,StructuredOutput"
-            --allowedTools "Read(./tools/pr-review/.review/**),Read(./tools/pr-review/review-prompt.md),Read(./.github/pull_request_template.md),Read(./CLAUDE.md),StructuredOutput"
+            --tools "Read,Glob,Grep,StructuredOutput"
+            --allowedTools "Read(./tools/pr-review/.review/**),Read(./tools/pr-review/review-prompt.md),Read(./.github/pull_request_template.md),Read(./CLAUDE.md),Glob,Grep,StructuredOutput"
             --json-schema '${{ steps.plan.outputs.schema }}'
   finish:
     needs: analyze
