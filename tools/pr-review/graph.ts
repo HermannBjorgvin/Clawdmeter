@@ -7,7 +7,7 @@ export const assessment = z.object({
   findings: z.array(
     z.object({
       thread: z.string().max(100),
-      status: z.enum(["fixed", "justified", "blocking", "needs_evidence", "verified", "preference", "nit"]),
+      status: z.enum(["fixed", "justified", "blocking", "needs_evidence", "verified", "highlight", "preference", "nit"]),
       detail: z.string().min(1).max(800),
       path: z.string().max(300),
       line: z.number().int().nonnegative(),
@@ -38,10 +38,10 @@ export const graph = new StateGraph(State)
     }
     if (review.findings.some((f) => f.status === "blocking"))
       return { outcome: "Changes requested" }
-    if (review.findings.some((f) => f.status === "preference"))
-      return { outcome: "Maintainer decision needed" }
     if (review.findings.some((f) => f.status === "needs_evidence"))
       return { outcome: "Contributor follow-up" }
+    if (review.findings.some((f) => f.status === "preference"))
+      return { outcome: "Maintainer decision needed" }
     return { outcome: "Recommend merge" }
   })
   .addNode("inactive", () => ({ outcome: "Inactive" }))
