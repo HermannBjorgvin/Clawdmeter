@@ -1,6 +1,6 @@
 import { writeFile, mkdir, appendFile } from "node:fs/promises"
 import { assessment, graph, reviewOutputSchema } from "./graph.ts"
-import { api, heading, snapshot, target } from "./github.ts"
+import { api, heading, snapshot, target, verdictHeading } from "./github.ts"
 import { plan, type Trigger } from "./policy.ts"
 
 const number = Number(process.argv[2])
@@ -25,7 +25,8 @@ const body =
   commentAuthor && !/\[bot\]$/.test(commentAuthor) && commentAuthor !== "github-actions"
     ? comment?.body || ""
     : ""
-const changeRequested = comment && "state" in comment && comment.state === "CHANGES_REQUESTED"
+const changeRequested = comment && "state" in comment && comment.state === "CHANGES_REQUESTED" &&
+  commentAuthor !== "github-actions[bot]"
 const route = changeRequested ? "review" : plan(trigger, previous, body)
 const needed = input.active && !input.gaps.length && route !== "refresh"
 const canPublish = stage === "publish" && input.active
@@ -34,6 +35,7 @@ function liveStatus(code: string, revisionMatches: boolean) {
   if (!revisionMatches) return "New revision awaiting review"
   if (input.gaps.length) return "Review incomplete"
   if (code !== "Recommend merge") return code
+  if (input.ci === "awaiting maintainer approval") return "Waiting for maintainer to approve CI"
   if (input.ci === "pending") return "Waiting for CI"
   if (input.ci === "failed") return "Contributor follow-up"
   return code
@@ -117,54 +119,110 @@ async function run() {
   const review = process.env.REVIEW_JSON ? assessment.parse(JSON.parse(process.env.REVIEW_JSON)) : null
   const checked = new Set(review?.findings.map((f) => f.thread))
   const missing = data.outstanding.filter((o) => !checked.has(o.id))
-  const state = await graph.invoke({ input: { ...input, ci: "inapplicable" }, review })
+  const state = await graph.invoke({ input, review })
   const code = state.outcome === "Review needed" ? "Review incomplete" : state.outcome
-  const text = (s: string) => s.replace(/\s+/g, " ").trim()
+  const labels = {
+    blocking: "issue (blocking):",
+    needs_evidence: "question:",
+    preference: "question (maintainer):",
+    nit: "suggestion (non-blocking):",
+    verified: "note:",
+    fixed: "note:",
+    justified: "note:",
+  }
+  const inlineComments: { path: string; line: number; side: "RIGHT"; body: string }[] = []
+  const actions = new Set<string>()
+  const verified = new Set<string>()
+  for (const f of review?.findings ?? []) {
+    const detail = f.detail.replace(/\s+/g, " ").trim()
+    const body = `**${labels[f.status]}** ${detail}`
+    const item = f.path ? `**${labels[f.status]}** \`${f.path}\` — ${detail}` : body
+    if (["verified", "fixed", "justified"].includes(f.status)) {
+      verified.add(item)
+      continue
+    }
+    const existing = context.threads.some((t) =>
+      !t.isResolved && !t.isOutdated && t.comments.nodes.some((c) =>
+        c.path === f.path && c.line === f.line &&
+        (c.body === body || c.body === f.detail) &&
+        ["github-actions", "github-actions[bot]"].includes(c.author?.login || ""),
+      ))
+    if (existing) continue
+    if (!f.thread && onRightSide(context.files.find((file) => file.path === f.path)?.patch || "", f.line)) {
+      if (!inlineComments.some((c) => c.body === body && c.path === f.path && c.line === f.line))
+        inlineComments.push({ path: f.path, line: f.line, side: "RIGHT", body })
+    } else {
+      actions.add(item)
+    }
+  }
+
+  const metadata = [
+    "Code assessment: " + code,
+    "Reviewed commit: `" + input.sha + "` · base `" + context.base + "`",
+  ]
   const message = [
     heading,
     "",
     "Status: " + liveStatus(code, true),
-    "Code assessment: " + code,
-    "Reviewed commit: `" + input.sha + "` · base `" + context.base + "`",
+    "",
     "Current CI: " + input.ci,
     "",
     ...input.gaps,
-    review?.summary && text(review.summary),
-    ...(review?.findings.map(
-      (f) => "- **" + f.status + "** " + (f.path ? "`" + text(f.path) + "` " : "") + text(f.detail),
-    ) || []),
+    review?.summary.replace(/\s+/g, " ").trim(),
+    "",
+    ...Array.from(actions, (item) => "- " + item),
     ...missing.map((m) => m.text),
-  ]
-    .filter((s) => s !== undefined && s !== null)
-    .join("\n")
-  if (message.length > 65000) throw Error("Review exceeds GitHub comment length; see workflow output")
-  if (canPublish && review) {
-    const inlineComments = review.findings
-      .filter(
-        (f) =>
-          !f.thread &&
-          ["nit", "blocking"].includes(f.status) &&
-          onRightSide(context.files.find((file) => file.path === f.path)?.patch || "", f.line) &&
-          !context.threads.some((t) =>
-            t.comments.nodes.some(
-              (c) =>
-                c.path === f.path &&
-                c.body === f.detail &&
-                ["github-actions", "github-actions[bot]"].includes(c.author?.login || ""),
-            ),
-          ),
-      )
-      .map((f) => ({ path: f.path, line: f.line, side: "RIGHT" as const, body: f.detail }))
-    if (inlineComments.length && (await currentRevision()))
-      await api.rest.pulls.createReview({
-        ...target,
-        pull_number: number,
-        commit_id: input.sha,
-        event: "COMMENT",
-        comments: inlineComments,
-      })
+    "",
+    `<details><summary>Review details · ${verified.size} verified or resolved</summary>`,
+    "",
+    ...metadata,
+  ].filter((s) => s !== undefined).join("\n")
+  const checks = Array.from(verified, (item) => "- " + item).join("\n")
+  let details = checks
+  if (message.length + checks.length >= 64950 && checks) {
+    console.log(checks)
+    details = "See the workflow log for the full verification details."
   }
-  await publishSummary(message)
+  const summaryBody = message + "\n\n" + details + "\n\n</details>"
+  if (summaryBody.length > 65000) throw Error("Review exceeds GitHub comment length")
+  if (!canPublish) {
+    for (const c of inlineComments) console.log(`${c.path}:${c.line} ${c.body}`)
+    await publishSummary(summaryBody)
+    return
+  }
+
+  let event: "APPROVE" | "REQUEST_CHANGES" | "COMMENT" = "COMMENT"
+  if (context.author !== "github-actions[bot]") {
+    if (code === "Recommend merge") event = "APPROVE"
+    if (code === "Changes requested") event = "REQUEST_CHANGES"
+  }
+  const latest = context.reviews.findLast(
+    (r) => r.author === "github-actions[bot]" && r.body?.startsWith(verdictHeading + "\n"),
+  )
+  const states = { APPROVE: "APPROVED", REQUEST_CHANGES: "CHANGES_REQUESTED", COMMENT: "COMMENTED" }
+  async function submit(event: keyof typeof states, verdict: string) {
+    const body = `${verdictHeading}\n\n${verdict}\n\nReviewed base: \`${context.base}\``
+    const repeated = latest?.state === states[event] && latest.commit === input.sha && latest.body === body
+    if (repeated && !inlineComments.length) return
+    if (!(await currentRevision())) return
+    await api.rest.pulls.createReview({
+      ...target,
+      pull_number: number,
+      commit_id: input.sha,
+      event,
+      body,
+      comments: inlineComments,
+    })
+  }
+  try {
+    await submit(event, code + ".")
+  } catch (err) {
+    const approvalDisabled = err instanceof Error &&
+      /not permitted to (?:create or )?approve pull requests/i.test(err.message)
+    if (event !== "APPROVE" || !approvalDisabled) throw err
+    await submit("COMMENT", "No code blockers found. GitHub Actions approval is disabled for this repository.")
+  }
+  await publishSummary(summaryBody)
 }
 await run()
 
