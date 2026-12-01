@@ -80,6 +80,24 @@ static bool es8311_setup(void) {
     return true;
 }
 
+static bool i2s_start(void) {
+    i2s.setPins(cfg.bclk, cfg.ws, cfg.dout, cfg.din, cfg.mclk);
+    return i2s.begin(I2S_MODE_STD, cfg.sample_rate, I2S_DATA_BIT_WIDTH_16BIT,
+                     I2S_SLOT_MODE_STEREO, I2S_STD_SLOT_BOTH);
+}
+
+// idle_off boards: the I2S driver's power-management lock blocks light sleep
+// while it runs, and the codec inputs must not float once the pins let go.
+static void i2s_park(void) {
+    i2s.end();
+    const int pins[] = { cfg.mclk, cfg.bclk, cfg.ws, cfg.dout };
+    for (int p : pins) {
+        if (p < 0) continue;
+        pinMode(p, OUTPUT);
+        digitalWrite(p, LOW);
+    }
+}
+
 static int16_t chunk[CHUNK_FRAMES * 2];      // stereo frames, off the task stack
 
 // Find room for the buffer: PSRAM, else internal RAM above the reserve
@@ -190,6 +208,11 @@ static void chime_task(void* arg) {
         vTaskDelete(nullptr);
     }
 #endif
+    if (cfg.idle_off && !i2s_start()) {
+        Serial.println("chime: I2S restart failed, ding skipped");
+        playing = false;
+        vTaskDelete(nullptr);
+    }
     output_on(true);
     delay(8);                                  // let the amp settle (avoids turn-on pop)
     if (buffered) stream_buffer();
@@ -200,6 +223,7 @@ static void chime_task(void* arg) {
     i2s.write((uint8_t*)chunk, sizeof(chunk)); // whole DMA queue play out
     delay(I2S_DMA_FRAMES * 1000 / cfg.sample_rate + 5);
     output_on(false);
+    if (cfg.idle_off) i2s_park();
     playing = false;
     vTaskDelete(nullptr);
 }
@@ -219,9 +243,7 @@ bool chime_init(const ChimeConfig& c) {
     cfg = c;
     if (cfg.amp_enable) cfg.amp_enable(false);   // amp off until we play
 
-    i2s.setPins(cfg.bclk, cfg.ws, cfg.dout, cfg.din, cfg.mclk);
-    if (!i2s.begin(I2S_MODE_STD, cfg.sample_rate, I2S_DATA_BIT_WIDTH_16BIT,
-                   I2S_SLOT_MODE_STEREO, I2S_STD_SLOT_BOTH)) {
+    if (!i2s_start()) {
         Serial.println("chime: I2S init failed");
         return false;
     }
@@ -229,8 +251,10 @@ bool chime_init(const ChimeConfig& c) {
         sample_vol = (cfg.volume > 100 ? 100 : cfg.volume) / 100.0f;
     } else if (!es8311_setup()) {
         Serial.println("chime: ES8311 init failed");
+        if (cfg.idle_off) i2s_park();   // a running I2S would block light sleep for good
         return false;
     }
+    if (cfg.idle_off) i2s_park();
     ready = true;
     pending = true;   // the boot ding, once the render is done
     Serial.println(es ? "chime: ES8311 ready" : "chime: I2S amp ready (no codec)");

@@ -14,6 +14,7 @@ static const BoardCaps caps = {
     .has_pwr_button = true,    // PWR side-button, GPIO2
     .has_touch = false,
     .mono_panel = true,        // 1-bit: luminance >= 64 is ink, so only the default palette reads
+    .loop_ms = 50,             // light sleep needs long idle gaps; buttons poll at 50 ms anyway
 };
 
 const BoardCaps& board_caps(void) { return caps; }

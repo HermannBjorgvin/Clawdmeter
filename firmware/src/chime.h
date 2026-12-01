@@ -26,6 +26,8 @@ struct ChimeConfig {
                                              // scale on the samples without one)
     amp_enable_fn amp_enable;                // power-amp on/off hook (nullable)
     uint8_t      style;                      // DingStyle (ding.h); 0 = DING_STRIKE
+    bool         idle_off;                   // stop I2S (and MCLK) between dings, so the I2S
+                                             // power-management lock does not block light sleep
 };
 
 // Bring up I2S, and the ES8311 codec unless es8311_addr is 0. Returns true on success; false leaves the

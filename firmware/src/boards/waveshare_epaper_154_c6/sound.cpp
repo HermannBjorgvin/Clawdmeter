@@ -3,6 +3,7 @@
 #include "io_expander.h"
 
 #include "../../chime.h"
+#include "../../ding.h"
 
 // ES8311 codec + NS4150B amp. Codec/I2S/playback live in the shared chime
 // engine (../../chime.cpp); this file supplies the pins and the amp hook.
@@ -19,7 +20,8 @@ static void amp_enable(bool on) {
 void sound_hal_init(void) {
     const ChimeConfig cfg = {
         SND_I2S_MCLK, SND_I2S_BCLK, SND_I2S_WS, SND_I2S_DOUT, SND_I2S_DIN,
-        SND_SAMPLE_RATE, SND_ES8311_ADDR, CHIME_VOLUME, amp_enable
+        SND_SAMPLE_RATE, SND_ES8311_ADDR, CHIME_VOLUME, amp_enable,
+        DING_STRIKE, true /* idle_off */
     };
     chime_init(cfg);
 }

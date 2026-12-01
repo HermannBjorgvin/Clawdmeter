@@ -2,6 +2,12 @@
 firmware/.pio/
 firmware/.vscode/
 firmware/monitor_output.txt
+# pioarduino hybrid compile (custom_sdkconfig) leftovers
+firmware/.dummy/
+firmware/managed_components/
+firmware/sdkconfig.*
+firmware/CMakeLists.txt
+firmware/dependencies.lock
 
 # OS
 .DS_Store

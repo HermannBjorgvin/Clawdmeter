@@ -1,5 +1,10 @@
 #include "perf.h"
 #include <Arduino.h>
+#if CONFIG_PM_PROFILING
+#include <esp_pm.h>
+#include <stdio.h>
+#include <stdlib.h>
+#endif
 
 static const char* const NAMES[PERF_WINDOW_COUNT] = { "face-rise", "face-settle", "face-drop", "perform" };
 
@@ -99,4 +104,16 @@ void perf_print(void) {
                       s.flush_us / 1000.0f / f,
                       (unsigned long)(s.px / f), 100.0f * (float)(s.px / f) / panel_px);
     }
+#if CONFIG_PM_PROFILING
+    // The dump goes to a FILE*, and Serial is the HWCDC, not stdout.
+    char* buf = NULL;
+    size_t len = 0;
+    FILE* f = open_memstream(&buf, &len);
+    if (f) {
+        esp_pm_dump_locks(f);
+        fclose(f);
+        Serial.write((const uint8_t*)buf, len);
+    }
+    free(buf);
+#endif
 }
