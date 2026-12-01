@@ -18,7 +18,7 @@ const finding = (status: Assessment["findings"][number]["status"], detail: strin
 })
 test("#297 asks once for board evidence and then accepts the response", async () => {
   assert.equal(
-    await outcome({}, { ...clean, findings: [finding("evidence", "Which board revision was tested?")] }),
+    await outcome({}, { ...clean, findings: [finding("needs_evidence", "Which board revision was tested?")] }),
     "Contributor follow-up",
   )
   assert.equal(await outcome({}, clean), "Recommend merge")
@@ -37,7 +37,7 @@ test("#243 and #283 require a disposition for every earlier review thread", asyn
 test("#307 accepts coupled changes after the author explains the dependency", async () => {
   assert.equal(
     await outcome({}, { ...clean, findings: [finding("blocking", "Split the independent change")] }),
-    "Contributor follow-up",
+    "Changes requested",
   )
   assert.equal(
     await outcome(
@@ -58,9 +58,9 @@ test("#233 and incomplete inputs cannot produce a clean review", async () => {
   assert.equal(await outcome({}, { ...clean, complete: false }), "Review incomplete")
   assert.equal(await outcome({ gaps: ["Missing diff"] }, clean), "Review incomplete")
 })
-test("CI and lifecycle gates use the latest snapshot", async () => {
-  assert.equal(await outcome({ ci: "pending" }, clean), "Waiting for CI")
-  assert.equal(await outcome({ ci: "failed" }, clean), "Contributor follow-up")
+test("code assessment is independent of CI and accepts verified evidence", async () => {
+  for (const ci of ["pending", "failed", "awaiting maintainer approval"] as const)
+    assert.equal(await outcome({ ci }, { ...clean, findings: [finding("verified", "Hardware tested")] }), "Recommend merge")
   assert.equal(await outcome({ active: false }, clean), "Inactive")
 })
 

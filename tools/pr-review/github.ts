@@ -7,6 +7,7 @@ export const api = new Octokit({ auth: process.env.GH_TOKEN || undefined })
 const [owner, repo] = (process.env.GITHUB_REPOSITORY || "HermannBjorgvin/Clawdmeter").split("/")
 export const target = { owner, repo }
 export const heading = "## Clawdmeter PR review"
+export const verdictHeading = "Clawdmeter code review"
 export const digest = (data: unknown) => createHash("sha256").update(JSON.stringify(data)).digest("hex")
 
 type Page<T> = { nodes: T[]; pageInfo: { hasNextPage: boolean; endCursor: string } }
@@ -66,7 +67,8 @@ export async function snapshot(number: number) {
     (c) => c.user?.login === "github-actions[bot]" && c.body?.startsWith(heading + "\n"),
   )
   const previous = summary?.body || ""
-  const outstanding = [...previous.matchAll(/^- \*\*(blocking|evidence|preference)\*\* (.+)$/gm)].map(
+  // Older summaries recorded unresolved items with bare status labels.
+  const outstanding = [...previous.matchAll(/^- \*\*(?:blocking|evidence|preference|issue \(blocking\):|question:|question \(maintainer\):)\*\* .+$/gm)].map(
     (m, i) => ({ id: "previous-" + (i + 1), text: m[0] }),
   )
   const relevantThreads = threads
@@ -89,7 +91,7 @@ export async function snapshot(number: number) {
     ...outstanding,
     ...legacy.flatMap((c) => summaryItems("comment-" + c.id, c.body || "")),
     ...reviews
-      .filter((r) => r.state === "CHANGES_REQUESTED")
+      .filter((r) => r.state === "CHANGES_REQUESTED" && !(r.user?.login === "github-actions[bot]" && r.body?.startsWith(verdictHeading + "\n")))
       .flatMap((r) =>
         summaryItems(
           "review-" + r.id,
@@ -161,19 +163,19 @@ export async function snapshot(number: number) {
         )
         .sort((a, b) => b.id - a.id)[0]?.conclusion,
   )
-  const ci: Input["ci"] = !expected.length
-    ? "inapplicable"
-    : conclusions.some((c) => c && c !== "success")
-      ? "failed"
-      : conclusions.every((c) => c === "success")
-        ? "passed"
-        : "pending"
   const input: Input = {
     active,
     sha: pr.head.sha,
-    ci,
+    ci: ciStatus(conclusions),
     gaps,
     threads: [...relevantThreads.map((t) => t.id), ...summaryChecks.map((f) => f.id)],
   }
   return { input, context, summary, previous, outstanding, key: digest(context) }
+}
+
+export function ciStatus(conclusions: (string | null | undefined)[]): Input["ci"] {
+  if (!conclusions.length) return "inapplicable"
+  if (conclusions.some((c) => c && c !== "success" && c !== "action_required")) return "failed"
+  if (conclusions.includes("action_required")) return "awaiting maintainer approval"
+  return conclusions.every((c) => c === "success") ? "passed" : "pending"
 }

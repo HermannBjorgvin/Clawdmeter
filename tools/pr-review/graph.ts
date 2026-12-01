@@ -7,7 +7,7 @@ export const assessment = z.object({
   findings: z.array(
     z.object({
       thread: z.string().max(100),
-      status: z.enum(["fixed", "justified", "blocking", "evidence", "preference", "nit"]),
+      status: z.enum(["fixed", "justified", "blocking", "needs_evidence", "verified", "preference", "nit"]),
       detail: z.string().min(1).max(800),
       path: z.string().max(300),
       line: z.number().int().nonnegative(),
@@ -21,7 +21,7 @@ export type Assessment = z.infer<typeof assessment>
 export interface Input {
   active: boolean
   sha: string
-  ci: "passed" | "pending" | "failed" | "inapplicable"
+  ci: "passed" | "pending" | "failed" | "awaiting maintainer approval" | "inapplicable"
   gaps: string[]
   threads: string[]
 }
@@ -36,15 +36,13 @@ export const graph = new StateGraph(State)
     if (!review?.complete || input.threads.some((id) => !review.findings.some((f) => f.thread === id))) {
       return { outcome: "Review incomplete" }
     }
+    if (review.findings.some((f) => f.status === "blocking"))
+      return { outcome: "Changes requested" }
     if (review.findings.some((f) => f.status === "preference"))
       return { outcome: "Maintainer decision needed" }
-    if (
-      input.ci === "failed" ||
-      review.findings.some((f) => ["blocking", "evidence"].includes(f.status))
-    ) {
+    if (review.findings.some((f) => f.status === "needs_evidence"))
       return { outcome: "Contributor follow-up" }
-    }
-    return { outcome: input.ci === "pending" ? "Waiting for CI" : "Recommend merge" }
+    return { outcome: "Recommend merge" }
   })
   .addNode("inactive", () => ({ outcome: "Inactive" }))
   .addNode("incomplete", () => ({ outcome: "Review incomplete" }))

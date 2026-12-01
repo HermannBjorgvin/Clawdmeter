@@ -1,13 +1,16 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { inPilot, plan } from "./policy.ts"
-import { api, snapshot } from "./github.ts"
+import { api, ciStatus, snapshot } from "./github.ts"
 
 test("publish, replay, reply and superseded publication against a simulated GitHub API", async () => {
   const calls: string[] = []
   const saved: { id: number; user: { login: string }; body: string }[] = []
+  const events: string[] = []
+  const inline: unknown[] = []
+  let denyApproval = false
   let head = "a".repeat(40)
-  const reviews: { id: number; state: string; body: string; user: { login: string } }[] = []
+  const reviews: { id: number; state: string; body: string; commit_id?: string; user: { login: string } }[] = []
   let threadBody = "I kept the two parts together."
   process.env.GH_TOKEN = "fixture"
   process.argv[2] = "307"
@@ -39,6 +42,19 @@ test("publish, replay, reply and superseded publication against a simulated GitH
       }
     } else if (opts.method !== "GET") {
       calls.push(opts.method + " " + url)
+      if (url.endsWith("/reviews")) {
+        if (denyApproval && opts.event === "APPROVE")
+          throw Error("GitHub Actions is not permitted to approve pull requests.")
+        events.push(String(opts.event))
+        if (Array.isArray(opts.comments)) inline.push(...opts.comments)
+        reviews.push({
+          id: reviews.length + 1,
+          state: ({ APPROVE: "APPROVED", REQUEST_CHANGES: "CHANGES_REQUESTED", COMMENT: "COMMENTED" })[String(opts.event)]!,
+          commit_id: String(opts.commit_id),
+          body: String(opts.body),
+          user: { login: "github-actions[bot]" },
+        })
+      }
       if (opts.method === "PATCH" && url.endsWith("/comments/1")) saved[0].body = String(opts.body)
       else if (url.endsWith("/comments"))
         saved.push({ id: 1, user: { login: "github-actions[bot]" }, body: String(opts.body) })
@@ -74,8 +90,25 @@ test("publish, replay, reply and superseded publication against a simulated GitH
       },
     ],
   })
+  const cleanReview = JSON.parse(process.env.REVIEW_JSON)
+  const suggestion = {
+    status: "nit", detail: "Document the toggle.", thread: "", path: "README.md", line: 1,
+  }
+  process.env.REVIEW_JSON = JSON.stringify({ ...cleanReview, findings: [...cleanReview.findings, suggestion] })
+  process.env.REVIEW_STAGE = "report"
+  await import("./run.ts?preview" as string)
+  assert.equal(calls.length, 0)
+  process.env.REVIEW_STAGE = "publish"
   await import("./run.ts?first" as string)
-  assert.equal(calls.length, 1)
+  assert.deepEqual(inline, [{
+    body: "**suggestion (non-blocking):** Document the toggle.", line: 1, path: "README.md", side: "RIGHT",
+  }])
+  assert.doesNotMatch(saved[0].body, /Document the toggle/)
+  process.env.REVIEW_JSON = JSON.stringify(cleanReview)
+  assert.deepEqual(events, ["APPROVE"])
+  process.env.REVIEW_KEY = (await snapshot(307)).key
+  await import("./run.ts?repeat" as string)
+  assert.deepEqual(events, ["APPROVE"])
   assert.match(saved[0].body, /Recommend merge/)
   assert.doesNotMatch(saved[0].body, /<!--/)
   const reviewed = saved[0].body
@@ -100,7 +133,8 @@ test("publish, replay, reply and superseded publication against a simulated GitH
     findings: [finding, { ...finding, thread: "", status: "blocking", detail: "Reconnect hangs" }],
   })
   await import("./run.ts?followup" as string)
-  assert.match(saved[0].body, /Contributor follow-up/)
+  assert.equal(events.at(-1), "REQUEST_CHANGES")
+  assert.match(saved[0].body, /issue \(blocking\):/)
   process.env.REVIEW_TRIGGER = "review"
   process.env.REVIEW_KEY = (await snapshot(307)).key
   process.env.REVIEW_JSON = JSON.stringify({
@@ -111,6 +145,20 @@ test("publish, replay, reply and superseded publication against a simulated GitH
   await import("./run.ts?omitted" as string)
   assert.match(saved[0].body, /Review incomplete/)
   assert.match(saved[0].body, /Reconnect hangs/)
+  assert.equal(events.at(-1), "COMMENT")
+  process.env.REVIEW_JSON = JSON.stringify({
+    summary: "Reconnect is fixed", complete: true,
+    findings: [finding, { ...finding, thread: "previous-1", detail: "Reconnect verified" }],
+  })
+  process.env.REVIEW_KEY = (await snapshot(307)).key
+  await import("./run.ts?resolved" as string)
+  assert.equal(events.at(-1), "APPROVE")
+  head = "d".repeat(40)
+  denyApproval = true
+  process.env.REVIEW_KEY = (await snapshot(307)).key
+  await import("./run.ts?permission" as string)
+  assert.equal(events.at(-1), "COMMENT")
+  assert.match(reviews.at(-1)!.body, /approval is disabled/)
   process.env.REVIEW_TRIGGER = "comment"
   process.env.COMMENT_KIND = "inline"
   process.env.COMMENT_ID = "4306343315"
@@ -149,4 +197,12 @@ test("comments are triaged and a first scheduled review is distinct from a push"
   assert.equal(plan("sweep", "", ""), "review")
   assert.equal(plan("sync", "", ""), "refresh")
   assert.equal(plan("ci", "", ""), "refresh")
+})
+
+test("CI distinguishes an approval gate from failed or running checks", () => {
+  assert.equal(ciStatus(["success", "action_required"]), "awaiting maintainer approval")
+  assert.equal(ciStatus(["failure", "action_required"]), "failed")
+  assert.equal(ciStatus([undefined, "success"]), "pending")
+  assert.equal(ciStatus(["success"]), "passed")
+  assert.equal(ciStatus([]), "inapplicable")
 })
