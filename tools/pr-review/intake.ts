@@ -7,6 +7,8 @@ export const replyIntent = z.enum(["progress", "review", "accept_feature", "defe
 export type Intent = z.infer<typeof replyIntent>
 const record = proposal.extend({
   head: z.string().min(1),
+  base: z.string().default(""), // Older intake records require fresh classification.
+  reviewDue: z.boolean().default(false),
   featureDecision: z.enum(["open", "accepted", "deferred"]),
   splitDecision: z.enum(["open", "keep", "splitting"]),
 })
@@ -22,11 +24,11 @@ export function readIntake(body: string): Intake {
   return parseIntake(Buffer.from(marker[1], "base64").toString("utf8"))
 }
 
-export function reconcile(head: string, next: z.infer<typeof proposal>, prior?: Intake): Intake {
+export function reconcile(head: string, base: string, next: z.infer<typeof proposal>, prior?: Intake): Intake {
   return {
-    head, ...next,
-    featureDecision: prior?.feature === next.feature ? prior.featureDecision : "open",
-    splitDecision: prior?.split === next.split ? prior.splitDecision : "open",
+    head, base, reviewDue: false, ...next,
+    featureDecision: prior?.base === base && prior.feature === next.feature ? prior.featureDecision : "open",
+    splitDecision: prior?.base === base && prior.split === next.split ? prior.splitDecision : "open",
   }
 }
 
@@ -38,7 +40,7 @@ export function waitingOn(state: Intake) {
 
 export function sameQuestion(a: Intake | undefined, b: Intake) {
   const gate = waitingOn(b)
-  return !!a && gate !== "ready" && waitingOn(a) === gate && a[gate] === b[gate]
+  return !!a && a.base === b.base && gate !== "ready" && waitingOn(a) === gate && a[gate] === b[gate]
 }
 
 export function answer(state: Intake, prior: Intake | undefined, intent: Intent, who: {

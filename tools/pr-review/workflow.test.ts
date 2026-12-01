@@ -12,15 +12,34 @@ test("publish, replay, reply and superseded publication against a simulated GitH
   const events: string[] = []
   const inline: unknown[] = []
   let denyApproval = false
+  let failSummary = false
+  let base = "b".repeat(40)
+  const editors = new Map<number, string>()
   let head = "a".repeat(40)
   const reviews: { id: number; state: string; body: string; commit_id?: string; user: { login: string } }[] = []
+  let unrelatedAffirmation = false
   let threadBody = "I kept the two parts together."
   process.env.GH_TOKEN = "fixture"
   process.argv[2] = "307"
   api.hook.wrap("request", async (_request, opts) => {
     const url = api.request.endpoint(opts).url
     let data: unknown
-    if (opts.method === "POST" && url.endsWith("/graphql")) {
+    if (opts.method === "POST" && url.endsWith("/graphql") && String(opts.query).includes("CommentVersions")) {
+      const ids = (opts.variables as { ids: string[] }).ids
+      const nodes = ids.map((nodeId) => {
+        const c = saved.find((c) => "issue-" + c.id === nodeId)
+        if (nodeId === "inline-affirmation" && unrelatedAffirmation) return { id: nodeId,
+          author: { __typename: "User", login: "HermannBjorgvin" }, body: "Yes, all of it.",
+          editor: null, createdAt: "2026-01-04T00:00:00Z", lastEditedAt: null }
+        if (!c) return null
+        const actor = (login: string) => login === "github-actions[bot]"
+          ? { __typename: "Bot", login: "github-actions" } : { __typename: "User", login }
+        return { id: nodeId, author: actor(c.user.login), body: c.body, createdAt: c.created_at || c.updated_at,
+          editor: editors.has(c.id) ? actor(editors.get(c.id)!) : null,
+          lastEditedAt: editors.has(c.id) ? c.updated_at || c.created_at : null }
+      })
+      data = { data: { nodes } }
+    } else if (opts.method === "POST" && url.endsWith("/graphql")) {
       data = {
         data: {
           repository: {
@@ -33,6 +52,10 @@ test("publish, replay, reply and superseded publication against a simulated GitH
                     comments: {
                       pageInfo: { hasNextPage: false },
                       nodes: [
+                        ...(unrelatedAffirmation ? [
+                          { id: "inline-root", fullDatabaseId: "800", body: "Should I move all this documentation?", path: "README.md", author: { login: "author" } },
+                          { id: "inline-affirmation", fullDatabaseId: "801", body: "Yes, all of it.", path: "README.md", author: { login: "HermannBjorgvin" }, updatedAt: "2026-01-04T00:00:00Z" },
+                        ] : []),
                         { body: threadBody, fullDatabaseId: "4306343315", author: { login: "author" } },
                       ],
                     },
@@ -45,6 +68,10 @@ test("publish, replay, reply and superseded publication against a simulated GitH
       }
     } else if (opts.method !== "GET") {
       calls.push(opts.method + " " + url)
+      if (failSummary && String(opts.body).startsWith("## Clawdmeter PR review")) {
+        failSummary = false
+        throw Error("Temporary summary write failure")
+      }
       if (url.endsWith("/reviews")) {
         if (denyApproval && opts.event === "APPROVE")
           throw Error("GitHub Actions is not permitted to approve pull requests.")
@@ -62,8 +89,8 @@ test("publish, replay, reply and superseded publication against a simulated GitH
         saved.find((c) => c.id === Number(url.split("/").at(-1)))!.body = String(opts.body)
       else if (url.endsWith("/comments"))
         saved.push({ id: saved.length + 1, user: { login: "github-actions[bot]" }, body: String(opts.body), created_at: "2026-01-01T00:00:00Z" })
-      data = {}
-    } else if (url.includes("/comments")) data = saved
+      data = { id: saved.at(-1)?.id }
+    } else if (url.includes("/comments")) data = saved.map(c => ({ ...c, node_id: "issue-" + c.id }))
     else if (url.includes("/reviews")) data = reviews
     else if (url.includes("/files"))
       data = [{ filename: "README.md", patch: "@@ -0,0 +1 @@\n+doc", additions: 1, deletions: 0 }]
@@ -73,13 +100,13 @@ test("publish, replay, reply and superseded publication against a simulated GitH
         draft: false,
         changed_files: 1,
         head: { sha: head },
-        base: { sha: "b".repeat(40) },
+        base: { sha: base },
         user: { login: "author" },
       }
     return { url, status: 200, headers: {}, data } as never
   })
   const key = (await snapshot(307)).key
-  const clearGate = () => JSON.stringify({ head, feature: "", split: "", featureDecision: "open", splitDecision: "open" })
+  const clearGate = () => JSON.stringify({ head, base, feature: "", split: "", featureDecision: "open", splitDecision: "open" })
   process.env.REVIEW_GATE = clearGate()
   process.env.REVIEW_STAGE = "publish"
   process.env.REVIEW_KEY = key
@@ -217,7 +244,7 @@ test("publish, replay, reply and superseded publication against a simulated GitH
       (line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)],
     ))
   }
-  async function cycle(reply?: { login: string; body: string; intent: string }, trigger = "review") {
+  async function cycle(reply?: { login: string; body: string; intent: string }, trigger = "review", duringReview?: () => void) {
     process.env.REVIEW_TRIGGER = reply ? "comment" : trigger
     process.env.COMMENT_KIND = "issue"
     process.env.COMMENT_ID = "0"
@@ -240,6 +267,7 @@ test("publish, replay, reply and superseded publication against a simulated GitH
       if (gate.review === "true") process.env.REVIEW_JSON = JSON.stringify(cleanReview)
     }
     process.env.REVIEW_REUSE = String(reply?.intent === "progress")
+    duringReview?.()
     await stage("publish")
     return plan
   }
@@ -275,6 +303,65 @@ test("publish, replay, reply and superseded publication against a simulated GitH
     assert.match(questions().at(-1)!.body, /on hold/)
     await cycle({ login: "HermannBjorgvin", body: "Yes, I want the notifications.", intent: "accept_feature" })
     assert.equal(events.length, 2) // Author's split decision still applies to the unchanged scope.
+
+    // A base-only retarget changes the diff. Revisit both gates, including accepted questions.
+    base = "f".repeat(40)
+    assert.equal((await cycle()).classify, "true")
+    const owner = "HermannBjorgvin"
+    const accept = { login: owner, body: "Yes to notifications.", intent: "accept_feature" }
+    const keep = { login: "author", body: "Please keep these together.", intent: "keep_together" }
+    const featureQuestion = questions().at(-1)!
+    editors.set(saved.length + 1, "someone-else")
+    await cycle(accept)
+    assert.equal(events.length, 2)
+    assert.match(featureQuestion.body, /@HermannBjorgvin/)
+
+    await cycle(accept)
+    assert.match(featureQuestion.body, /superseded|answered/i)
+    assert.match(questions().at(-1)!.body, /split out display geometry/)
+    assert.match(saved.find(c => c.body.startsWith("## Clawdmeter PR review"))!.body, /Status: Waiting for the author's scope/)
+    assert.equal(events.length, 2)
+
+    // A teammate comments during Opus. Keep the verified answer but discard the stale verdict.
+    await cycle(keep, "comment", () => saved.push({ id: saved.length + 1,
+      user: { login: "teammate" }, body: "There is another edge case to check." }))
+    assert.equal(events.length, 2)
+    assert.equal((await snapshot(307)).context.priorIntake?.reviewDue, true)
+    failSummary = true
+    await assert.rejects(cycle(undefined, "sweep"), /Temporary summary write failure/)
+    assert.equal((await snapshot(307)).context.priorIntake?.reviewDue, true)
+    await cycle(undefined, "sweep")
+    assert.equal(events.length, 3)
+    assert.equal((await snapshot(307)).context.priorIntake?.reviewDue, false)
+
+    // A human edit invalidates both mutable bot shortcuts, even if their body still parses.
+    editors.set(questions().at(-1)!.id, "someone-else")
+    const summary = saved.find(c => c.body.startsWith("## Clawdmeter PR review"))!
+    editors.set(summary.id, "someone-else")
+    const edited = await snapshot(307)
+    assert.equal(edited.context.priorIntake, undefined)
+    assert.equal(edited.previous, "")
+    const featureRun = await cycle()
+    assert.equal(featureRun.classify, "true")
+    assert.equal(events.length, 3)
+
+    // The owner changes their answer while the review is running. The earlier acceptance
+    // cannot advance the question, and Haiku sees the current, verified conversation on retry.
+    await cycle(accept, "comment", () => saved.push({ id: saved.length + 1,
+      user: { login: owner }, body: "Actually, hold this feature.", updated_at: "2026-01-03T00:00:00Z" }))
+    assert.equal(events.length, 3)
+    assert.equal((await snapshot(307)).context.priorIntake?.featureDecision, "open")
+    await cycle({ login: owner, body: "Still on hold.", intent: "defer_feature" })
+    const replies = JSON.parse(await readFile(".review/replies.json", "utf8")).decisionReplies
+    assert.ok(replies.some((r: {body: string}) => r.body === "Actually, hold this feature."))
+    assert.equal((await snapshot(307)).context.priorIntake?.featureDecision, "deferred")
+    unrelatedAffirmation = true
+    await cycle({ login: owner, body: "Checking the docs.", intent: "progress" })
+    const history = JSON.parse(await readFile(".review/replies.json", "utf8")).decisionReplies
+    assert.deepEqual(history.find((r: {id: string}) => r.id === "inline-affirmation").origin,
+      { kind: "inline", thread: "thread", path: "README.md", root: "Should I move all this documentation?" })
+    assert.equal((await snapshot(307)).context.priorIntake?.featureDecision, "deferred")
+    assert.equal(events.length, 3)
   } finally {
     process.chdir(originalDir)
     await rm(scratch, { recursive: true, force: true })
