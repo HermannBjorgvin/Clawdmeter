@@ -1,6 +1,6 @@
 // Combine model classifications with authenticated actors before allowing an Opus run.
 import { appendFile, readFile, writeFile } from "node:fs/promises"
-import { answer, proposal, reconcile, replyIntent, waitingOn, type Intake } from "./intake.ts"
+import { answer, proposalQuestions, reconcile, replyIntent, waitingOn, type Intake } from "./intake.ts"
 
 const input: {
   head: string; base: string; prior?: Intake; classify: boolean; triage: boolean
@@ -11,7 +11,7 @@ const intent = input.triage
   : "review"
 if (intent !== "progress") {
   const scope = input.classify
-    ? proposal.parse(JSON.parse(process.env.INTAKE_JSON || "{}"))
+    ? proposalQuestions(JSON.parse(process.env.INTAKE_JSON || "{}"))
     : input.prior
   if (!scope) throw Error("Missing intake assessment")
   const state = answer(reconcile(input.head, input.base, { feature: scope.feature, split: scope.split }, input.prior), input.prior, intent, input.who)

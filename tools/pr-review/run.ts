@@ -1,7 +1,7 @@
 import { writeFile, mkdir, appendFile } from "node:fs/promises"
 import { assessment, graph, reviewOutputSchema } from "./graph.ts"
 import { api, heading, snapshot, target, verdictHeading } from "./github.ts"
-import { intakeComment, intakeHeading, parseIntake, reconcile, sameQuestion, waitingOn, type Intake } from "./intake.ts"
+import { intakeComment, intakeHeading, intakeOutputSchema, parseIntake, reconcile, sameQuestion, waitingOn, type Intake } from "./intake.ts"
 import { plan, type Trigger } from "./policy.ts"
 
 const number = Number(process.argv[2])
@@ -106,7 +106,7 @@ async function run() {
       )
     await appendFile(
       process.env.GITHUB_OUTPUT!,
-      "schema=" + JSON.stringify(reviewOutputSchema) + "\n",
+      "schema=" + JSON.stringify(reviewOutputSchema) + "\nintakeSchema=" + JSON.stringify(intakeOutputSchema) + "\n",
     )
     const { files, ...rest } = context
     for (const [i, file] of files.entries())

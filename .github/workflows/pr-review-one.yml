@@ -86,7 +86,7 @@ jobs:
           claude_args: >-
             --model sonnet --effort low --max-turns 10 --tools "Read,StructuredOutput"
             --allowedTools "Read(./tools/pr-review/.review/input.json),Read(./tools/pr-review/.review/patch-*.txt),Read(./tools/pr-review/intake-prompt.md),StructuredOutput"
-            --json-schema '{"type":"object","additionalProperties":false,"properties":{"feature":{"type":"string","maxLength":700},"split":{"type":"string","maxLength":700}},"required":["feature","split"]}'
+            --json-schema '${{ steps.plan.outputs.intakeSchema }}'
       - id: gate
         if: steps.plan.outputs.needed == 'true'
         working-directory: tools/pr-review

@@ -277,7 +277,7 @@ test("publish, replay, reply and superseded publication against a simulated GitH
     saved.length = reviews.length = events.length = 0
     denyApproval = false
     const split = "Would you split out display geometry so it can land separately?"
-    process.env.INTAKE_JSON = JSON.stringify({ feature: "", split })
+    process.env.INTAKE_JSON = JSON.stringify({ feature: { decision: "proceed" }, split: { decision: "ask", question: split } })
     const previewKey = (await snapshot(307)).key
     saved.push({ id: 1, user: { login: "github-actions[bot]" }, body: "Thanks for opening this pull request. See #122." })
     assert.equal((await snapshot(307)).key, previewKey)
@@ -291,7 +291,7 @@ test("publish, replay, reply and superseded publication against a simulated GitH
     assert.deepEqual(events, ["APPROVE"])
 
     head = "e".repeat(40)
-    process.env.INTAKE_JSON = JSON.stringify({ feature: "Do you want reconnect notifications?", split })
+    process.env.INTAKE_JSON = JSON.stringify({ feature: { decision: "ask", question: "Do you want reconnect notifications?" }, split: { decision: "ask", question: split } })
     await cycle()
     const questions = () => saved.filter((c) => c.body.startsWith("## Clawdmeter PR intake"))
     const count = questions().length

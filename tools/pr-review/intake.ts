@@ -2,10 +2,25 @@ import { z } from "zod"
 
 export const intakeHeading = "## Clawdmeter PR intake"
 const question = z.string().trim().max(700)
-export const proposal = z.object({ feature: question, split: question }).strict()
+const decision = z.discriminatedUnion("decision", [
+  z.object({ decision: z.literal("proceed") }).strict(),
+  z.object({ decision: z.literal("ask"), question: question.min(1) }).strict(),
+])
+export const proposal = z.object({ feature: decision, split: decision }).strict()
+export const intakeOutputSchema = z.toJSONSchema(proposal, { target: "draft-7" })
+
+// Keep the persisted intake format compatible; only explicit asks create questions.
+export function proposalQuestions(value: unknown) {
+  const scope = proposal.parse(value)
+  return {
+    feature: scope.feature.decision === "ask" ? scope.feature.question : "",
+    split: scope.split.decision === "ask" ? scope.split.question : "",
+  }
+}
 export const replyIntent = z.enum(["progress", "review", "accept_feature", "defer_feature", "keep_together", "will_split"])
 export type Intent = z.infer<typeof replyIntent>
-const record = proposal.extend({
+const questions = z.object({ feature: question, split: question })
+const record = questions.extend({
   head: z.string().min(1),
   base: z.string().default(""), // Older intake records require fresh classification.
   reviewDue: z.boolean().default(false),
@@ -24,7 +39,7 @@ export function readIntake(body: string): Intake {
   return parseIntake(Buffer.from(marker[1], "base64").toString("utf8"))
 }
 
-export function reconcile(head: string, base: string, next: z.infer<typeof proposal>, prior?: Intake): Intake {
+export function reconcile(head: string, base: string, next: z.infer<typeof questions>, prior?: Intake): Intake {
   return {
     head, base, reviewDue: false, ...next,
     featureDecision: prior?.base === base && prior.feature === next.feature ? prior.featureDecision : "open",
