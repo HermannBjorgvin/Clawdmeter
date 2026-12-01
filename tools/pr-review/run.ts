@@ -126,16 +126,22 @@ async function run() {
     needs_evidence: "question:",
     preference: "question (maintainer):",
     nit: "suggestion (non-blocking):",
+    highlight: "note:",
     verified: "note:",
     fixed: "note:",
     justified: "note:",
   }
   const inlineComments: { path: string; line: number; side: "RIGHT"; body: string }[] = []
   const actions = new Set<string>()
+  const highlights = new Set<string>()
   const verified = new Set<string>()
   for (const f of review?.findings ?? []) {
     const detail = f.detail.replace(/\s+/g, " ").trim()
     const body = `**${labels[f.status]}** ${detail}`
+    if (f.status === "highlight") {
+      highlights.add(detail)
+      continue
+    }
     const item = f.path ? `**${labels[f.status]}** \`${f.path}\` — ${detail}` : body
     if (["verified", "fixed", "justified"].includes(f.status)) {
       verified.add(item)
@@ -173,6 +179,7 @@ async function run() {
     ...Array.from(actions, (item) => "- " + item),
     ...missing.map((m) => m.text),
     "",
+    ...(highlights.size ? ["**PR highlights**", "", ...Array.from(highlights, (h) => "- " + h), ""] : []),
     `<details><summary>Review details · ${verified.size} verified or resolved</summary>`,
     "",
     ...metadata,

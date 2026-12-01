@@ -88,6 +88,13 @@ test("publish, replay, reply and superseded publication against a simulated GitH
         path: "",
         line: 0,
       },
+      {
+        thread: "",
+        status: "highlight",
+        detail: "The battery build adds CI time.",
+        path: "README.md",
+        line: 1,
+      },
     ],
   })
   const cleanReview = JSON.parse(process.env.REVIEW_JSON)
@@ -104,6 +111,9 @@ test("publish, replay, reply and superseded publication against a simulated GitH
     body: "**suggestion (non-blocking):** Document the toggle.", line: 1, path: "README.md", side: "RIGHT",
   }])
   assert.doesNotMatch(saved[0].body, /Document the toggle/)
+  const visible = saved[0].body.split("<details>")[0]
+  assert.match(visible, /\*\*PR highlights\*\*\n\n- The battery build adds CI time\./)
+  assert.deepEqual((await snapshot(307)).outstanding, [])
   process.env.REVIEW_JSON = JSON.stringify(cleanReview)
   assert.deepEqual(events, ["APPROVE"])
   process.env.REVIEW_KEY = (await snapshot(307)).key

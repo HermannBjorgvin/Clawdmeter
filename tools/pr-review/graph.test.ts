@@ -47,6 +47,18 @@ test("#307 accepts coupled changes after the author explains the dependency", as
     "Recommend merge",
   )
 })
+test("#308 accepts related battery work and asks the contributor for outstanding hardware evidence", async () => {
+  const scope = finding("highlight", "The battery build adds CI time.", "old-split-question")
+  const batteryTest = finding("needs_evidence", "Confirm light sleep on battery.")
+  const input = { threads: ["old-split-question"] }
+  assert.equal(await outcome(input, { ...clean, findings: [scope, batteryTest] }), "Contributor follow-up")
+  assert.equal(await outcome(input, { ...clean, findings: [scope] }), "Recommend merge")
+})
+test("independent contributor work takes priority over a maintainer decision", async () => {
+  const evidence = finding("needs_evidence", "Verify the supported firmware.")
+  const choice = finding("preference", "Should the experimental editor be available by default?")
+  assert.equal(await outcome({}, { ...clean, findings: [evidence, choice] }), "Contributor follow-up")
+})
 test("#246 routes a product choice to the maintainer", async () => {
   assert.equal(
     await outcome({}, { ...clean, findings: [finding("preference", "Ship the custom editor?")] }),
