@@ -1,0 +1,89 @@
+import test from "node:test"
+import assert from "node:assert/strict"
+import { summaryItems } from "./history.ts"
+import { assessment, graph, type Assessment, type Input } from "./graph.ts"
+
+const initial: Input = { active: true, sha: "abc", ci: "passed", gaps: [], threads: [] }
+const clean: Assessment = { complete: true, summary: "Reviewed current revision", findings: [] }
+const outcome = async (input: Partial<Input>, review: Assessment | null) =>
+  (await graph.invoke({ input: { ...initial, ...input }, review })).outcome
+
+// Compact replay cases modeled on public discussions. Reviewer outputs are fixtures.
+const finding = (status: Assessment["findings"][number]["status"], detail: string, thread = "") => ({
+  status,
+  detail,
+  thread,
+  path: "",
+  line: 0,
+})
+test("#297 asks once for board evidence and then accepts the response", async () => {
+  assert.equal(
+    await outcome({}, { ...clean, findings: [finding("evidence", "Which board revision was tested?")] }),
+    "Contributor follow-up",
+  )
+  assert.equal(await outcome({}, clean), "Recommend merge")
+})
+test("#243 and #283 require a disposition for every earlier review thread", async () => {
+  const input = { threads: ["reconnect"] }
+  assert.equal(await outcome(input, clean), "Review incomplete")
+  assert.equal(
+    await outcome(input, {
+      ...clean,
+      findings: [finding("justified", "Reconnect also goes through the bounded path", "reconnect")],
+    }),
+    "Recommend merge",
+  )
+})
+test("#307 accepts coupled changes after the author explains the dependency", async () => {
+  assert.equal(
+    await outcome({}, { ...clean, findings: [finding("blocking", "Split the independent change")] }),
+    "Contributor follow-up",
+  )
+  assert.equal(
+    await outcome(
+      {},
+      { ...clean, findings: [finding("justified", "Both sides require the new protocol field")] },
+    ),
+    "Recommend merge",
+  )
+})
+test("#246 routes a product choice to the maintainer", async () => {
+  assert.equal(
+    await outcome({}, { ...clean, findings: [finding("preference", "Ship the custom editor?")] }),
+    "Maintainer decision needed",
+  )
+})
+test("#233 and incomplete inputs cannot produce a clean review", async () => {
+  assert.equal(await outcome({}, null), "Review needed")
+  assert.equal(await outcome({}, { ...clean, complete: false }), "Review incomplete")
+  assert.equal(await outcome({ gaps: ["Missing diff"] }, clean), "Review incomplete")
+})
+test("CI and lifecycle gates use the latest snapshot", async () => {
+  assert.equal(await outcome({ ci: "pending" }, clean), "Waiting for CI")
+  assert.equal(await outcome({ ci: "failed" }, clean), "Contributor follow-up")
+  assert.equal(await outcome({ active: false }, clean), "Inactive")
+})
+
+test("each numbered legacy finding needs its own disposition", async () => {
+  const items = summaryItems(
+    "comment-286",
+    "## Claude review\n\n1. Fixed rotation is sideways.\n2. Bright frame during rotation.",
+  )
+  assert.equal(items.length, 2)
+  const ids = items.map((f) => f.id)
+  assert.equal(
+    await outcome(
+      { threads: ids },
+      { ...clean, findings: [finding("fixed", "Verified quadrant", ids[0])] },
+    ),
+    "Review incomplete",
+  )
+})
+test("a reviewed history of 85 findings can reach the merge gate", async () => {
+  const threads = Array.from({ length: 85 }, (_, i) => String(i))
+  const review = assessment.parse({
+    ...clean,
+    findings: threads.map((id) => finding("fixed", "Verified", id)),
+  })
+  assert.equal(await outcome({ threads }, review), "Recommend merge")
+})
