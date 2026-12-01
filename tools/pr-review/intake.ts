@@ -1,0 +1,77 @@
+import { z } from "zod"
+
+export const intakeHeading = "## Clawdmeter PR intake"
+const question = z.string().trim().max(700)
+export const proposal = z.object({ feature: question, split: question }).strict()
+export const replyIntent = z.enum(["progress", "review", "accept_feature", "defer_feature", "keep_together", "will_split"])
+export type Intent = z.infer<typeof replyIntent>
+const record = proposal.extend({
+  head: z.string().min(1),
+  featureDecision: z.enum(["open", "accepted", "deferred"]),
+  splitDecision: z.enum(["open", "keep", "splitting"]),
+})
+export type Intake = z.infer<typeof record>
+
+export function parseIntake(json: string): Intake {
+  return record.parse(JSON.parse(json))
+}
+
+export function readIntake(body: string): Intake {
+  const marker = /\n<!-- intake-v1 ([A-Za-z0-9+/=]+) -->$/.exec(body)
+  if (!marker) throw Error("Unrecognized intake record")
+  return parseIntake(Buffer.from(marker[1], "base64").toString("utf8"))
+}
+
+export function reconcile(head: string, next: z.infer<typeof proposal>, prior?: Intake): Intake {
+  return {
+    head, ...next,
+    featureDecision: prior?.feature === next.feature ? prior.featureDecision : "open",
+    splitDecision: prior?.split === next.split ? prior.splitDecision : "open",
+  }
+}
+
+export function waitingOn(state: Intake) {
+  if (state.feature && state.featureDecision !== "accepted") return "feature"
+  if (state.split && state.splitDecision !== "keep") return "split"
+  return "ready"
+}
+
+export function sameQuestion(a: Intake | undefined, b: Intake) {
+  const gate = waitingOn(b)
+  return !!a && gate !== "ready" && waitingOn(a) === gate && a[gate] === b[gate]
+}
+
+export function answer(state: Intake, prior: Intake | undefined, intent: Intent, who: {
+  author: boolean; owner: boolean; fresh: boolean
+}): Intake {
+  // Only the question visible when this person replied can be answered.
+  if (!who.fresh || !sameQuestion(prior, state)) return state
+  const gate = waitingOn(state)
+  if (gate === "feature" && who.owner) {
+    if (intent === "accept_feature") return { ...state, featureDecision: "accepted" }
+    if (intent === "defer_feature") return { ...state, featureDecision: "deferred" }
+  }
+  if (gate === "split" && who.author) {
+    if (intent === "keep_together") return { ...state, splitDecision: "keep" }
+    if (intent === "will_split") return { ...state, splitDecision: "splitting" }
+  }
+  return state
+}
+
+export function intakeComment(state: Intake, owner: string) {
+  let text = "Scope is ready for code review."
+  switch (waitingOn(state)) {
+    case "feature":
+      text = state.featureDecision === "deferred"
+        ? "Feature review is on hold pending a revised scope or a new maintainer decision.\n\n" + state.feature
+        : "@" + owner + ", " + state.feature
+      break
+    case "split":
+      text = state.splitDecision === "splitting"
+        ? "Waiting for the revised scope.\n\n" + state.split
+        : state.split
+      break
+  }
+  const encoded = Buffer.from(JSON.stringify(state)).toString("base64")
+  return intakeHeading + "\n\n" + text + "\n\n<!-- intake-v1 " + encoded + " -->"
+}

@@ -1,6 +1,7 @@
 import { writeFile, mkdir, appendFile } from "node:fs/promises"
 import { assessment, graph, reviewOutputSchema } from "./graph.ts"
 import { api, heading, snapshot, target, verdictHeading } from "./github.ts"
+import { intakeComment, parseIntake, reconcile, sameQuestion, waitingOn, type Intake } from "./intake.ts"
 import { plan, type Trigger } from "./policy.ts"
 
 const number = Number(process.argv[2])
@@ -27,8 +28,18 @@ const body =
     : ""
 const changeRequested = comment && "state" in comment && comment.state === "CHANGES_REQUESTED" &&
   commentAuthor !== "github-actions[bot]"
-const route = changeRequested ? "review" : plan(trigger, previous, body)
-const needed = input.active && !input.gaps.length && route !== "refresh"
+const prior = context.priorIntake ?? (
+  previous.includes("Intake checked: `" + input.sha + "`")
+    ? reconcile(input.sha, { feature: "", split: "" })
+    : undefined
+)
+const pending = prior && waitingOn(prior) !== "ready"
+const changedScope = pending && prior.head !== input.sha
+const route = changedScope && (trigger === "sync" || trigger === "sweep") ? "review"
+  : changeRequested && !pending ? "review" : plan(trigger, previous, body)
+const classify = prior?.head !== input.sha
+const needed = input.active && !input.gaps.length && route !== "refresh" &&
+  (!pending || classify || route === "triage")
 const canPublish = stage === "publish" && input.active
 
 function liveStatus(code: string, revisionMatches: boolean) {
@@ -53,16 +64,26 @@ async function publishSummary(message: string) {
 }
 async function run() {
   if (stage === "preview") {
-    console.log({ pr: number, head: input.sha, ci: input.ci, route, gaps: input.gaps })
+    console.log({ pr: number, head: input.sha, ci: input.ci, route, classify, intake: prior && waitingOn(prior), gaps: input.gaps })
     return
   }
   if (stage === "plan") {
     await appendFile(
       process.env.GITHUB_OUTPUT!,
-      `key=${data.key}\nactive=${input.active}\nneeded=${needed}\ntriage=${needed && route === "triage"}\n`,
+      `key=${data.key}\nactive=${input.active}\nneeded=${needed}\ntriage=${needed && route === "triage"}\nclassify=${needed && classify}\n`,
     )
     if (!needed) return
     await mkdir(".review", { recursive: true })
+    const answeredAt = comment && ("updatedAt" in comment ? comment.updatedAt : comment.updated)
+    await writeFile(".review/gate.json", JSON.stringify({
+      head: input.sha, prior, classify, triage: route === "triage",
+      who: {
+        author: commentAuthor === context.author,
+        owner: commentAuthor?.toLowerCase() === target.owner.toLowerCase(),
+        fresh: Boolean(answeredAt && data.intake?.created_at &&
+          Date.parse(answeredAt) >= Date.parse(data.intake.created_at)),
+      },
+    }))
     if (route === "triage")
       await writeFile(
         ".review/replies.json",
@@ -70,6 +91,7 @@ async function run() {
           {
             title: context.title,
             previous,
+            intake: prior,
             ci: input.ci,
             head: input.sha,
             comment,
@@ -103,7 +125,8 @@ async function run() {
     console.log("PR changed or inactive. Discarding result.")
     return
   }
-  if (route === "refresh" || process.env.REVIEW_REUSE === "true") {
+  if (!needed && pending && stage === "report") console.log(intakeComment(prior, target.owner).split("\n<!--")[0])
+  if (route === "refresh" || process.env.REVIEW_REUSE === "true" || (!needed && pending)) {
     if (!previous) return
     const code = /^Code assessment: (.+)$/m.exec(previous)?.[1] || "Review incomplete"
     const same = previous.includes(
@@ -115,6 +138,24 @@ async function run() {
         .replace(/^Current CI: .*$/m, "Current CI: " + input.ci),
     )
     return
+  }
+  let scope: Intake | undefined
+  if (needed) {
+    if (!process.env.REVIEW_GATE) throw Error("Intake did not produce a decision")
+    scope = parseIntake(process.env.REVIEW_GATE)
+    if (scope.head !== input.sha) throw Error("Intake evaluated a different revision")
+    const waiting = waitingOn(scope) !== "ready"
+    if (waiting || data.intake) {
+      const message = intakeComment(scope, target.owner)
+      console.log(message.split("\n<!--")[0])
+      if (canPublish && message !== data.intake?.body && await currentRevision()) {
+        if (data.intake && (!waiting || sameQuestion(prior, scope)))
+          await api.rest.issues.updateComment({ ...target, comment_id: data.intake.id, body: message })
+        else
+          await api.rest.issues.createComment({ ...target, issue_number: number, body: message })
+      }
+    }
+    if (waiting) return
   }
   const review = process.env.REVIEW_JSON ? assessment.parse(JSON.parse(process.env.REVIEW_JSON)) : null
   const checked = new Set(review?.findings.map((f) => f.thread))
@@ -163,6 +204,7 @@ async function run() {
   }
 
   const metadata = [
+    ...(scope ? ["Intake checked: `" + scope.head + "`"] : []),
     "Code assessment: " + code,
     "Reviewed commit: `" + input.sha + "` · base `" + context.base + "`",
   ]

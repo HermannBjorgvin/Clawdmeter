@@ -1,3 +1,4 @@
+import { intakeHeading, readIntake } from "./intake.ts"
 import { courtesy, summaryItems } from "./history.ts"
 import { Octokit } from "@octokit/rest"
 import { createHash } from "node:crypto"
@@ -66,6 +67,10 @@ export async function snapshot(number: number) {
   const summary = comments.find(
     (c) => c.user?.login === "github-actions[bot]" && c.body?.startsWith(heading + "\n"),
   )
+  const intake = comments.findLast((c) =>
+    c.user?.login === "github-actions[bot]" && c.body?.startsWith(intakeHeading + "\n"),
+  )
+  const priorIntake = intake?.body ? readIntake(intake.body) : undefined
   const previous = summary?.body || ""
   // Older summaries recorded unresolved items with bare status labels.
   const outstanding = [...previous.matchAll(/^- \*\*(?:blocking|evidence|preference|issue \(blocking\):|question:|question \(maintainer\):)\*\* .+$/gm)].map(
@@ -83,7 +88,13 @@ export async function snapshot(number: number) {
       gaps.push("Incomplete patch for " + f.filename)
     }
   }
-  const conversation = comments.filter((c) => c.id !== summary?.id && !courtesy(c.body))
+  const conversation = comments.filter((c) => {
+    if (c.id === summary?.id || courtesy(c.body)) return false
+    if (c.user?.login !== "github-actions[bot]") return true
+    // Welcome links can arrive while intake runs; they do not change the review snapshot.
+    return !c.body?.startsWith("Thanks for opening this pull request.") &&
+      !c.body?.startsWith(intakeHeading + "\n")
+  })
   const legacy = conversation.filter(
     (c) => c.user?.login === "github-actions[bot]" && /^## Claude review(?:\s|$)/i.test(c.body || ""),
   )
@@ -101,6 +112,7 @@ export async function snapshot(number: number) {
   ]
   const context = {
     previous,
+    priorIntake,
     title: pr.title,
     body: pr.body,
     author: pr.user.login,
@@ -127,6 +139,7 @@ export async function snapshot(number: number) {
         author: r.user?.login,
         association: r.author_association,
         commit: r.commit_id,
+        updated: r.submitted_at,
         body: r.body,
         state: r.state,
       })),
@@ -170,7 +183,7 @@ export async function snapshot(number: number) {
     gaps,
     threads: [...relevantThreads.map((t) => t.id), ...summaryChecks.map((f) => f.id)],
   }
-  return { input, context, summary, previous, outstanding, key: digest(context) }
+  return { input, context, intake, summary, previous, outstanding, key: digest(context) }
 }
 
 export function ciStatus(conclusions: (string | null | undefined)[]): Input["ci"] {

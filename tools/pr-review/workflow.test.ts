@@ -1,3 +1,6 @@
+import { mkdtemp, readFile, writeFile, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { inPilot, plan } from "./policy.ts"
@@ -5,7 +8,7 @@ import { api, ciStatus, snapshot } from "./github.ts"
 
 test("publish, replay, reply and superseded publication against a simulated GitHub API", async () => {
   const calls: string[] = []
-  const saved: { id: number; user: { login: string }; body: string }[] = []
+  const saved: { id: number; user: { login: string }; body: string; created_at?: string; updated_at?: string }[] = []
   const events: string[] = []
   const inline: unknown[] = []
   let denyApproval = false
@@ -55,9 +58,10 @@ test("publish, replay, reply and superseded publication against a simulated GitH
           user: { login: "github-actions[bot]" },
         })
       }
-      if (opts.method === "PATCH" && url.endsWith("/comments/1")) saved[0].body = String(opts.body)
+      if (opts.method === "PATCH" && url.includes("/comments/"))
+        saved.find((c) => c.id === Number(url.split("/").at(-1)))!.body = String(opts.body)
       else if (url.endsWith("/comments"))
-        saved.push({ id: 1, user: { login: "github-actions[bot]" }, body: String(opts.body) })
+        saved.push({ id: saved.length + 1, user: { login: "github-actions[bot]" }, body: String(opts.body), created_at: "2026-01-01T00:00:00Z" })
       data = {}
     } else if (url.includes("/comments")) data = saved
     else if (url.includes("/reviews")) data = reviews
@@ -75,6 +79,8 @@ test("publish, replay, reply and superseded publication against a simulated GitH
     return { url, status: 200, headers: {}, data } as never
   })
   const key = (await snapshot(307)).key
+  const clearGate = () => JSON.stringify({ head, feature: "", split: "", featureDecision: "open", splitDecision: "open" })
+  process.env.REVIEW_GATE = clearGate()
   process.env.REVIEW_STAGE = "publish"
   process.env.REVIEW_KEY = key
   process.env.REVIEW_JSON = JSON.stringify({
@@ -124,6 +130,7 @@ test("publish, replay, reply and superseded publication against a simulated GitH
   const reviewed = saved[0].body
   delete process.env.REVIEW_JSON
   head = "c".repeat(40)
+  process.env.REVIEW_GATE = clearGate()
   for (const trigger of ["sync", "ci", "sweep"] as const) {
     process.env.REVIEW_TRIGGER = trigger
     process.env.REVIEW_KEY = (await snapshot(307)).key
@@ -164,6 +171,7 @@ test("publish, replay, reply and superseded publication against a simulated GitH
   await import("./run.ts?resolved" as string)
   assert.equal(events.at(-1), "APPROVE")
   head = "d".repeat(40)
+  process.env.REVIEW_GATE = clearGate()
   denyApproval = true
   process.env.REVIEW_KEY = (await snapshot(307)).key
   await import("./run.ts?permission" as string)
@@ -195,6 +203,83 @@ test("publish, replay, reply and superseded publication against a simulated GitH
   threadBody = "Request changed"
   await import("./run.ts?stale" as string)
   assert.equal(writes, calls.length)
+
+  // Walk through plan → model fixtures → gate → publish using the real entry points.
+  const originalDir = process.cwd()
+  const scratch = await mkdtemp(join(tmpdir(), "review-intake-"))
+  let attempt = 0
+  async function stage(name: string) {
+    process.env.REVIEW_STAGE = name
+    await import(("./run.ts?intake-" + ++attempt) as string)
+  }
+  async function outputs() {
+    return Object.fromEntries((await readFile(process.env.GITHUB_OUTPUT!, "utf8")).trim().split("\n").map(
+      (line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)],
+    ))
+  }
+  async function cycle(reply?: { login: string; body: string; intent: string }, trigger = "review") {
+    process.env.REVIEW_TRIGGER = reply ? "comment" : trigger
+    process.env.COMMENT_KIND = "issue"
+    process.env.COMMENT_ID = "0"
+    if (reply) {
+      const id = saved.length + 1
+      saved.push({ id, user: { login: reply.login }, body: reply.body, updated_at: "2026-01-02T00:00:00Z" })
+      process.env.COMMENT_ID = String(id)
+    }
+    await writeFile(process.env.GITHUB_OUTPUT!, "")
+    await stage("plan")
+    const plan = await outputs()
+    process.env.REVIEW_KEY = plan.key
+    delete process.env.REVIEW_GATE
+    delete process.env.REVIEW_JSON
+    if (plan.needed === "true") {
+      process.env.REPLY_JSON = JSON.stringify({ intent: reply?.intent })
+      await import(("./gate.ts?" + ++attempt) as string)
+      const gate = await outputs()
+      if (gate.state) process.env.REVIEW_GATE = gate.state
+      if (gate.review === "true") process.env.REVIEW_JSON = JSON.stringify(cleanReview)
+    }
+    process.env.REVIEW_REUSE = String(reply?.intent === "progress")
+    await stage("publish")
+    return plan
+  }
+  try {
+    process.chdir(scratch)
+    process.env.GITHUB_OUTPUT = join(scratch, "outputs")
+    saved.length = reviews.length = events.length = 0
+    denyApproval = false
+    const split = "Would you split out display geometry so it can land separately?"
+    process.env.INTAKE_JSON = JSON.stringify({ feature: "", split })
+    const previewKey = (await snapshot(307)).key
+    saved.push({ id: 1, user: { login: "github-actions[bot]" }, body: "Thanks for opening this pull request. See #122." })
+    assert.equal((await snapshot(307)).key, previewKey)
+    await cycle()
+    assert.match(saved[1].body, /split out display geometry/)
+    assert.equal((await cycle(undefined, "sweep")).needed, "false")
+    assert.equal((await cycle({ login: "author", body: "Thanks!", intent: "progress" })).needed, "false")
+    await cycle({ login: "other", body: "Keep these together.", intent: "keep_together" })
+    assert.equal(events.length, 0)
+    await cycle({ login: "author", body: "I'd like to keep these together.", intent: "keep_together" })
+    assert.deepEqual(events, ["APPROVE"])
+
+    head = "e".repeat(40)
+    process.env.INTAKE_JSON = JSON.stringify({ feature: "Do you want reconnect notifications?", split })
+    await cycle()
+    const questions = () => saved.filter((c) => c.body.startsWith("## Clawdmeter PR intake"))
+    const count = questions().length
+    await cycle({ login: "author", body: "I want notifications.", intent: "accept_feature" })
+    await cycle({ login: "HermannBjorgvin", body: "Please review.", intent: "review" })
+    await cycle({ login: "HermannBjorgvin", body: "Leave this out for now.", intent: "defer_feature" })
+    assert.equal(events.length, 1)
+    assert.equal(questions().length, count)
+    assert.match(questions().at(-1)!.body, /on hold/)
+    await cycle({ login: "HermannBjorgvin", body: "Yes, I want the notifications.", intent: "accept_feature" })
+    assert.equal(events.length, 2) // Author's split decision still applies to the unchanged scope.
+  } finally {
+    process.chdir(originalDir)
+    await rm(scratch, { recursive: true, force: true })
+  }
+
 })
 test("pilot opt-in matches whole PR numbers", () => {
   assert.equal(inPilot(28, ""), false)
