@@ -14,6 +14,9 @@ export const assessment = z.object({
     }),
   ),
 })
+// Claude Code validates --json-schema with a draft-07 validator.
+export const reviewOutputSchema = z.toJSONSchema(assessment, { target: "draft-7" })
+
 export type Assessment = z.infer<typeof assessment>
 export interface Input {
   active: boolean

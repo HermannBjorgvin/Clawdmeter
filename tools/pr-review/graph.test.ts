@@ -1,7 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { summaryItems } from "./history.ts"
-import { assessment, graph, type Assessment, type Input } from "./graph.ts"
+import { assessment, graph, reviewOutputSchema, type Assessment, type Input } from "./graph.ts"
 
 const initial: Input = { active: true, sha: "abc", ci: "passed", gaps: [], threads: [] }
 const clean: Assessment = { complete: true, summary: "Reviewed current revision", findings: [] }
@@ -86,4 +86,9 @@ test("a reviewed history of 85 findings can reach the merge gate", async () => {
     findings: threads.map((id) => finding("fixed", "Verified", id)),
   })
   assert.equal(await outcome({ threads }, review), "Recommend merge")
+})
+
+test("Claude Code receives a draft-07 assessment schema", () => {
+  assert.equal(reviewOutputSchema.$schema, "http://json-schema.org/draft-07/schema#")
+  assert.deepEqual(reviewOutputSchema.required, ["complete", "summary", "findings"])
 })

@@ -1,6 +1,5 @@
 import { writeFile, mkdir, appendFile } from "node:fs/promises"
-import { z } from "zod"
-import { assessment, graph } from "./graph.ts"
+import { assessment, graph, reviewOutputSchema } from "./graph.ts"
 import { api, heading, snapshot, target } from "./github.ts"
 import { plan, type Trigger } from "./policy.ts"
 
@@ -82,7 +81,7 @@ async function run() {
       )
     await appendFile(
       process.env.GITHUB_OUTPUT!,
-      "schema=" + JSON.stringify(z.toJSONSchema(assessment)) + "\n",
+      "schema=" + JSON.stringify(reviewOutputSchema) + "\n",
     )
     const { files, ...rest } = context
     for (const [i, file] of files.entries())
