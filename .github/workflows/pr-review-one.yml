@@ -76,7 +76,7 @@ jobs:
           allowed_non_write_users: '*'
           prompt: Follow the trusted instructions in tools/pr-review/review-prompt.md.
           claude_args: >-
-            --model opus --effort high --max-turns 35
+            --model opus --effort medium
             --tools "Read,StructuredOutput"
             --allowedTools "Read(./tools/pr-review/.review/**),Read(./tools/pr-review/review-prompt.md),Read(./.github/pull_request_template.md),Read(./CLAUDE.md),StructuredOutput"
             --json-schema '${{ steps.plan.outputs.schema }}'
