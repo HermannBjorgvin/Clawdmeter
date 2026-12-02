@@ -279,7 +279,8 @@ async function run() {
   )
   const states = { APPROVE: "APPROVED", REQUEST_CHANGES: "CHANGES_REQUESTED", COMMENT: "COMMENTED" }
   async function submit(event: keyof typeof states, verdict: string) {
-    const body = `${verdictHeading}\n\n${verdict}\n\nReviewed base: \`${context.base}\``
+    const mention = code === "Recommend merge" ? `@${target.owner}\n\n` : ""
+    const body = `${verdictHeading}\n\n${mention}${verdict}\n\nReviewed base: \`${context.base}\``
     const repeated = latest?.state === states[event] && latest.commit === input.sha && latest.body === body
     if (repeated && !inlineComments.length) return
     if (!(await currentRevision())) return

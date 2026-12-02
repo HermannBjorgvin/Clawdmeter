@@ -8,10 +8,28 @@ let trigger: Trigger = "review"
 let commentId = "0"
 let kind = "issue"
 const event = process.env.GITHUB_EVENT_NAME
+let publish = event !== "workflow_dispatch"
+async function openPullRequests() {
+  return (await api.paginate(api.rest.pulls.list, { ...target, state: "open", per_page: 100 }))
+    .filter((p) => !p.draft)
+    .map((p) => p.number)
+}
 switch (event) {
-  case "workflow_dispatch":
-    numbers = [Number(e.inputs.pr)]
+  case "workflow_dispatch": {
+    // Omitted inputs preserve the existing single-PR, read-only CLI invocation.
+    const { scope = "single", mode = "preview", pr = "" } = e.inputs ?? {}
+    if (!["single", "all"].includes(scope) || !["preview", "publish"].includes(mode))
+      throw Error("Invalid manual review scope or mode")
+    publish = mode === "publish"
+    if (scope === "all") {
+      if (String(pr).trim()) throw Error("Leave the PR number blank when scope is all")
+      numbers = await openPullRequests()
+    } else {
+      if (!/^[1-9]\d*$/.test(String(pr).trim())) throw Error("A PR number is required when scope is single")
+      numbers = [Number(pr)]
+    }
     break
+  }
   case "pull_request_target":
     numbers = [e.pull_request.number]
     if (e.action === "synchronize") trigger = "sync"
@@ -58,9 +76,7 @@ switch (event) {
   }
   case "schedule":
     trigger = "sweep"
-    numbers = (await api.paginate(api.rest.pulls.list, { ...target, state: "open", per_page: 100 }))
-      .filter((p) => !p.draft)
-      .map((p) => p.number)
+    numbers = await openPullRequests()
     break
   default:
     throw Error("Unknown event")
@@ -71,5 +87,5 @@ if (event !== "workflow_dispatch" && process.env.AUTO_REVIEW !== "true")
   numbers = numbers.filter((n) => inPilot(n, process.env.PILOT_PRS || ""))
 await appendFile(
   process.env.GITHUB_OUTPUT!,
-  `prs=${JSON.stringify(numbers)}\ntrigger=${trigger}\nkind=${kind}\ncommentId=${commentId}\n`,
+  `prs=${JSON.stringify(numbers)}\ntrigger=${trigger}\nkind=${kind}\ncommentId=${commentId}\npublish=${publish}\n`,
 )

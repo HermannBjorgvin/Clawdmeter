@@ -2,10 +2,22 @@ name: PR review assistant
 on:
   workflow_dispatch:
     inputs:
-      pr:
-        description: Pull request number for a read-only run
+      scope:
+        description: Review one PR or all open non-draft PRs
         required: true
+        type: choice
+        options: [single, all]
+        default: single
+      pr:
+        description: PR number for single scope; leave blank for all
+        required: false
         type: string
+      mode:
+        description: Preview in logs or publish reviews and comments
+        required: true
+        type: choice
+        options: [preview, publish]
+        default: preview
   pull_request_target:
     types: [opened, reopened, ready_for_review, synchronize, review_requested]
   issue_comment:
@@ -31,6 +43,7 @@ jobs:
       trigger: ${{ steps.select.outputs.trigger }}
       kind: ${{ steps.select.outputs.kind }}
       commentId: ${{ steps.select.outputs.commentId }}
+      publish: ${{ steps.select.outputs.publish }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -67,6 +80,6 @@ jobs:
       trigger: ${{ needs.select.outputs.trigger }}
       kind: ${{ needs.select.outputs.kind }}
       commentId: ${{ needs.select.outputs.commentId }}
-      publish: ${{ github.event_name != 'workflow_dispatch' }}
+      publish: ${{ fromJSON(needs.select.outputs.publish) }}
     secrets:
       claude_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}

@@ -152,6 +152,7 @@ test("publish, replay, reply and superseded publication against a simulated GitH
   assert.deepEqual((await snapshot(307)).outstanding, [])
   process.env.REVIEW_JSON = JSON.stringify(cleanReview)
   assert.deepEqual(events, ["APPROVE"])
+  assert.match(reviews.at(-1)!.body, /@HermannBjorgvin\n\nRecommend merge\./)
   process.env.REVIEW_KEY = (await snapshot(307)).key
   await import("./run.ts?repeat" as string)
   assert.deepEqual(events, ["APPROVE"])
@@ -181,6 +182,7 @@ test("publish, replay, reply and superseded publication against a simulated GitH
   })
   await import("./run.ts?followup" as string)
   assert.equal(events.at(-1), "REQUEST_CHANGES")
+  assert.doesNotMatch(reviews.at(-1)!.body, /@HermannBjorgvin/)
   assert.match(saved[0].body, /issue \(blocking\):/)
   process.env.REVIEW_TRIGGER = "review"
   process.env.REVIEW_KEY = (await snapshot(307)).key
