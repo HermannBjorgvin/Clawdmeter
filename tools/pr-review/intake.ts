@@ -17,15 +17,17 @@ export function proposalQuestions(value: unknown) {
     split: scope.split.decision === "ask" ? scope.split.question : "",
   }
 }
-export const replyDecision = z.discriminatedUnion("intent", [
-  z.object({ intent: z.literal("progress"), feature: z.literal("none"), split: z.literal("none") }).strict(),
-  z.object({
-    intent: z.literal("review"),
-    feature: z.enum(["none", "accept", "defer"]),
-    split: z.enum(["none", "keep", "split"]),
-  }).strict(),
-])
-export const replyOutputSchema = z.toJSONSchema(replyDecision, { target: "draft-7" })
+// Claude accepts a plain object schema; discriminated unions emit unsupported oneOf.
+const replyShape = z.object({
+  intent: z.enum(["progress", "review"]),
+  feature: z.enum(["none", "accept", "defer"]),
+  split: z.enum(["none", "keep", "split"]),
+}).strict()
+export const replyOutputSchema = z.toJSONSchema(replyShape, { target: "draft-7" })
+export const replyDecision = replyShape.refine(
+  reply => reply.intent !== "progress" || (reply.feature === "none" && reply.split === "none"),
+  "Progress updates cannot carry intake decisions",
+)
 export type ReplyDecision = z.infer<typeof replyDecision>
 const questions = z.object({ feature: question, split: question })
 const record = questions.extend({

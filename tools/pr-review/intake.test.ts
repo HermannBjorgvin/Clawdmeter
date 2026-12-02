@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { answer, intakeOutputSchema, parseIntake, proposalQuestions, reconcile, replyDecision, waitingOn } from "./intake.ts"
+import { answer, intakeOutputSchema, parseIntake, proposalQuestions, reconcile, replyDecision, replyOutputSchema, waitingOn } from "./intake.ts"
 
 test("bug-fix intake can ask about a split without opening a feature gate", () => {
   const scope = proposalQuestions({
@@ -89,6 +89,12 @@ test("combined decisions retain actor, freshness and per-question scope checks",
 })
 
 test("reply schema requires separate explicit decisions and rejects ambiguous payloads", () => {
+  assert.equal(replyOutputSchema.type, "object")
+  assert.deepEqual(replyOutputSchema.required, ["intent", "feature", "split"])
+  assert.equal(replyOutputSchema.additionalProperties, false)
+  assert.doesNotMatch(JSON.stringify(replyOutputSchema), /"(?:oneOf|anyOf|allOf)":/)
+  assert.deepEqual(replyDecision.parse({ intent: "review", feature: "accept", split: "keep" }),
+    { intent: "review", feature: "accept", split: "keep" })
   for (const value of [
     { intent: "accept_feature" },
     { intent: "review", feature: "accept" },
