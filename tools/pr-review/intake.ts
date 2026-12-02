@@ -17,8 +17,16 @@ export function proposalQuestions(value: unknown) {
     split: scope.split.decision === "ask" ? scope.split.question : "",
   }
 }
-export const replyIntent = z.enum(["progress", "review", "accept_feature", "defer_feature", "keep_together", "will_split"])
-export type Intent = z.infer<typeof replyIntent>
+export const replyDecision = z.discriminatedUnion("intent", [
+  z.object({ intent: z.literal("progress"), feature: z.literal("none"), split: z.literal("none") }).strict(),
+  z.object({
+    intent: z.literal("review"),
+    feature: z.enum(["none", "accept", "defer"]),
+    split: z.enum(["none", "keep", "split"]),
+  }).strict(),
+])
+export const replyOutputSchema = z.toJSONSchema(replyDecision, { target: "draft-7" })
+export type ReplyDecision = z.infer<typeof replyDecision>
 const questions = z.object({ feature: question, split: question })
 const record = questions.extend({
   head: z.string().min(1),
@@ -60,19 +68,19 @@ export function sameQuestion(a: Intake | undefined, b: Intake) {
   return !!a && a.base === b.base && gate !== "ready" && waitingOn(a) === gate && a[gate] === b[gate]
 }
 
-export function answer(state: Intake, prior: Intake | undefined, intent: Intent, who: {
+export function answer(state: Intake, prior: Intake | undefined, reply: ReplyDecision, who: {
   author: boolean; owner: boolean; fresh: boolean
 }): Intake {
-  // Only the question visible when this person replied can be answered.
-  if (!who.fresh || !sameQuestion(prior, state)) return state
-  const gate = waitingOn(state)
-  if (gate === "feature" && who.owner) {
-    if (intent === "accept_feature") return { ...state, featureDecision: "accepted" }
-    if (intent === "defer_feature") return { ...state, featureDecision: "deferred" }
+  // Explicit decisions can cover both gates, including a split not yet displayed.
+  // Each must still refer to the same scope that existed when the reply arrived.
+  if (!who.fresh || !prior || prior.base !== state.base) return state
+  if (state.feature && prior.feature === state.feature && who.owner) {
+    if (reply.feature === "accept") state = { ...state, featureDecision: "accepted" }
+    if (reply.feature === "defer") state = { ...state, featureDecision: "deferred" }
   }
-  if (gate === "split" && who.author) {
-    if (intent === "keep_together") return { ...state, splitDecision: "keep" }
-    if (intent === "will_split") return { ...state, splitDecision: "splitting" }
+  if (state.split && prior.split === state.split && (who.author || who.owner)) {
+    if (reply.split === "keep") state = { ...state, splitDecision: "keep" }
+    if (reply.split === "split") state = { ...state, splitDecision: "splitting" }
   }
   return state
 }

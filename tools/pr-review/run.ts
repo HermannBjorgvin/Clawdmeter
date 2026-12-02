@@ -1,7 +1,7 @@
 import { writeFile, mkdir, appendFile } from "node:fs/promises"
 import { assessment, graph, reviewOutputSchema } from "./graph.ts"
 import { api, heading, snapshot, target, verdictHeading } from "./github.ts"
-import { intakeComment, intakeHeading, intakeOutputSchema, parseIntake, reconcile, sameQuestion, waitingOn, type Intake } from "./intake.ts"
+import { intakeComment, intakeHeading, intakeOutputSchema, replyOutputSchema, parseIntake, reconcile, sameQuestion, waitingOn, type Intake } from "./intake.ts"
 import { plan, type Trigger } from "./policy.ts"
 
 const number = Number(process.argv[2])
@@ -89,7 +89,10 @@ async function run() {
             title: context.title,
             previous,
             intake: prior,
-            decisionReplies: data.decisionReplies.some(r => r.id === reply?.id) ? data.decisionReplies : [],
+            // Apply only this authenticated actor's decisions; never attribute another
+            // person's approval to the actor whose event is being processed.
+            decisionReplies: data.decisionReplies.some(r => r.id === reply?.id)
+              ? data.decisionReplies.filter(r => r.login.toLowerCase() === reply!.login.toLowerCase()) : [],
             head: input.sha,
             comment,
             thread: context.threads.find((t) =>
@@ -102,7 +105,8 @@ async function run() {
       )
     await appendFile(
       process.env.GITHUB_OUTPUT!,
-      "schema=" + JSON.stringify(reviewOutputSchema) + "\nintakeSchema=" + JSON.stringify(intakeOutputSchema) + "\n",
+      "schema=" + JSON.stringify(reviewOutputSchema) + "\nintakeSchema=" + JSON.stringify(intakeOutputSchema) +
+      "\nreplySchema=" + JSON.stringify(replyOutputSchema) + "\n",
     )
     const { files, ...rest } = context
     for (const [i, file] of files.entries())

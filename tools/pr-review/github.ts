@@ -123,22 +123,22 @@ export async function snapshot(number: number) {
   // Reconcile the decision-maker's replies as a conversation: an explicit correction can
   // arrive during Opus, and a subsequent progress update must not erase a valid answer.
   type ReplyOrigin = { kind: "conversation" | "review" | "inline"; thread?: string; path?: string; root?: string }
-  const decisionReplies: { id: string; at: string; body: string; origin: ReplyOrigin }[] = []
+  const decisionReplies: { id: string; login: string; at: string; body: string; origin: ReplyOrigin }[] = []
   if (intake && priorIntake && waitingOn(priorIntake) !== "ready") {
-    const decider = (waitingOn(priorIntake) === "feature" ? owner : pr.user.login).toLowerCase()
+    const deciders = new Set([owner.toLowerCase(), pr.user.login.toLowerCase()])
     const candidates = [
       ...comments.map(c => ({ id: c.node_id, login: c.user?.login, body: c.body, updated: c.updated_at, origin: { kind: "conversation" as const } })),
       ...reviews.map(r => ({ id: r.node_id, login: r.user?.login, body: r.body, updated: undefined, origin: { kind: "review" as const } })),
       ...threads.flatMap(t => t.comments.nodes.map(c => ({ id: c.id, login: c.author?.login, body: c.body, updated: c.updatedAt,
         origin: { kind: "inline" as const, thread: t.id, path: c.path, root: t.comments.nodes[0]?.body } }))),
-    ].filter(c => c.login?.toLowerCase() === decider && c.body?.trim() && !courtesy(c.body) &&
+    ].filter(c => c.login && deciders.has(c.login.toLowerCase()) && c.body?.trim() && !courtesy(c.body) &&
       (!c.updated || Date.parse(c.updated) >= Date.parse(intake.created_at)))
     const bodies = await commentVersions(candidates.map(c => c.id))
     for (const c of candidates) {
       const v = bodies.get(c.id)
-      if (!v || !authoredVersion(v, c.body, decider, "User")) continue
+      if (!v || !c.login || !authoredVersion(v, c.body, c.login, "User")) continue
       const at = v.lastEditedAt || v.createdAt
-      if (Date.parse(at) >= Date.parse(intake.created_at)) decisionReplies.push({ id: v.id, at, body: v.body, origin: c.origin })
+      if (Date.parse(at) >= Date.parse(intake.created_at)) decisionReplies.push({ id: v.id, login: c.login, at, body: v.body, origin: c.origin })
     }
     decisionReplies.sort((a, b) => a.at.localeCompare(b.at))
   }

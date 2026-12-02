@@ -6,6 +6,7 @@ import assert from "node:assert/strict"
 import { inPilot, plan } from "./policy.ts"
 import { api, ciStatus, snapshot } from "./github.ts"
 import { source } from "./source.ts"
+import { type ReplyDecision } from "./intake.ts"
 
 test("publish, replay, reply and superseded publication against a simulated GitHub API", async (t) => {
   const calls: string[] = []
@@ -249,7 +250,7 @@ test("publish, replay, reply and superseded publication against a simulated GitH
       (line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)],
     ))
   }
-  async function cycle(reply?: { login: string; body: string; intent: string }, trigger = "review", duringReview?: () => void) {
+  async function cycle(reply?: { login: string; body: string } & Partial<ReplyDecision>, trigger = "review", duringReview?: () => void) {
     process.env.REVIEW_TRIGGER = reply ? "comment" : trigger
     process.env.COMMENT_KIND = "issue"
     process.env.COMMENT_ID = "0"
@@ -265,7 +266,9 @@ test("publish, replay, reply and superseded publication against a simulated GitH
     delete process.env.REVIEW_GATE
     delete process.env.REVIEW_JSON
     if (plan.needed === "true") {
-      process.env.REPLY_JSON = JSON.stringify({ intent: reply?.intent })
+      process.env.REPLY_JSON = JSON.stringify({
+        intent: reply?.intent ?? "review", feature: reply?.feature ?? "none", split: reply?.split ?? "none",
+      })
       await import(("./gate.ts?" + ++attempt) as string)
       const gate = await outputs()
       if (gate.state) process.env.REVIEW_GATE = gate.state
@@ -290,9 +293,9 @@ test("publish, replay, reply and superseded publication against a simulated GitH
     assert.match(saved[1].body, /split out display geometry/)
     assert.equal((await cycle(undefined, "sweep")).needed, "false")
     assert.equal((await cycle({ login: "author", body: "Thanks!", intent: "progress" })).needed, "false")
-    await cycle({ login: "other", body: "Keep these together.", intent: "keep_together" })
+    await cycle({ login: "other", body: "Keep these together.", intent: "review", split: "keep" })
     assert.equal(events.length, 0)
-    await cycle({ login: "author", body: "I'd like to keep these together.", intent: "keep_together" })
+    await cycle({ login: "author", body: "I'd like to keep these together.", intent: "review", split: "keep" })
     assert.deepEqual(events, ["APPROVE"])
 
     head = "e".repeat(40)
@@ -300,21 +303,21 @@ test("publish, replay, reply and superseded publication against a simulated GitH
     await cycle()
     const questions = () => saved.filter((c) => c.body.startsWith("## Clawdmeter PR intake"))
     const count = questions().length
-    await cycle({ login: "author", body: "I want notifications.", intent: "accept_feature" })
+    await cycle({ login: "author", body: "I want notifications.", intent: "review", feature: "accept" })
     await cycle({ login: "HermannBjorgvin", body: "Please review.", intent: "review" })
-    await cycle({ login: "HermannBjorgvin", body: "Leave this out for now.", intent: "defer_feature" })
+    await cycle({ login: "HermannBjorgvin", body: "Leave this out for now.", intent: "review", feature: "defer" })
     assert.equal(events.length, 1)
     assert.equal(questions().length, count)
     assert.match(questions().at(-1)!.body, /on hold/)
-    await cycle({ login: "HermannBjorgvin", body: "Yes, I want the notifications.", intent: "accept_feature" })
+    await cycle({ login: "HermannBjorgvin", body: "Yes, I want the notifications.", intent: "review", feature: "accept" })
     assert.equal(events.length, 2) // Author's split decision still applies to the unchanged scope.
 
     // A base-only retarget changes the diff. Revisit both gates, including accepted questions.
     base = "f".repeat(40)
     assert.equal((await cycle()).classify, "true")
     const owner = "HermannBjorgvin"
-    const accept = { login: owner, body: "Yes to notifications.", intent: "accept_feature" }
-    const keep = { login: "author", body: "Please keep these together.", intent: "keep_together" }
+    const accept = { login: owner, body: "Yes to notifications.", intent: "review", feature: "accept" } as const
+    const keep = { login: "author", body: "Please keep these together.", intent: "review", split: "keep" } as const
     const featureQuestion = questions().at(-1)!
     editors.set(saved.length + 1, "someone-else")
     await cycle(accept)
@@ -356,7 +359,7 @@ test("publish, replay, reply and superseded publication against a simulated GitH
       user: { login: owner }, body: "Actually, hold this feature.", updated_at: "2026-01-03T00:00:00Z" }))
     assert.equal(events.length, 3)
     assert.equal((await snapshot(307)).context.priorIntake?.featureDecision, "open")
-    await cycle({ login: owner, body: "Still on hold.", intent: "defer_feature" })
+    await cycle({ login: owner, body: "Still on hold.", intent: "review", feature: "defer" })
     const replies = JSON.parse(await readFile(".review/replies.json", "utf8")).decisionReplies
     assert.ok(replies.some((r: {body: string}) => r.body === "Actually, hold this feature."))
     assert.equal((await snapshot(307)).context.priorIntake?.featureDecision, "deferred")
@@ -390,8 +393,40 @@ test("publish, replay, reply and superseded publication against a simulated GitH
     await cycle()
     assert.equal(events.length, 1)
     assert.match(questions().at(-1)!.body, /split out display geometry/)
-    await cycle({ login: owner, body: "Keep these together.", intent: "keep_together" })
+    await cycle({ login: owner, body: "Keep these together.", intent: "review", split: "keep" })
     assert.deepEqual(events, ["APPROVE", "APPROVE"])
+
+    // External PR: the owner's combined reply clears both gates in one cycle.
+    saved.length = reviews.length = events.length = 0
+    prAuthor = "author"
+    head = "7".repeat(40)
+    await cycle()
+    assert.equal(events.length, 0)
+    const questionCount = questions().length
+    await cycle({ login: owner, body: "Yeah approved. OK to ship together as well no need to split.",
+      intent: "review", feature: "accept", split: "keep" })
+    assert.deepEqual(events, ["APPROVE"])
+    assert.equal(questions().length, questionCount)
+    assert.equal((await snapshot(307)).context.priorIntake?.splitDecision, "keep")
+
+    // The owner can also answer a separately posted split question. Keep history
+    // authenticated and scoped to that actor, even when both decision-makers replied.
+    saved.length = reviews.length = events.length = 0
+    base = "6".repeat(40)
+    await cycle()
+    await cycle({ login: owner, body: "Approved.", intent: "review", feature: "accept" })
+    assert.equal(events.length, 0)
+    assert.match(questions().at(-1)!.body, /split out display geometry/)
+    await cycle({ login: "author", body: "I'll split it.", intent: "review", split: "split" })
+    assert.equal(events.length, 0)
+    editors.set(saved.length + 1, "someone-else")
+    await cycle({ login: owner, body: "No need to split.", intent: "review", split: "keep" })
+    assert.equal(events.length, 0)
+    await cycle({ login: owner.toLowerCase(), body: "No need to split.", intent: "review", split: "keep" })
+    assert.deepEqual(events, ["APPROVE"])
+    const splitHistory = JSON.parse(await readFile(".review/replies.json", "utf8")).decisionReplies
+    assert.ok(splitHistory.some((r: { body: string }) => r.body === "No need to split."))
+    assert.ok(splitHistory.every((r: { login: string }) => r.login.toLowerCase() === owner.toLowerCase()))
   } finally {
     process.chdir(originalDir)
     await rm(scratch, { recursive: true, force: true })

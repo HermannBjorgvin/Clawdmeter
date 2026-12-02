@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { intakeOutputSchema, parseIntake, proposalQuestions, reconcile, waitingOn } from "./intake.ts"
+import { answer, intakeOutputSchema, parseIntake, proposalQuestions, reconcile, replyDecision, waitingOn } from "./intake.ts"
 
 test("bug-fix intake can ask about a split without opening a feature gate", () => {
   const scope = proposalQuestions({
@@ -44,4 +44,55 @@ test("owner authorship approves features but preserves split gates and explicit 
   assert.equal(waitingOn(reconcile("head", "base", { ...scope, split: "Split unrelated changes?" }, undefined, true)), "split")
   const deferred = { ...accepted, featureDecision: "deferred" as const }
   assert.equal(waitingOn(reconcile("head", "base", scope, deferred, true)), "feature")
+})
+
+test("one owner reply can approve a feature and keep its recorded split together", () => {
+  const prior = reconcile("head", "base", { feature: "Want rotation?", split: "Split the IMU support?" })
+  const both = { intent: "review", feature: "accept", split: "keep" } as const
+  const owner = { author: false, owner: true, fresh: true }
+  const approved = answer(prior, prior, both, owner)
+  assert.equal(waitingOn(approved), "ready")
+  assert.equal(approved.featureDecision, "accepted")
+  assert.equal(approved.splitDecision, "keep")
+
+  const featureOnly = answer(prior, prior, { ...both, split: "none" }, owner)
+  assert.equal(waitingOn(featureOnly), "split")
+  assert.equal(waitingOn(answer(featureOnly, featureOnly, { ...both, feature: "none" }, owner)), "ready")
+  // A partial approval remains held even when the owner accepts keeping the scope together.
+  assert.equal(waitingOn(answer(prior, prior, { ...both, feature: "defer" }, owner)), "feature")
+  assert.equal(waitingOn(answer(prior, prior, { ...both, split: "split" }, owner)), "split")
+})
+
+test("combined decisions retain actor, freshness and per-question scope checks", () => {
+  const scope = { feature: "Want rotation?", split: "Split the IMU support?" }
+  const prior = reconcile("head", "base", scope)
+  const both = { intent: "review", feature: "accept", split: "keep" } as const
+  const owner = { author: false, owner: true, fresh: true }
+  assert.deepEqual(answer(prior, prior, both, { ...owner, owner: false }), prior)
+  assert.deepEqual(answer(prior, prior, both, { ...owner, fresh: false }), prior)
+  assert.deepEqual(answer(prior, undefined, both, owner), prior)
+  const retargeted = reconcile("head", "new-base", scope, prior)
+  assert.deepEqual(answer(retargeted, prior, both, owner), retargeted)
+
+  const author = answer(prior, prior, both, { author: true, owner: false, fresh: true })
+  assert.equal(author.featureDecision, "open")
+  assert.equal(author.splitDecision, "keep")
+  const changedSplit = reconcile("new-head", "base", { ...scope, split: "Split unrelated audio?" }, prior)
+  const featureAccepted = answer(changedSplit, prior, both, owner)
+  assert.equal(featureAccepted.featureDecision, "accepted")
+  assert.equal(featureAccepted.splitDecision, "open")
+  const changedFeature = reconcile("new-head", "base", { ...scope, feature: "Want audio too?" }, prior)
+  const splitAccepted = answer(changedFeature, prior, both, owner)
+  assert.equal(splitAccepted.featureDecision, "open")
+  assert.equal(splitAccepted.splitDecision, "keep")
+  assert.deepEqual(answer(prior, prior, { intent: "review", feature: "none", split: "none" }, owner), prior)
+})
+
+test("reply schema requires separate explicit decisions and rejects ambiguous payloads", () => {
+  for (const value of [
+    { intent: "accept_feature" },
+    { intent: "review", feature: "accept" },
+    { intent: "review", feature: "approved", split: "keep" },
+    { intent: "progress", feature: "accept", split: "keep" },
+  ]) assert.throws(() => replyDecision.parse(value))
 })
