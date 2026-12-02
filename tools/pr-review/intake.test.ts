@@ -34,3 +34,14 @@ test("structured proposals preserve accepted decisions in existing intake record
   assert.equal(waitingOn(reconcile("new-head", "base", scope, prior)), "ready")
   assert.equal(intakeOutputSchema.$schema, "http://json-schema.org/draft-07/schema#")
 })
+
+test("owner authorship approves features but preserves split gates and explicit deferrals", () => {
+  const scope = { feature: "Do you want live sessions?", split: "" }
+  assert.equal(waitingOn(reconcile("head", "base", scope)), "feature")
+  const accepted = reconcile("head", "base", scope, undefined, true)
+  assert.equal(accepted.featureDecision, "accepted")
+  assert.equal(waitingOn(accepted), "ready")
+  assert.equal(waitingOn(reconcile("head", "base", { ...scope, split: "Split unrelated changes?" }, undefined, true)), "split")
+  const deferred = { ...accepted, featureDecision: "deferred" as const }
+  assert.equal(waitingOn(reconcile("head", "base", scope, deferred, true)), "feature")
+})

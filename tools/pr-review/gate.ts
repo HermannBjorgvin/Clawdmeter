@@ -4,6 +4,7 @@ import { answer, proposalQuestions, reconcile, replyIntent, waitingOn, type Inta
 
 const input: {
   head: string; base: string; prior?: Intake; classify: boolean; triage: boolean
+  ownerAuthored: boolean
   who: { author: boolean; owner: boolean; fresh: boolean }
 } = JSON.parse(await readFile(".review/gate.json", "utf8"))
 const intent = input.triage
@@ -14,7 +15,7 @@ if (intent !== "progress") {
     ? proposalQuestions(JSON.parse(process.env.INTAKE_JSON || "{}"))
     : input.prior
   if (!scope) throw Error("Missing intake assessment")
-  const state = answer(reconcile(input.head, input.base, { feature: scope.feature, split: scope.split }, input.prior), input.prior, intent, input.who)
+  const state = answer(reconcile(input.head, input.base, { feature: scope.feature, split: scope.split }, input.prior, input.ownerAuthored), input.prior, intent, input.who)
   await writeFile(".review/scope-decision.json", JSON.stringify(state))
   await appendFile(process.env.GITHUB_OUTPUT!, "state=" + JSON.stringify(state) + "\nreview=" + (waitingOn(state) === "ready") + "\n")
 }

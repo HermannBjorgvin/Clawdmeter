@@ -39,10 +39,12 @@ export function readIntake(body: string): Intake {
   return parseIntake(Buffer.from(marker[1], "base64").toString("utf8"))
 }
 
-export function reconcile(head: string, base: string, next: z.infer<typeof questions>, prior?: Intake): Intake {
+export function reconcile(head: string, base: string, next: z.infer<typeof questions>, prior?: Intake, ownerAuthored = false): Intake {
+  const featureDecision = prior?.base === base && prior.feature === next.feature ? prior.featureDecision : "open"
   return {
     head, base, reviewDue: false, ...next,
-    featureDecision: prior?.base === base && prior.feature === next.feature ? prior.featureDecision : "open",
+    // Authorship approves the feature, but does not override an explicit deferral.
+    featureDecision: ownerAuthored && featureDecision === "open" ? "accepted" : featureDecision,
     splitDecision: prior?.base === base && prior.split === next.split ? prior.splitDecision : "open",
   }
 }

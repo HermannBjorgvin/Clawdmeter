@@ -175,6 +175,7 @@ export async function snapshot(number: number) {
     title: pr.title,
     body: pr.body,
     author: pr.user.login,
+    ownerAuthored: pr.user.login.toLowerCase() === owner.toLowerCase(),
     base: pr.base.sha,
     head: pr.head.sha,
     mergeBase,

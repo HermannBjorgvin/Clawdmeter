@@ -17,6 +17,7 @@ test("publish, replay, reply and superseded publication against a simulated GitH
   let base = "b".repeat(40)
   const editors = new Map<number, string>()
   let head = "a".repeat(40)
+  let prAuthor = "author"
   t.mock.method(source, "read", async () => ({ mergeBase: base, files: [
     { path: "README.md", status: "added", patch: "@@ -0,0 +1 @@\n+doc", binary: false },
   ] }))
@@ -103,7 +104,7 @@ test("publish, replay, reply and superseded publication against a simulated GitH
         changed_files: 1,
         head: { sha: head },
         base: { sha: base },
-        user: { login: "author" },
+        user: { login: prAuthor },
       }
     return { url, status: 200, headers: {}, data } as never
   })
@@ -364,6 +365,31 @@ test("publish, replay, reply and superseded publication against a simulated GitH
       { kind: "inline", thread: "thread", path: "README.md", root: "Should I move all this documentation?" })
     assert.equal((await snapshot(307)).context.priorIntake?.featureDecision, "deferred")
     assert.equal(events.length, 3)
+    // The PR author's verified identity satisfies only the feature gate, even if
+    // the model redundantly asks for approval. Being the owner does not waive a split.
+    saved.length = reviews.length = events.length = 0
+    editors.clear()
+    unrelatedAffirmation = false
+    prAuthor = owner.toLowerCase()
+    head = "9".repeat(40)
+    process.env.INTAKE_JSON = JSON.stringify({
+      feature: { decision: "ask", question: "Do you want live sessions?" }, split: { decision: "proceed" },
+    })
+    await cycle()
+    assert.deepEqual(events, ["APPROVE"])
+    assert.equal(questions().length, 0)
+    assert.equal(JSON.parse(await readFile(".review/input.json", "utf8")).ownerAuthored, true)
+    assert.equal(JSON.parse(process.env.REVIEW_GATE!).featureDecision, "accepted")
+
+    head = "8".repeat(40)
+    process.env.INTAKE_JSON = JSON.stringify({
+      feature: { decision: "ask", question: "Do you want live sessions?" }, split: { decision: "ask", question: split },
+    })
+    await cycle()
+    assert.equal(events.length, 1)
+    assert.match(questions().at(-1)!.body, /split out display geometry/)
+    await cycle({ login: owner, body: "Keep these together.", intent: "keep_together" })
+    assert.deepEqual(events, ["APPROVE", "APPROVE"])
   } finally {
     process.chdir(originalDir)
     await rm(scratch, { recursive: true, force: true })

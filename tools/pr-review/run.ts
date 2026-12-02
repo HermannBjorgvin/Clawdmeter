@@ -74,6 +74,7 @@ async function run() {
     const reply = data.trustedReply
     await writeFile(".review/gate.json", JSON.stringify({
       head: input.sha, base: context.base, prior, classify, triage: route === "triage",
+      ownerAuthored: context.ownerAuthored,
       who: {
         author: !!reply && reply.login.toLowerCase() === context.author.toLowerCase(),
         owner: !!reply && reply.login.toLowerCase() === target.owner.toLowerCase(),
