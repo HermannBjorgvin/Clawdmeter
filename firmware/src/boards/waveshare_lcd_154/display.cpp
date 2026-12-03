@@ -27,6 +27,8 @@ void display_hal_init(void) {
     // hardware-tested BambuHelper config's USE_ST7789_INVERT).
     gfx = new Arduino_ST7789(bus, LCD_RST, LCD_ROTATION, true /* ips */,
                              LCD_WIDTH, LCD_HEIGHT, 0, 0, 0, 80);
+    // Touch maps through the shown rotation, also with LCD_AUTO_ROTATE=0.
+    rotation_transition_begin(LCD_ROTATION & 3);
 }
 
 void display_hal_begin(void) {
@@ -54,8 +56,6 @@ void display_hal_draw_bitmap(int32_t x, int32_t y, int32_t w, int32_t h,
 void display_hal_tick(void) {
 #if LCD_AUTO_ROTATE
     if (!gfx) return;
-    static bool begun = (rotation_transition_begin(LCD_ROTATION & 3), true);   // the constructor's
-    (void)begun;
     rotation_transition_tick(lcd_effective_rotation(), [](uint8_t r) { gfx->setRotation(r); });
 #endif
 }

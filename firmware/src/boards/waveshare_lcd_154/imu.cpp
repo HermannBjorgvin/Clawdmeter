@@ -17,8 +17,10 @@
 #define IMU_BEGIN_TRIES   3
 
 static SensorQMI8658 imu;
-static uint8_t  current_rotation   = 0;
-static uint8_t  candidate_rotation = 0;
+// Start upright (buttons on top), like earlier firmware at LCD_ROTATION 0:
+// the panel stays upright until the IMU settles, and for good if it fails.
+static uint8_t  current_rotation   = imu_hal_fixed_quadrant(0);
+static uint8_t  candidate_rotation = current_rotation;
 static uint32_t candidate_since    = 0;
 static uint32_t last_poll_ms       = 0;
 static bool     imu_ok             = false;
@@ -76,8 +78,8 @@ void imu_hal_init(void) {
     imu_ok = true;
     Serial.println("QMI8658 init OK");
 
-    // No boot snap (see read_accel): start at quadrant 0 = LCD_IMU_OFFSET and
-    // let the first stable tick reading rotate into place.
+    // No boot snap (see read_accel): start upright (current_rotation above)
+    // and let the first stable tick reading rotate into place.
 }
 
 void imu_hal_tick(void) {
