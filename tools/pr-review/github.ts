@@ -1,9 +1,10 @@
-import { intakeHeading, readIntake, waitingOn } from "./intake.ts"
+import { intakeHeading, readIntake } from "./intake.ts"
 import { courtesy, summaryItems } from "./history.ts"
 import { Octokit } from "@octokit/rest"
 import { createHash } from "node:crypto"
 import { type Input } from "./graph.ts"
-import { source as code } from "./source.ts"
+import { source as code, type SourceFile } from "./source.ts"
+import { type Reply } from "./replies.ts"
 
 export const api = new Octokit({ auth: process.env.GH_TOKEN || undefined })
 const [owner, repo] = (process.env.GITHUB_REPOSITORY || "HermannBjorgvin/Clawdmeter").split("/")
@@ -19,12 +20,13 @@ type Comment = {
   line: number | null
   id: string
   body: string
-  author: { login: string } | null
+  author: { login: string; __typename?: string } | null
+  pullRequestReview?: { body: string; author: { login: string; __typename?: string } | null } | null
   updatedAt: string
 }
 type Thread = { id: string; isResolved: boolean; isOutdated: boolean; comments: Page<Comment> }
 const page = "pageInfo { hasNextPage endCursor }"
-const comment = "nodes { id fullDatabaseId path line body authorAssociation author { login } updatedAt }"
+const comment = "nodes { id fullDatabaseId path line body authorAssociation author { login __typename } updatedAt pullRequestReview { body author { login __typename } } }"
 async function reviewThreads(number: number) {
   const all: Thread[] = []
   let after: string | null = null
@@ -82,13 +84,13 @@ function authoredVersion(version: Version | undefined, body: string | null | und
   return version.editor.__typename === type && version.editor.login.toLowerCase().replace(/\[bot\]$/, "") === login.toLowerCase()
 }
 
-export async function snapshot(number: number) {
+export async function snapshot(number: number, cached?: { files: SourceFile[]; mergeBase: string }) {
   const args = { ...target, pull_number: number, per_page: 100 }
   const { data: pr } = await api.rest.pulls.get(args)
   const active = pr.state === "open" && !pr.draft
   const gaps: string[] = []
   const [checkout, comments, reviews, threads] = await Promise.all([
-    code.read(`${owner}/${repo}`, pr.base.sha, pr.head.sha),
+    cached || (active ? code.read(`${owner}/${repo}`, pr.base.sha, pr.head.sha) : { files: [] as SourceFile[], mergeBase: pr.base.sha }),
     api.paginate(api.rest.issues.listComments, { ...target, issue_number: number, per_page: 100 }),
     api.paginate(api.rest.pulls.listReviews, args),
     process.env.GH_TOKEN ? reviewThreads(number) : Promise.resolve([] as Thread[]),
@@ -102,46 +104,33 @@ export async function snapshot(number: number) {
     c.user?.login === "github-actions[bot]" && c.body?.startsWith(intakeHeading + "\n"),
   )
   const intake = intakeComments.at(-1)
-  const eventId = process.env.COMMENT_ID
-  const kind = process.env.COMMENT_KIND
-  const inline = threads.flatMap((t) => t.comments.nodes).find((c) => String(c.fullDatabaseId) === eventId)
-  const source = kind === "inline" ? inline : kind === "review"
-    ? reviews.find((r) => String(r.id) === eventId)
-    : comments.find((c) => String(c.id) === eventId)
-  const sourceId = source && ("node_id" in source ? source.node_id : source.id)
-  const versions = await commentVersions([summary?.node_id, intake?.node_id, sourceId])
+  const versions = await commentVersions([summary?.node_id, intake?.node_id])
   const botAuthored = (c: typeof summary) => !!c && authoredVersion(
     versions.get(c.node_id), c.body, "github-actions", "Bot",
   )
   const trustedIntake = botAuthored(intake)
   const priorIntake = trustedIntake ? readIntake(intake!.body!) : undefined
   const previous = botAuthored(summary) ? summary!.body || "" : ""
-  const version = sourceId ? versions.get(sourceId) : undefined
-  const trustedReply = version?.author && authoredVersion(version, source?.body, version.author.login, "User")
-    ? { login: version.author.login, body: version.body, id: version.id, kind,
-        at: version.lastEditedAt || version.createdAt } : undefined
-  // Reconcile the decision-maker's replies as a conversation: an explicit correction can
-  // arrive during Opus, and a subsequent progress update must not erase a valid answer.
-  type ReplyOrigin = { kind: "conversation" | "review" | "inline"; thread?: string; path?: string; root?: string }
-  const decisionReplies: { id: string; login: string; at: string; body: string; origin: ReplyOrigin }[] = []
-  if (intake && priorIntake && waitingOn(priorIntake) !== "ready") {
-    const deciders = new Set([owner.toLowerCase(), pr.user.login.toLowerCase()])
-    const candidates = [
-      ...comments.map(c => ({ id: c.node_id, login: c.user?.login, body: c.body, updated: c.updated_at, origin: { kind: "conversation" as const } })),
-      ...reviews.map(r => ({ id: r.node_id, login: r.user?.login, body: r.body, updated: undefined, origin: { kind: "review" as const } })),
-      ...threads.flatMap(t => t.comments.nodes.map(c => ({ id: c.id, login: c.author?.login, body: c.body, updated: c.updatedAt,
-        origin: { kind: "inline" as const, thread: t.id, path: c.path, root: t.comments.nodes[0]?.body } }))),
-    ].filter(c => c.login && deciders.has(c.login.toLowerCase()) && c.body?.trim() && !courtesy(c.body) &&
-      (!c.updated || Date.parse(c.updated) >= Date.parse(intake.created_at)))
-    const bodies = await commentVersions(candidates.map(c => c.id))
-    for (const c of candidates) {
-      const v = bodies.get(c.id)
-      if (!v || !c.login || !authoredVersion(v, c.body, c.login, "User")) continue
-      const at = v.lastEditedAt || v.createdAt
-      if (Date.parse(at) >= Date.parse(intake.created_at)) decisionReplies.push({ id: v.id, login: c.login, at, body: v.body, origin: c.origin })
-    }
-    decisionReplies.sort((a, b) => a.at.localeCompare(b.at))
+  // Every event can recover missed replies, including inline replies and edits.
+  // Read body and editor provenance together before attributing any decision.
+  const candidates = [
+    ...comments.map(c => ({ id: c.node_id, login: c.user?.login, body: c.body, state: undefined as string | undefined,
+      origin: { kind: "conversation" as const } })),
+    ...reviews.map(r => ({ id: r.node_id, login: r.user?.login, body: r.body, state: r.state,
+      origin: { kind: "review" as const } })),
+    ...threads.flatMap(t => t.comments.nodes.map(c => ({ id: c.id, login: c.author?.login, body: c.body, state: undefined as string | undefined,
+      origin: { kind: "inline" as const, thread: t.id, path: c.path, root: t.comments.nodes[0]?.body } }))),
+  ].filter(c => c.login && !/\[bot\]$/.test(c.login) && c.login !== "github-actions" && (c.body?.trim() || c.state === "CHANGES_REQUESTED"))
+  const bodies = await commentVersions(candidates.map(c => c.id))
+  const replies: Reply[] = []
+  for (const c of candidates) {
+    const v = bodies.get(c.id)
+    if (!v || !c.login || !authoredVersion(v, c.body, c.login, "User")) continue
+    const at = v.lastEditedAt || v.createdAt
+    if (!Number.isFinite(Date.parse(at))) throw Error("Reply timestamp unavailable")
+    replies.push({ id: v.id, login: c.login, at: new Date(at).toISOString(), body: v.body, origin: c.origin, ...(c.state ? { state: c.state } : {}) })
   }
+  replies.sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id))
   // Older summaries recorded unresolved items with bare status labels.
   const outstanding = [...previous.matchAll(/^- \*\*(?:blocking|evidence|preference|issue \(blocking\):|question:|question \(maintainer\):)\*\* .+$/gm)].map(
     (m, i) => ({ id: "previous-" + (i + 1), text: m[0] }),
@@ -150,6 +139,7 @@ export async function snapshot(number: number) {
   const conversation = comments.filter((c) => {
     if (c.id === summary?.id || courtesy(c.body)) return false
     if (c.user?.login !== "github-actions[bot]") return true
+    if (/<!-- review-attention:[^>]+ -->$/.test(c.body || "")) return false
     // Welcome links can arrive while intake runs; they do not change the review snapshot.
     return !c.body?.startsWith("Thanks for opening this pull request.") &&
       !c.body?.startsWith(intakeHeading + "\n") && !c.body?.startsWith("## Previous Clawdmeter PR intake\n")
@@ -183,6 +173,7 @@ export async function snapshot(number: number) {
     summaryChecks,
     comments: conversation.map((c) => ({
       id: c.id,
+      nodeId: c.node_id,
       author: c.user?.login,
       association: c.author_association,
       body: c.body,
@@ -192,6 +183,7 @@ export async function snapshot(number: number) {
       .filter((r) => r.body || ["CHANGES_REQUESTED", "APPROVED", "DISMISSED"].includes(r.state))
       .map((r) => ({
         id: r.id,
+        nodeId: r.node_id,
         author: r.user?.login,
         association: r.author_association,
         commit: r.commit_id,
@@ -239,12 +231,8 @@ export async function snapshot(number: number) {
     gaps,
     threads: [...relevantThreads.map((t) => t.id), ...summaryChecks.map((f) => f.id)],
   }
-  // An unrelated reply invalidates an Opus verdict, but cannot invalidate an answer to
-  // the same intake question about the same scope. Recheck all decision inputs at publication.
-  const decisionKey = digest([number, context.base, context.head, context.title, context.body,
-    context.author, intake?.id, intake?.body, trustedIntake, trustedReply, decisionReplies, previous])
-  return { input, context, intake, intakeComments, summary, previous, outstanding, trustedReply, decisionReplies, decisionKey,
-    key: digest(context) + ":" + decisionKey }
+  return { number, input, context, intake, intakeComments, summary, previous, outstanding, replies }
+
 }
 
 export function ciStatus(conclusions: (string | null | undefined)[]): Input["ci"] {

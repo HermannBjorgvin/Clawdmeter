@@ -1,6 +1,6 @@
 import { appendFile, readFile } from "node:fs/promises"
 import { api, target } from "./github.ts"
-import { inPilot, type Trigger } from "./policy.ts"
+import { excludedPRs, inPilot, type Trigger } from "./policy.ts"
 
 const e = JSON.parse(await readFile(process.env.GITHUB_EVENT_PATH!, "utf8"))
 let numbers: number[] = []
@@ -9,30 +9,20 @@ let commentId = "0"
 let kind = "issue"
 const event = process.env.GITHUB_EVENT_NAME
 let publish = event !== "workflow_dispatch"
-async function openPullRequests() {
-  return (await api.paginate(api.rest.pulls.list, { ...target, state: "open", per_page: 100 }))
-    .filter((p) => !p.draft)
-    .map((p) => p.number)
-}
+const wait = event !== "workflow_dispatch" && !(event === "pull_request_target" && e.action === "review_requested")
 switch (event) {
   case "workflow_dispatch": {
-    // Omitted inputs preserve the existing single-PR, read-only CLI invocation.
-    const { scope = "single", mode = "preview", pr = "" } = e.inputs ?? {}
-    if (!["single", "all"].includes(scope) || !["preview", "publish"].includes(mode))
-      throw Error("Invalid manual review scope or mode")
+    const { mode = "preview", pr = "" } = e.inputs ?? {}
+    if (e.inputs?.scope !== undefined || !["preview", "publish"].includes(mode))
+      throw Error("Manual review requires one PR and preview or publish mode")
+    if (!/^[1-9]\d*$/.test(String(pr).trim())) throw Error("A PR number is required")
     publish = mode === "publish"
-    if (scope === "all") {
-      if (String(pr).trim()) throw Error("Leave the PR number blank when scope is all")
-      numbers = await openPullRequests()
-    } else {
-      if (!/^[1-9]\d*$/.test(String(pr).trim())) throw Error("A PR number is required when scope is single")
-      numbers = [Number(pr)]
-    }
+    numbers = [Number(pr)]
     break
   }
   case "pull_request_target":
     numbers = [e.pull_request.number]
-    if (e.action === "synchronize") trigger = "sync"
+    trigger = e.action === "review_requested" ? "review" : e.action === "synchronize" ? "sync" : "activity"
     break
   case "issue_comment":
     if (e.issue.pull_request && e.comment.user.type !== "Bot") numbers = [e.issue.number]
@@ -74,18 +64,19 @@ switch (event) {
     }
     break
   }
-  case "schedule":
-    trigger = "sweep"
-    numbers = await openPullRequests()
-    break
   default:
     throw Error("Unknown event")
 }
 if (!numbers.every((n) => Number.isSafeInteger(n) && n > 0) || !/^\d+$/.test(commentId))
   throw Error("Invalid event")
+// A relay names one PR, but CI runs can be associated with multiple PRs.
+// Never fan out or pick an arbitrary PR from an ambiguous association.
+numbers = [...new Set(numbers)]
+if (numbers.length > 1) throw Error("Workflow run matches multiple PRs; dispatch a review for one PR explicitly")
+numbers = numbers.filter(n => !excludedPRs.has(n))
 if (event !== "workflow_dispatch" && process.env.AUTO_REVIEW !== "true")
   numbers = numbers.filter((n) => inPilot(n, process.env.PILOT_PRS || ""))
 await appendFile(
   process.env.GITHUB_OUTPUT!,
-  `prs=${JSON.stringify(numbers)}\ntrigger=${trigger}\nkind=${kind}\ncommentId=${commentId}\npublish=${publish}\n`,
+  `pr=${numbers[0] ?? ""}\ntrigger=${trigger}\nkind=${kind}\ncommentId=${commentId}\npublish=${publish}\nwait=${wait}\n`,
 )

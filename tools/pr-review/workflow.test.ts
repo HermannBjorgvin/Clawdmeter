@@ -3,450 +3,285 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { inPilot, plan } from "./policy.ts"
-import { api, ciStatus, snapshot } from "./github.ts"
+import { api, snapshot, ciStatus } from "./github.ts"
 import { source } from "./source.ts"
-import { type ReplyDecision } from "./intake.ts"
+import { prepare, prepareValidation, seal, load, type Plan, type Handoff } from "./runtime.ts"
+import { readCursor, unhandled, type Reply } from "./replies.ts"
+import type { ReplyDecision } from "./intake.ts"
+import type { Assessment } from "./graph.ts"
+import type { Trigger } from "./policy.ts"
+import { notify } from "./notify.ts"
 
-test("publish, replay, reply and superseded publication against a simulated GitHub API", async (t) => {
-  const calls: string[] = []
-  const saved: { id: number; user: { login: string }; body: string; created_at?: string; updated_at?: string }[] = []
-  const events: string[] = []
-  const inline: unknown[] = []
-  let denyApproval = false
-  let failSummary = false
-  let base = "b".repeat(40)
-  const editors = new Map<number, string>()
-  let head = "a".repeat(40)
-  let prAuthor = "author"
-  t.mock.method(source, "read", async () => ({ mergeBase: base, files: [
-    { path: "README.md", status: "added", patch: "@@ -0,0 +1 @@\n+doc", binary: false },
-  ] }))
-  const reviews: { id: number; state: string; body: string; commit_id?: string; user: { login: string } }[] = []
-  let unrelatedAffirmation = false
-  let threadBody = "I kept the two parts together."
+test("review lifecycle against simulated GitHub, without models or external writes", async t => {
+  const originalDir = process.cwd()
+  const scratch = await mkdtemp(join(tmpdir(), "review-lifecycle-"))
+  const env = { ...process.env }
+  const argv = [...process.argv]
+  t.after(async () => {
+    process.chdir(originalDir)
+    for (const key of Object.keys(process.env)) if (!(key in env)) delete process.env[key]
+    Object.assign(process.env, env)
+    process.argv = argv
+    await rm(scratch, { recursive: true, force: true })
+  })
+  process.chdir(scratch)
   process.env.GH_TOKEN = "fixture"
+  process.env.GITHUB_OUTPUT = join(scratch, "outputs")
   process.argv[2] = "307"
+  const owner = "HermannBjorgvin"
+  let sequence = 0, attempt = 0, fetches = 0, writes = 0
+  let head = "a".repeat(40), base = "b".repeat(40), author = "author", draft = false, closed = false
+  let denyApproval = false, failSummary = false
+  type Comment = { id: number; node_id: string; user: { login: string }; body: string;
+    created_at: string; updated_at: string; editor?: string }
+  type Review = { id: number; node_id: string; user: { login: string }; body: string;
+    commit_id: string; state: string; submitted_at: string }
+  type Inline = { id: string; fullDatabaseId: string; body: string; author: { login: string };
+    path: string; line: number; createdAt: string; updatedAt: string; editor?: string }
+  const comments: Comment[] = [], reviews: Review[] = []
+  const threads: { id: string; isResolved: boolean; isOutdated: boolean;
+    comments: { nodes: Inline[]; pageInfo: { hasNextPage: boolean } } }[] = []
+  const time = () => new Date(Date.UTC(2026, 0, 1, 0, 0, ++sequence)).toISOString()
+  const add = (body: string, login = "author") => {
+    const at = time(), id = ++sequence
+    const c: Comment = { id, node_id: `issue-${id}`, user: { login }, body, created_at: at, updated_at: at }
+    comments.push(c)
+    return c
+  }
+  const inline = (body: string, login = "author") => {
+    const at = time(), id = String(++sequence)
+    const c = { id: `inline-${id}`, fullDatabaseId: id, body, author: { login }, path: "README.md", line: 1, createdAt: at, updatedAt: at }
+    threads.push({ id: `thread-${id}`, isResolved: false, isOutdated: false, comments: { nodes: [c], pageInfo: { hasNextPage: false } } })
+    return c
+  }
+  const actor = (login: string) => ({ __typename: login.endsWith("[bot]") ? "Bot" : "User",
+    login: login.replace(/\[bot\]$/, "") })
+  t.mock.method(source, "read", async () => {
+    fetches++
+    return { mergeBase: base, files: [{ path: "README.md", status: "added", patch: "@@ -0,0 +1 @@\n+doc", binary: false }] }
+  })
   api.hook.wrap("request", async (_request, opts) => {
     const url = api.request.endpoint(opts).url
     let data: unknown
-    if (opts.method === "POST" && url.endsWith("/graphql") && String(opts.query).includes("CommentVersions")) {
-      const ids = (opts.variables as { ids: string[] }).ids
-      const nodes = ids.map((nodeId) => {
-        const c = saved.find((c) => "issue-" + c.id === nodeId)
-        if (nodeId === "inline-affirmation" && unrelatedAffirmation) return { id: nodeId,
-          author: { __typename: "User", login: "HermannBjorgvin" }, body: "Yes, all of it.",
-          editor: null, createdAt: "2026-01-04T00:00:00Z", lastEditedAt: null }
-        if (!c) return null
-        const actor = (login: string) => login === "github-actions[bot]"
-          ? { __typename: "Bot", login: "github-actions" } : { __typename: "User", login }
-        return { id: nodeId, author: actor(c.user.login), body: c.body, createdAt: c.created_at || c.updated_at,
-          editor: editors.has(c.id) ? actor(editors.get(c.id)!) : null,
-          lastEditedAt: editors.has(c.id) ? c.updated_at || c.created_at : null }
-      })
-      data = { data: { nodes } }
-    } else if (opts.method === "POST" && url.endsWith("/graphql")) {
-      data = {
-        data: {
-          repository: {
-            pullRequest: {
-              reviewThreads: {
-                pageInfo: { hasNextPage: false },
-                nodes: [
-                  {
-                    id: "thread",
-                    comments: {
-                      pageInfo: { hasNextPage: false },
-                      nodes: [
-                        ...(unrelatedAffirmation ? [
-                          { id: "inline-root", fullDatabaseId: "800", body: "Should I move all this documentation?", path: "README.md", author: { login: "author" } },
-                          { id: "inline-affirmation", fullDatabaseId: "801", body: "Yes, all of it.", path: "README.md", author: { login: "HermannBjorgvin" }, updatedAt: "2026-01-04T00:00:00Z" },
-                        ] : []),
-                        { body: threadBody, fullDatabaseId: "4306343315", author: { login: "author" } },
-                      ],
-                    },
-                  },
-                ],
-              },
-            },
-          },
-        },
-      }
+    if (url.endsWith("/graphql")) {
+      if (String(opts.query).includes("CommentVersions")) {
+        const ids = (opts.variables as { ids: string[] }).ids
+        data = { data: { nodes: ids.map(id => {
+          const c = comments.find(c => c.node_id === id)
+          const r = reviews.find(r => r.node_id === id)
+          const i = threads.flatMap(t => t.comments.nodes).find(c => c.id === id)
+          if (c) return { id, body: c.body, author: actor(c.user.login), editor: c.editor ? actor(c.editor) : null,
+            createdAt: c.created_at, lastEditedAt: c.editor ? c.updated_at : null }
+          if (r) return { id, body: r.body, author: actor(r.user.login), editor: null, createdAt: r.submitted_at, lastEditedAt: null }
+          if (i) return { id, body: i.body, author: actor(i.author.login), editor: i.editor ? actor(i.editor) : null,
+            createdAt: i.createdAt, lastEditedAt: i.editor ? i.updatedAt : null }
+          return null
+        }) } }
+      } else data = { data: { repository: { pullRequest: { reviewThreads: { nodes: structuredClone(threads), pageInfo: { hasNextPage: false } } } } } }
     } else if (opts.method !== "GET") {
-      calls.push(opts.method + " " + url)
-      if (failSummary && String(opts.body).startsWith("## Clawdmeter PR review")) {
+      writes++
+      if (String(opts.body).startsWith("## Clawdmeter PR review") && failSummary) {
         failSummary = false
         throw Error("Temporary summary write failure")
       }
       if (url.endsWith("/reviews")) {
-        if (denyApproval && opts.event === "APPROVE")
-          throw Error("GitHub Actions is not permitted to approve pull requests.")
-        events.push(String(opts.event))
-        if (Array.isArray(opts.comments)) inline.push(...opts.comments)
-        reviews.push({
-          id: reviews.length + 1,
+        if (denyApproval && opts.event === "APPROVE") throw Error("GitHub Actions is not permitted to approve pull requests.")
+        const id = ++sequence
+        const r = { id, node_id: `review-${id}`, body: String(opts.body), user: { login: "github-actions[bot]" },
           state: ({ APPROVE: "APPROVED", REQUEST_CHANGES: "CHANGES_REQUESTED", COMMENT: "COMMENTED" })[String(opts.event)]!,
-          commit_id: String(opts.commit_id),
-          body: String(opts.body),
-          user: { login: "github-actions[bot]" },
-        })
-      }
-      if (opts.method === "PATCH" && url.includes("/comments/"))
-        saved.find((c) => c.id === Number(url.split("/").at(-1)))!.body = String(opts.body)
-      else if (url.endsWith("/comments"))
-        saved.push({ id: saved.length + 1, user: { login: "github-actions[bot]" }, body: String(opts.body), created_at: "2026-01-01T00:00:00Z" })
-      data = { id: saved.at(-1)?.id }
-    } else if (url.includes("/comments")) data = saved.map(c => ({ ...c, node_id: "issue-" + c.id }))
-    else if (url.includes("/reviews")) data = reviews
-    else
-      data = {
-        state: "open",
-        draft: false,
-        changed_files: 1,
-        head: { sha: head },
-        base: { sha: base },
-        user: { login: prAuthor },
-      }
+          commit_id: String(opts.commit_id), submitted_at: time() }
+        reviews.push(r)
+        for (const c of (opts.comments || []) as { body: string }[]) inline(c.body, "github-actions[bot]")
+        data = r
+      } else if (opts.method === "PATCH") {
+        const c = comments.find(c => c.id === Number(url.split("/").at(-1)))!
+        c.body = String(opts.body); c.editor = "github-actions[bot]"; c.updated_at = time()
+        data = c
+      } else data = add(String(opts.body), "github-actions[bot]")
+    } else if (url.includes("/comments")) data = structuredClone(comments)
+    else if (url.includes("/reviews")) data = structuredClone(reviews)
+    else data = { state: closed ? "closed" : "open", draft, title: "Repair connection", body: "A cohesive repair.",
+      head: { sha: head }, base: { sha: base }, user: { login: author } }
     return { url, status: 200, headers: {}, data } as never
   })
-  const key = (await snapshot(307)).key
-  const clearGate = () => JSON.stringify({ head, base, feature: "", split: "", featureDecision: "open", splitDecision: "open" })
-  process.env.REVIEW_GATE = clearGate()
-  process.env.REVIEW_STAGE = "publish"
-  process.env.REVIEW_KEY = key
-  process.env.REVIEW_JSON = JSON.stringify({
-    summary: "Coupled changes verified",
-    complete: true,
-    findings: [
-      {
-        thread: "thread",
-        status: "justified",
-        detail: "Both changes use the same setting",
-        path: "",
-        line: 0,
-      },
-      {
-        thread: "",
-        status: "highlight",
-        detail: "The battery build adds CI time.",
-        path: "README.md",
-        line: 1,
-      },
-    ],
-  })
-  const cleanReview = JSON.parse(process.env.REVIEW_JSON)
-  const suggestion = {
-    status: "nit", detail: "Document the toggle.", thread: "", path: "README.md", line: 1,
-  }
-  process.env.REVIEW_JSON = JSON.stringify({ ...cleanReview, findings: [...cleanReview.findings, suggestion] })
-  process.env.REVIEW_STAGE = "report"
-  await import("./run.ts?preview" as string)
-  assert.equal(calls.length, 0)
-  process.env.REVIEW_STAGE = "publish"
-  await import("./run.ts?first" as string)
-  assert.deepEqual(inline, [{
-    body: "**suggestion (non-blocking):** Document the toggle.", line: 1, path: "README.md", side: "RIGHT",
-  }])
-  assert.doesNotMatch(saved[0].body, /Document the toggle/)
-  const visible = saved[0].body.split("<details>")[0]
-  assert.match(visible, /\*\*PR highlights\*\*\n\n- The battery build adds CI time\./)
-  assert.deepEqual((await snapshot(307)).outstanding, [])
-  process.env.REVIEW_JSON = JSON.stringify(cleanReview)
-  assert.deepEqual(events, ["APPROVE"])
-  assert.match(reviews.at(-1)!.body, /@HermannBjorgvin\n\nRecommend merge\./)
-  process.env.REVIEW_KEY = (await snapshot(307)).key
-  await import("./run.ts?repeat" as string)
-  assert.deepEqual(events, ["APPROVE"])
-  assert.match(saved[0].body, /Recommend merge/)
-  assert.doesNotMatch(saved[0].body, /<!--/)
-  const reviewed = saved[0].body
-  delete process.env.REVIEW_JSON
-  head = "c".repeat(40)
-  process.env.REVIEW_GATE = clearGate()
-  for (const trigger of ["sync", "ci", "sweep"] as const) {
-    process.env.REVIEW_TRIGGER = trigger
-    process.env.REVIEW_KEY = (await snapshot(307)).key
-    assert.equal(plan(trigger, reviewed, ""), "refresh")
-    await import(("./run.ts?" + trigger) as string)
-    assert.match(saved[0].body, /New revision awaiting review/)
-    assert.match(saved[0].body, /Reviewed commit: `aaa/)
-  }
-  saved.push({ id: 2, user: { login: "author" }, body: "Everything should work now; tested on Mac." })
-  process.env.REVIEW_TRIGGER = "comment"
-  process.env.COMMENT_ID = "2"
-  process.env.REVIEW_KEY = (await snapshot(307)).key
-  const finding = { thread: "thread", status: "fixed", detail: "Verified", path: "", line: 0 }
-  process.env.REVIEW_JSON = JSON.stringify({
-    summary: "One issue remains",
-    complete: true,
-    findings: [finding, { ...finding, thread: "", status: "blocking", detail: "Reconnect hangs" }],
-  })
-  await import("./run.ts?followup" as string)
-  assert.equal(events.at(-1), "REQUEST_CHANGES")
-  assert.doesNotMatch(reviews.at(-1)!.body, /@HermannBjorgvin/)
-  assert.match(saved[0].body, /issue \(blocking\):/)
-  process.env.REVIEW_TRIGGER = "review"
-  process.env.REVIEW_KEY = (await snapshot(307)).key
-  process.env.REVIEW_JSON = JSON.stringify({
-    summary: "Checked thread",
-    complete: true,
-    findings: [finding],
-  })
-  await import("./run.ts?omitted" as string)
-  assert.match(saved[0].body, /Review incomplete/)
-  assert.match(saved[0].body, /Reconnect hangs/)
-  assert.equal(events.at(-1), "COMMENT")
-  process.env.REVIEW_JSON = JSON.stringify({
-    summary: "Reconnect is fixed", complete: true,
-    findings: [finding, { ...finding, thread: "previous-1", detail: "Reconnect verified" }],
-  })
-  process.env.REVIEW_KEY = (await snapshot(307)).key
-  await import("./run.ts?resolved" as string)
-  assert.equal(events.at(-1), "APPROVE")
-  head = "d".repeat(40)
-  process.env.REVIEW_GATE = clearGate()
-  denyApproval = true
-  process.env.REVIEW_KEY = (await snapshot(307)).key
-  await import("./run.ts?permission" as string)
-  assert.equal(events.at(-1), "COMMENT")
-  assert.match(reviews.at(-1)!.body, /approval is disabled/)
-  process.env.REVIEW_TRIGGER = "comment"
-  process.env.COMMENT_KIND = "inline"
-  process.env.COMMENT_ID = "4306343315"
-  process.env.REVIEW_JSON = JSON.stringify({
-    summary: "Handled inline reply",
-    complete: false,
-    findings: [finding],
-  })
-  process.env.REVIEW_KEY = (await snapshot(307)).key
-  await import("./run.ts?largeId" as string)
-  assert.match(saved[0].body, /Handled inline reply/)
-  reviews.push({ id: 99, state: "CHANGES_REQUESTED", body: "", user: { login: "maintainer" } })
-  process.env.COMMENT_KIND = "review"
-  process.env.COMMENT_ID = "99"
-  process.env.REVIEW_KEY = (await snapshot(307)).key
-  process.env.REVIEW_JSON = JSON.stringify({
-    summary: "Check formal review",
-    complete: false,
-    findings: [finding],
-  })
-  await import("./run.ts?emptyReview" as string)
-  assert.match(saved[0].body, /Check formal review/)
-  const writes = calls.length
-  threadBody = "Request changed"
-  await import("./run.ts?stale" as string)
-  assert.equal(writes, calls.length)
-
-  // Walk through plan → model fixtures → gate → publish using the real entry points.
-  const originalDir = process.cwd()
-  const scratch = await mkdtemp(join(tmpdir(), "review-intake-"))
-  let attempt = 0
-  async function stage(name: string) {
-    process.env.REVIEW_STAGE = name
-    await import(("./run.ts?intake-" + ++attempt) as string)
-  }
-  async function outputs() {
-    return Object.fromEntries((await readFile(process.env.GITHUB_OUTPUT!, "utf8")).trim().split("\n").map(
-      (line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)],
-    ))
-  }
-  async function cycle(reply?: { login: string; body: string } & Partial<ReplyDecision>, trigger = "review", duringReview?: () => void) {
-    process.env.REVIEW_TRIGGER = reply ? "comment" : trigger
-    process.env.COMMENT_KIND = "issue"
-    process.env.COMMENT_ID = "0"
-    if (reply) {
-      const id = saved.length + 1
-      saved.push({ id, user: { login: reply.login }, body: reply.body, updated_at: "2026-01-02T00:00:00Z" })
-      process.env.COMMENT_ID = String(id)
-    }
+  const progress = { intent: "progress", feature: "none", split: "none" } as const
+  const request = { ...progress, intent: "review" } as const
+  const proposal = { feature: { decision: "proceed" }, split: { decision: "proceed" } }
+  const outputs = async () => Object.fromEntries((await readFile(process.env.GITHUB_OUTPUT!, "utf8")).trim().split("\n")
+    .map(line => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]))
+  const summary = () => comments.find(c => c.body.startsWith("## Clawdmeter PR review"))!
+  const intake = () => comments.filter(c => c.body.startsWith("## Clawdmeter PR intake")).at(-1)!
+  async function cycle(options: {
+    trigger?: Trigger; answers?: (reply: Reply) => ReplyDecision; scope?: unknown; preview?: boolean;
+    assessment?: (plan: Plan) => Assessment; during?: () => void; late?: (reply: Reply) => ReplyDecision; afterSeal?: () => void
+  } = {}) {
     await writeFile(process.env.GITHUB_OUTPUT!, "")
-    await stage("plan")
-    const plan = await outputs()
-    process.env.REVIEW_KEY = plan.key
-    delete process.env.REVIEW_GATE
-    delete process.env.REVIEW_JSON
-    if (plan.needed === "true") {
-      process.env.REPLY_JSON = JSON.stringify({
-        intent: reply?.intent ?? "review", feature: reply?.feature ?? "none", split: reply?.split ?? "none",
-      })
-      await import(("./gate.ts?" + ++attempt) as string)
-      const gate = await outputs()
-      if (gate.state) process.env.REVIEW_GATE = gate.state
-      if (gate.review === "true") process.env.REVIEW_JSON = JSON.stringify(cleanReview)
+    process.env.GITHUB_RUN_ID = String(++attempt)
+    await prepare(307, options.trigger || "review")
+    const plan = await load<Plan>(".review/plan.json")
+    process.env.REPLY_JSON = JSON.stringify({ replies: plan.pendingReplies.map(r => ({ id: r.id, ...(options.answers?.(r) || progress) })) })
+    await import(`./normalize.ts?${++attempt}`)
+    const normalized = await outputs()
+    if (normalized.review === "true") {
+      process.env.INTAKE_JSON = JSON.stringify(options.scope || proposal)
+      await import(`./gate.ts?${++attempt}`)
     }
-    process.env.REVIEW_REUSE = String(reply?.intent === "progress")
-    duringReview?.()
-    await stage("publish")
-    return plan
+    const gate = await outputs()
+    process.env.REVIEW_JSON = gate.review === "true" ? JSON.stringify(options.assessment?.(plan) || {
+      complete: true, summary: "Verified the repair.",
+      findings: plan.snapshot.input.threads.map(thread => ({ thread, status: "verified", detail: "Concern verified.", path: "", line: 0 })),
+    }) : ""
+    options.during?.()
+    await prepareValidation(307)
+    const late = await load<{ replies: Reply[] }>(".review/late-replies.json")
+    process.env.LATE_JSON = JSON.stringify({ replies: late.replies.map(r => ({ id: r.id, ...(options.late?.(r) || progress) })) })
+    await seal()
+    options.afterSeal?.()
+    process.env.REVIEW_STAGE = options.preview ? "report" : "publish"
+    await import(`./run.ts?${++attempt}`)
+    return { plan, normalized, handoff: await load<Handoff>(".review/handoff.json") }
   }
-  try {
-    process.chdir(scratch)
-    process.env.GITHUB_OUTPUT = join(scratch, "outputs")
-    saved.length = reviews.length = events.length = 0
-    denyApproval = false
-    const split = "Would you split out display geometry so it can land separately?"
-    process.env.INTAKE_JSON = JSON.stringify({ feature: { decision: "proceed" }, split: { decision: "ask", question: split } })
-    const previewKey = (await snapshot(307)).key
-    saved.push({ id: 1, user: { login: "github-actions[bot]" }, body: "Thanks for opening this pull request. See #122." })
-    assert.equal((await snapshot(307)).key, previewKey)
+  const reset = () => {
+    comments.length = reviews.length = threads.length = 0
+    head = "a".repeat(40); base = "b".repeat(40); author = "author"
+    denyApproval = failSummary = draft = closed = false
+  }
+  await t.test("preview has no writes; publication reuses code and repeated verdicts do not duplicate", async () => {
+    const before = writes, fetched = fetches
+    await cycle({ preview: true })
+    assert.equal(writes, before)
+    assert.equal(fetches - fetched, 1) // Neither late validation nor publication fetches Git.
     await cycle()
-    assert.match(saved[1].body, /split out display geometry/)
-    assert.equal((await cycle(undefined, "sweep")).needed, "false")
-    assert.equal((await cycle({ login: "author", body: "Thanks!", intent: "progress" })).needed, "false")
-    await cycle({ login: "other", body: "Keep these together.", intent: "review", split: "keep" })
-    assert.equal(events.length, 0)
-    await cycle({ login: "author", body: "I'd like to keep these together.", intent: "review", split: "keep" })
-    assert.deepEqual(events, ["APPROVE"])
-
-    head = "e".repeat(40)
-    process.env.INTAKE_JSON = JSON.stringify({ feature: { decision: "ask", question: "Do you want reconnect notifications?" }, split: { decision: "ask", question: split } })
+    assert.equal(reviews.length, 1)
+    assert.equal(reviews[0].state, "APPROVED")
+    assert.match(reviews[0].body, /@HermannBjorgvin/)
     await cycle()
-    const questions = () => saved.filter((c) => c.body.startsWith("## Clawdmeter PR intake"))
-    const count = questions().length
-    await cycle({ login: "author", body: "I want notifications.", intent: "review", feature: "accept" })
-    await cycle({ login: "HermannBjorgvin", body: "Please review.", intent: "review" })
-    await cycle({ login: "HermannBjorgvin", body: "Leave this out for now.", intent: "review", feature: "defer" })
-    assert.equal(events.length, 1)
-    assert.equal(questions().length, count)
-    assert.match(questions().at(-1)!.body, /on hold/)
-    await cycle({ login: "HermannBjorgvin", body: "Yes, I want the notifications.", intent: "review", feature: "accept" })
-    assert.equal(events.length, 2) // Author's split decision still applies to the unchanged scope.
-
-    // A base-only retarget changes the diff. Revisit both gates, including accepted questions.
-    base = "f".repeat(40)
-    assert.equal((await cycle()).classify, "true")
-    const owner = "HermannBjorgvin"
-    const accept = { login: owner, body: "Yes to notifications.", intent: "review", feature: "accept" } as const
-    const keep = { login: "author", body: "Please keep these together.", intent: "review", split: "keep" } as const
-    const featureQuestion = questions().at(-1)!
-    editors.set(saved.length + 1, "someone-else")
-    await cycle(accept)
-    assert.equal(events.length, 2)
-    assert.match(featureQuestion.body, /@HermannBjorgvin/)
-
-    await cycle(accept)
-    assert.match(featureQuestion.body, /superseded|answered/i)
-    assert.match(questions().at(-1)!.body, /split out display geometry/)
-    assert.match(saved.find(c => c.body.startsWith("## Clawdmeter PR review"))!.body, /Status: Waiting for the author's scope/)
-    assert.equal(events.length, 2)
-
-    // A teammate comments during Opus. Keep the verified answer but discard the stale verdict.
-    await cycle(keep, "comment", () => saved.push({ id: saved.length + 1,
-      user: { login: "teammate" }, body: "There is another edge case to check." }))
-    assert.equal(events.length, 2)
-    assert.equal((await snapshot(307)).context.priorIntake?.reviewDue, true)
-    failSummary = true
-    await assert.rejects(cycle(undefined, "sweep"), /Temporary summary write failure/)
-    assert.equal((await snapshot(307)).context.priorIntake?.reviewDue, true)
-    await cycle(undefined, "sweep")
-    assert.equal(events.length, 3)
+    assert.equal(reviews.length, 1)
+  })
+  await t.test("missed owner approval and author's inline scope answer recover together on a push", async () => {
+    reset()
+    const scope = { feature: { decision: "ask", question: "Want notifications?" }, split: { decision: "ask", question: "Split the display work?" } }
+    await cycle({ scope })
+    assert.equal(reviews.length, 0)
+    const approval = add("Approved.", owner)
+    const keep = inline("Keep these together.")
+    const { plan } = await cycle({ trigger: "sync", scope, answers: r => r.id === approval.node_id
+      ? { ...request, feature: "accept" } : r.id === keep.id ? { ...request, split: "keep" } : progress })
+    assert.equal(plan.pendingReplies.length, 2)
+    assert.equal(reviews.at(-1)?.state, "APPROVED")
     assert.equal((await snapshot(307)).context.priorIntake?.reviewDue, false)
-
-    // A human edit invalidates both mutable bot shortcuts, even if their body still parses.
-    editors.set(questions().at(-1)!.id, "someone-else")
-    const summary = saved.find(c => c.body.startsWith("## Clawdmeter PR review"))!
-    editors.set(summary.id, "someone-else")
-    const edited = await snapshot(307)
-    assert.equal(edited.context.priorIntake, undefined)
-    assert.equal(edited.previous, "")
-    const featureRun = await cycle()
-    assert.equal(featureRun.classify, "true")
-    assert.equal(events.length, 3)
-
-    // The owner changes their answer while the review is running. The earlier acceptance
-    // cannot advance the question, and Haiku sees the current, verified conversation on retry.
-    await cycle(accept, "comment", () => saved.push({ id: saved.length + 1,
-      user: { login: owner }, body: "Actually, hold this feature.", updated_at: "2026-01-03T00:00:00Z" }))
-    assert.equal(events.length, 3)
-    assert.equal((await snapshot(307)).context.priorIntake?.featureDecision, "open")
-    await cycle({ login: owner, body: "Still on hold.", intent: "review", feature: "defer" })
-    const replies = JSON.parse(await readFile(".review/replies.json", "utf8")).decisionReplies
-    assert.ok(replies.some((r: {body: string}) => r.body === "Actually, hold this feature."))
+    const duplicate = await cycle({ trigger: "comment" })
+    assert.equal(duplicate.plan.pendingReplies.length, 0)
+    assert.equal(duplicate.normalized.review, "false")
+  })
+  await t.test("feature permission, combined decisions and edits preserve authenticated identities", async () => {
+    reset()
+    const scope = { feature: { decision: "ask", question: "Want notifications?" }, split: { decision: "ask", question: "Split display?" } }
+    await cycle({ scope })
+    add("Approved, keep together.")
+    const both = { ...request, feature: "accept", split: "keep" } as const
+    await cycle({ trigger: "comment", scope, answers: () => both })
+    assert.equal(reviews.length, 0)
+    const forged = add("Approved.", owner)
+    forged.editor = "someone-else"
+    await cycle({ trigger: "comment", scope, answers: () => both })
+    assert.equal(reviews.length, 0)
+    add("Approved, no split.", owner)
+    await cycle({ trigger: "comment", scope, answers: () => both })
+    assert.equal(reviews.at(-1)?.state, "APPROVED")
+    const edit = add("Working on it.", owner)
+    await cycle({ trigger: "comment" })
+    edit.body = "Actually hold this feature."; edit.editor = owner; edit.updated_at = time()
+    await cycle({ trigger: "comment", scope, answers: () => ({ ...request, feature: "defer" }) })
     assert.equal((await snapshot(307)).context.priorIntake?.featureDecision, "deferred")
-    unrelatedAffirmation = true
-    await cycle({ login: owner, body: "Checking the docs.", intent: "progress" })
-    const history = JSON.parse(await readFile(".review/replies.json", "utf8")).decisionReplies
-    assert.deepEqual(history.find((r: {id: string}) => r.id === "inline-affirmation").origin,
-      { kind: "inline", thread: "thread", path: "README.md", root: "Should I move all this documentation?" })
-    assert.equal((await snapshot(307)).context.priorIntake?.featureDecision, "deferred")
-    assert.equal(events.length, 3)
-    // The PR author's verified identity satisfies only the feature gate, even if
-    // the model redundantly asks for approval. Being the owner does not waive a split.
-    saved.length = reviews.length = events.length = 0
-    editors.clear()
-    unrelatedAffirmation = false
-    prAuthor = owner.toLowerCase()
-    head = "9".repeat(40)
-    process.env.INTAKE_JSON = JSON.stringify({
-      feature: { decision: "ask", question: "Do you want live sessions?" }, split: { decision: "proceed" },
-    })
+  })
+  await t.test("a generic review request retries but does not bypass an intake hold", async () => {
+    reset()
+    const scope = { feature: { decision: "ask", question: "Want notifications?" }, split: { decision: "proceed" } }
+    await cycle({ scope })
+    add("Please review again.")
+    await cycle({ trigger: "comment", scope, answers: () => request })
+    assert.equal(reviews.length, 0)
+    assert.match(intake().body, /Want notifications/)
+  })
+  await t.test("late chatter is accepted, while changed code and substantive late replies notify", async () => {
+    reset()
+    await cycle({ during: () => add("I will check back tomorrow."), late: () => progress })
+    assert.equal(reviews.length, 1)
+    assert.equal(unhandled((await snapshot(307)).replies, readCursor(summary().body)).length, 0)
+    const before = reviews.length
+    await cycle({ during: () => { head = "c".repeat(40) } })
+    assert.equal(reviews.length, before)
+    assert.ok(comments.some(c => c.body.includes("head or base commit changed")))
+    await cycle({ during: () => add("Actually, hold the feature.", owner), late: () => ({ ...request, feature: "defer" }) })
+    assert.equal(reviews.length, before)
+    assert.ok(comments.some(c => c.body.includes("New review input")))
+    await cycle({ afterSeal: () => add("There is another crash to check.") })
+    assert.equal(reviews.length, before)
+    assert.ok(comments.some(c => c.body.includes("after validation")))
+  })
+  await t.test("incomplete reviews retain due state, notify once, and a plain request recovers", async () => {
+    reset()
+    const scope = { feature: { decision: "ask", question: "Want notifications?" }, split: { decision: "proceed" } }
+    await cycle({ scope })
+    add("Approved.", owner)
+    await cycle({ trigger: "comment", scope, answers: () => ({ ...request, feature: "accept" }),
+      assessment: () => ({ complete: false, summary: "Firmware coverage is incomplete.", findings: [] }) })
+    assert.equal((await snapshot(307)).context.priorIntake?.reviewDue, true)
+    assert.match(summary().body, /Status: Review incomplete/)
+    assert.ok(comments.some(c => c.body.includes("@HermannBjorgvin") && c.body.includes("Firmware coverage")))
+    const count = comments.length
+    await notify(307, "Repeated notification")
+    assert.equal(comments.length, count)
+    add("Please review again.")
+    await cycle({ trigger: "comment", scope, answers: r => r.login === owner ? { ...request, feature: "accept" } : request })
+    assert.equal(reviews.at(-1)?.state, "APPROVED")
+    assert.equal((await snapshot(307)).context.priorIntake?.reviewDue, false)
+  })
+  await t.test("publication failures do not acknowledge replies and explicit retries recover", async () => {
+    reset()
+    add("Please review again.")
+    failSummary = true
+    await assert.rejects(cycle({ trigger: "comment", answers: () => request }), /Temporary summary/)
+    assert.equal(reviews.length, 1)
+    assert.equal(comments.some(c => c.body.startsWith("## Clawdmeter PR review")), false)
+    await cycle({ trigger: "comment", answers: () => request })
+    assert.equal(reviews.length, 1)
+    assert.ok(readCursor(summary().body))
+  })
+  await t.test("missing historical findings cannot approve; denied approvals fall back to comments", async () => {
+    reset()
+    inline("Please verify reconnect.")
+    await cycle({ assessment: () => ({ complete: true, summary: "Missing a thread.", findings: [] }) })
+    assert.equal(reviews.at(-1)?.state, "COMMENTED")
+    assert.match(summary().body, /Review incomplete/)
+    denyApproval = true
     await cycle()
-    assert.deepEqual(events, ["APPROVE"])
-    assert.equal(questions().length, 0)
-    assert.equal(JSON.parse(await readFile(".review/input.json", "utf8")).ownerAuthored, true)
-    assert.equal(JSON.parse(process.env.REVIEW_GATE!).featureDecision, "accepted")
-
-    head = "8".repeat(40)
-    process.env.INTAKE_JSON = JSON.stringify({
-      feature: { decision: "ask", question: "Do you want live sessions?" }, split: { decision: "ask", question: split },
-    })
+    assert.equal(reviews.at(-1)?.state, "COMMENTED")
+    assert.match(reviews.at(-1)!.body, /approval is disabled/)
+  })
+  await t.test("pushes refresh an existing assessment without Opus and show it as historical", async () => {
+    reset()
     await cycle()
-    assert.equal(events.length, 1)
-    assert.match(questions().at(-1)!.body, /split out display geometry/)
-    await cycle({ login: owner, body: "Keep these together.", intent: "review", split: "keep" })
-    assert.deepEqual(events, ["APPROVE", "APPROVE"])
-
-    // External PR: the owner's combined reply clears both gates in one cycle.
-    saved.length = reviews.length = events.length = 0
-    prAuthor = "author"
-    head = "7".repeat(40)
-    await cycle()
-    assert.equal(events.length, 0)
-    const questionCount = questions().length
-    await cycle({ login: owner, body: "Yeah approved. OK to ship together as well no need to split.",
-      intent: "review", feature: "accept", split: "keep" })
-    assert.deepEqual(events, ["APPROVE"])
-    assert.equal(questions().length, questionCount)
-    assert.equal((await snapshot(307)).context.priorIntake?.splitDecision, "keep")
-
-    // The owner can also answer a separately posted split question. Keep history
-    // authenticated and scoped to that actor, even when both decision-makers replied.
-    saved.length = reviews.length = events.length = 0
-    base = "6".repeat(40)
-    await cycle()
-    await cycle({ login: owner, body: "Approved.", intent: "review", feature: "accept" })
-    assert.equal(events.length, 0)
-    assert.match(questions().at(-1)!.body, /split out display geometry/)
-    await cycle({ login: "author", body: "I'll split it.", intent: "review", split: "split" })
-    assert.equal(events.length, 0)
-    editors.set(saved.length + 1, "someone-else")
-    await cycle({ login: owner, body: "No need to split.", intent: "review", split: "keep" })
-    assert.equal(events.length, 0)
-    await cycle({ login: owner.toLowerCase(), body: "No need to split.", intent: "review", split: "keep" })
-    assert.deepEqual(events, ["APPROVE"])
-    const splitHistory = JSON.parse(await readFile(".review/replies.json", "utf8")).decisionReplies
-    assert.ok(splitHistory.some((r: { body: string }) => r.body === "No need to split."))
-    assert.ok(splitHistory.every((r: { login: string }) => r.login.toLowerCase() === owner.toLowerCase()))
-  } finally {
-    process.chdir(originalDir)
-    await rm(scratch, { recursive: true, force: true })
-  }
-
+    head = "d".repeat(40)
+    const result = await cycle({ trigger: "sync" })
+    assert.equal(result.normalized.review, "false")
+    assert.equal(reviews.length, 1)
+    assert.match(summary().body, /New revision awaiting review/)
+    assert.match(summary().body, /<summary>Previous assessment<\/summary>/)
+  })
+  await t.test("owner authorship clears feature intake but does not clear a split", async () => {
+    reset(); author = owner
+    await cycle({ scope: { feature: { decision: "ask", question: "Want notifications?" }, split: { decision: "ask", question: "Split display?" } } })
+    assert.equal(reviews.length, 0)
+    assert.equal((await snapshot(307)).context.priorIntake?.featureDecision, "accepted")
+    add("Keep together.", owner)
+    await cycle({ trigger: "comment", answers: () => ({ ...request, split: "keep" }) })
+    assert.equal(reviews.at(-1)?.state, "APPROVED")
+  })
 })
-test("pilot opt-in matches whole PR numbers", () => {
-  assert.equal(inPilot(28, ""), false)
-  assert.equal(inPilot(28, "286, 307"), false)
-  assert.equal(inPilot(307, "286, 307"), true)
-})
-test("comments are triaged and a first scheduled review is distinct from a push", () => {
-  assert.equal(plan("comment", "previous", "Thanks!"), "refresh")
-  assert.equal(plan("comment", "previous", "Can we keep these features together?"), "triage")
-  assert.equal(plan("sweep", "", ""), "review")
-  assert.equal(plan("sync", "", ""), "refresh")
-  assert.equal(plan("ci", "", ""), "refresh")
-})
 
-test("CI distinguishes an approval gate from failed or running checks", () => {
+test("CI remains separate and distinguishes approval gates", () => {
   assert.equal(ciStatus(["success", "action_required"]), "awaiting maintainer approval")
   assert.equal(ciStatus(["failure", "action_required"]), "failed")
   assert.equal(ciStatus([undefined, "success"]), "pending")

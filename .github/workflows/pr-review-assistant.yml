@@ -2,15 +2,9 @@ name: PR review assistant
 on:
   workflow_dispatch:
     inputs:
-      scope:
-        description: Review one PR or all open non-draft PRs
-        required: true
-        type: choice
-        options: [single, all]
-        default: single
       pr:
-        description: PR number for single scope; leave blank for all
-        required: false
+        description: Pull request number
+        required: true
         type: string
       mode:
         description: Preview in logs or publish reviews and comments
@@ -25,8 +19,6 @@ on:
   workflow_run:
     workflows: [Desktop, Firmware, PR review conversation]
     types: [completed]
-  schedule:
-    - cron: '23 */4 * * *'
 permissions: {}
 jobs:
   select:
@@ -38,12 +30,14 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
+      actions: read
     outputs:
-      prs: ${{ steps.select.outputs.prs }}
+      pr: ${{ steps.select.outputs.pr }}
       trigger: ${{ steps.select.outputs.trigger }}
       kind: ${{ steps.select.outputs.kind }}
       commentId: ${{ steps.select.outputs.commentId }}
       publish: ${{ steps.select.outputs.publish }}
+      wait: ${{ steps.select.outputs.wait }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -61,14 +55,30 @@ jobs:
           PILOT_PRS: ${{ vars.CLAWDMETER_PILOT_PRS }}
           GH_TOKEN: ${{ github.token }}
         run: node select.ts
-  review:
+      - name: Verify quiet-period configuration
+        if: steps.select.outputs.pr != '' && steps.select.outputs.wait == 'true'
+        working-directory: tools/pr-review
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node check-wait.ts
+  quiet:
     needs: select
-    if: needs.select.outputs.prs != '[]'
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        pr: ${{ fromJSON(needs.select.outputs.prs) }}
+    if: needs.select.outputs.pr != '' && needs.select.outputs.wait == 'true'
+    runs-on: ubuntu-latest
+    permissions: {}
+    environment:
+      name: pr-review-quiet
+      deployment: false
+    concurrency:
+      group: pr-review-wait-${{ needs.select.outputs.pr }}
+      cancel-in-progress: true
+    steps:
+      - run: echo 'Quiet period complete'
+  review:
+    needs: [select, quiet]
+    if: >-
+      always() && !cancelled() && needs.select.result == 'success' && needs.select.outputs.pr != '' &&
+      (needs.quiet.result == 'success' || (needs.select.outputs.wait == 'false' && needs.quiet.result == 'skipped'))
     permissions:
       contents: read
       pull-requests: write
@@ -76,10 +86,33 @@ jobs:
       actions: read
     uses: ./.github/workflows/pr-review-one.yml
     with:
-      pr: ${{ matrix.pr }}
+      pr: ${{ fromJSON(needs.select.outputs.pr) }}
       trigger: ${{ needs.select.outputs.trigger }}
       kind: ${{ needs.select.outputs.kind }}
       commentId: ${{ needs.select.outputs.commentId }}
       publish: ${{ fromJSON(needs.select.outputs.publish) }}
     secrets:
       claude_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+
+  notify:
+    needs: [select, quiet, review]
+    if: failure() && needs.select.outputs.pr != '' && needs.select.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - working-directory: tools/pr-review
+        run: npm ci --ignore-scripts --no-audit
+      - working-directory: tools/pr-review
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ needs.select.outputs.pr }}
+        run: node notify-run.ts
