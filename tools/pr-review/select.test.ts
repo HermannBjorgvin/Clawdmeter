@@ -43,6 +43,8 @@ test("selects exactly one eligible PR from manual, PR, comment and relay events"
     pr: "278", trigger: "review", kind: "issue", commentId: "0", publish: "false", wait: "false",
   })
   assert.equal((await manual({ pr: "278", mode: "publish" })).publish, "true")
+  assert.equal((await manual({ pr: "278", quiet: "true" })).wait, "true")
+  assert.equal((await manual({ pr: "278", quiet: "false" })).wait, "false")
   assert.equal(lookups, 0) // Manual dispatch never enumerates the backlog.
   for (const inputs of [{}, { pr: "0" }, { pr: "1e2" }, { pr: "9007199254740992" },
     { pr: "278", mode: "true" }, { scope: "all" }, { scope: "all", pr: "278" },

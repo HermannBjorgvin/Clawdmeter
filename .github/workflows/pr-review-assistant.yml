@@ -12,6 +12,11 @@ on:
         type: choice
         options: [preview, publish]
         default: preview
+      quiet:
+        description: Wait for five quiet minutes before this manual review
+        required: false
+        type: boolean
+        default: false
   pull_request_target:
     types: [opened, reopened, ready_for_review, synchronize, review_requested]
   issue_comment:

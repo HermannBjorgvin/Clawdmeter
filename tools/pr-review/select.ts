@@ -9,7 +9,8 @@ let commentId = "0"
 let kind = "issue"
 const event = process.env.GITHUB_EVENT_NAME
 let publish = event !== "workflow_dispatch"
-const wait = event !== "workflow_dispatch" && !(event === "pull_request_target" && e.action === "review_requested")
+const wait = event === "workflow_dispatch" ? e.inputs?.quiet === true || e.inputs?.quiet === "true"
+  : !(event === "pull_request_target" && e.action === "review_requested")
 switch (event) {
   case "workflow_dispatch": {
     const { mode = "preview", pr = "" } = e.inputs ?? {}
