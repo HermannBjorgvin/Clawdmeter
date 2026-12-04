@@ -140,7 +140,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
-      contents: read
+      # GitHub requires content-write permission for resolveReviewThread.
+      # This job runs trusted publication code only, without a model.
+      contents: write
       actions: read
       issues: read
       pull-requests: write

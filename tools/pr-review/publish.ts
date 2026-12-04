@@ -2,7 +2,7 @@ import { api, heading, target, verdictHeading } from "./github.ts"
 import { graph } from "./graph.ts"
 import { intakeComment, intakeHeading, sameQuestion, waitingOn, type Intake } from "./intake.ts"
 import { checkpoint, readCursor } from "./replies.ts"
-import { resolvableThreads } from "./threads.ts"
+import { resolvableThreads, resolutionDenied } from "./threads.ts"
 import { notify } from "./notify.ts"
 import type { Handoff } from "./runtime.ts"
 import type { Snapshot } from "./freshness.ts"
@@ -204,13 +204,25 @@ export async function publish(handoff: Handoff, current: Snapshot, canPublish: b
     if (event !== "APPROVE" || !approvalDisabled) throw err
     await submit("COMMENT", "No code blockers found. GitHub Actions approval is disabled for this repository.")
   }
+  const unresolved: string[] = []
   if (review && code !== "Review incomplete") {
     for (const id of resolvableThreads(current, review)) {
       if (!(await currentRevision())) break
-      await api.graphql(`mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{id isResolved}}}`, { id })
+      try {
+        await api.graphql(`mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{id isResolved}}}`, { id })
+      } catch (error) {
+        if (!resolutionDenied(error)) throw error
+        const root = current.context.threads.find(t => t.id === id)!.comments.nodes[0]
+        const anchor = /^\d+$/.test(root.fullDatabaseId) ? `#discussion_r${root.fullDatabaseId}` : ""
+        unresolved.push(`- [Review thread](https://github.com/${target.owner}/${target.repo}/pull/${number}${anchor})`)
+        console.warn(`::warning::GitHub denied permission to resolve review thread ${id}; continuing publication.`)
+      }
     }
   }
-  await publishSummary(summaryBody)
+  const cleanup = unresolved.length ? "\n\n**Thread cleanup needs attention**\n\n" +
+    "These findings are addressed, but GitHub denied permission to close their threads. They remain open:\n\n" +
+    unresolved.join("\n") : ""
+  await publishSummary(summaryBody + cleanup)
   if (code === "Review incomplete") await notify(number,
     "The assessment is incomplete. " + (review?.summary || "The reviewer did not return a complete assessment."))
   // A failed review or summary write leaves the durable retry outstanding.

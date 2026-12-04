@@ -85,7 +85,8 @@ jobs:
       always() && !cancelled() && needs.select.result == 'success' && needs.select.outputs.pr != '' &&
       (needs.quiet.result == 'success' || (needs.select.outputs.wait == 'false' && needs.quiet.result == 'skipped'))
     permissions:
-      contents: read
+      # Ceiling for the called publisher; analyze explicitly remains read-only.
+      contents: write
       pull-requests: write
       issues: read
       actions: read

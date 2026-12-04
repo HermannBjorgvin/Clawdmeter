@@ -32,11 +32,14 @@ test("review lifecycle against simulated GitHub, without models or external writ
   let sequence = 0, attempt = 0, fetches = 0, writes = 0
   let head = "a".repeat(40), base = "b".repeat(40), author = "author", draft = false, closed = false
   let denyApproval = false, failSummary = false
+  let resolutionFailure: "" | "forbidden" | "unexpected" = ""
+  const deniedThreads = new Set<string>()
   type Comment = { id: number; node_id: string; user: { login: string }; body: string;
     created_at: string; updated_at: string; editor?: string }
   type Review = { id: number; node_id: string; user: { login: string }; body: string;
     commit_id: string; state: string; submitted_at: string }
-  type Inline = { id: string; fullDatabaseId: string; body: string; author: { login: string };
+  type Inline = { id: string; fullDatabaseId: string; body: string; author: { login: string; __typename?: string };
+    pullRequestReview?: { body: string };
     path: string; line: number; createdAt: string; updatedAt: string; editor?: string }
   const comments: Comment[] = [], reviews: Review[] = []
   const threads: { id: string; isResolved: boolean; isOutdated: boolean;
@@ -50,7 +53,10 @@ test("review lifecycle against simulated GitHub, without models or external writ
   }
   const inline = (body: string, login = "author") => {
     const at = time(), id = String(++sequence)
-    const c = { id: `inline-${id}`, fullDatabaseId: id, body, author: { login }, path: "README.md", line: 1, createdAt: at, updatedAt: at }
+    const c: Inline = { id: `inline-${id}`, fullDatabaseId: id, body,
+      author: { login, __typename: login.endsWith("[bot]") ? "Bot" : "User" },
+      pullRequestReview: { body: login === "github-actions[bot]" ? "Clawdmeter code review\n" : "" },
+      path: "README.md", line: 1, createdAt: at, updatedAt: at }
     threads.push({ id: `thread-${id}`, isResolved: false, isOutdated: false, comments: { nodes: [c], pageInfo: { hasNextPage: false } } })
     return c
   }
@@ -64,7 +70,21 @@ test("review lifecycle against simulated GitHub, without models or external writ
     const url = api.request.endpoint(opts).url
     let data: unknown
     if (url.endsWith("/graphql")) {
-      if (String(opts.query).includes("CommentVersions")) {
+      if (String(opts.query).includes("mutation($id:ID!){resolveReviewThread")) {
+        writes++
+        const { id } = opts.variables as { id: string }
+        if (resolutionFailure && deniedThreads.has(id)) {
+          data = { data: { resolveReviewThread: null }, errors: [{
+            type: resolutionFailure === "forbidden" ? "FORBIDDEN" : "INTERNAL",
+            message: resolutionFailure === "forbidden" ? "Resource not accessible by integration" : "Unexpected resolution failure",
+            path: ["resolveReviewThread"],
+          }] }
+        } else {
+          const thread = threads.find(t => t.id === id)!
+          thread.isResolved = true
+          data = { data: { resolveReviewThread: { thread: { id, isResolved: true } } } }
+        }
+      } else if (String(opts.query).includes("CommentVersions")) {
         const ids = (opts.variables as { ids: string[] }).ids
         data = { data: { nodes: ids.map(id => {
           const c = comments.find(c => c.node_id === id)
@@ -145,6 +165,7 @@ test("review lifecycle against simulated GitHub, without models or external writ
     comments.length = reviews.length = threads.length = 0
     head = "a".repeat(40); base = "b".repeat(40); author = "author"
     denyApproval = failSummary = draft = closed = false
+    resolutionFailure = ""; deniedThreads.clear()
   }
   await t.test("preview has no writes; publication reuses code and repeated verdicts do not duplicate", async () => {
     const before = writes, fetched = fetches
@@ -248,6 +269,46 @@ test("review lifecycle against simulated GitHub, without models or external writ
     await cycle({ trigger: "comment", answers: () => request })
     assert.equal(reviews.length, 1)
     assert.ok(readCursor(summary().body))
+  })
+  await t.test("denied thread cleanup preserves publication, checkpoints and retry deduplication", async () => {
+    reset()
+    const scope = { feature: { decision: "ask", question: "Want notifications?" }, split: { decision: "proceed" } }
+    await cycle({ scope })
+    add("Approved.", owner)
+    const legacy = inline("Earlier finding", "claude[bot]")
+    inline("Our finding", "github-actions[bot]")
+    inline("Human finding", "maintainer")
+    deniedThreads.add(threads[0].id)
+    resolutionFailure = "forbidden"
+    const assessment = (plan: Plan): Assessment => ({ complete: true, summary: "All findings addressed.",
+      findings: plan.snapshot.input.threads.map(thread => ({ thread, status: "fixed", detail: "Verified fix.", path: "", line: 0 })) })
+    await cycle({ scope, answers: () => ({ ...request, feature: "accept" }), assessment })
+    assert.equal(reviews.length, 1)
+    assert.equal(reviews[0].state, "APPROVED")
+    assert.deepEqual(threads.map(t => t.isResolved), [false, true, false])
+    assert.match(summary().body, /Status: Recommend merge/)
+    assert.match(summary().body, /Thread cleanup needs attention/)
+    assert.ok(summary().body.includes(`#discussion_r${legacy.fullDatabaseId}`))
+    const current = await snapshot(307)
+    assert.equal(unhandled(current.replies, readCursor(current.previous)).length, 0)
+    assert.equal(current.context.priorIntake?.reviewDue, false)
+    resolutionFailure = ""
+    await cycle({ assessment })
+    assert.equal(reviews.length, 1)
+    assert.deepEqual(threads.map(t => t.isResolved), [true, true, false])
+    assert.doesNotMatch(summary().body, /Thread cleanup needs attention/)
+  })
+  await t.test("unexpected thread-resolution errors remain visible failures", async () => {
+    reset()
+    inline("Earlier finding", "claude[bot]")
+    deniedThreads.add(threads[0].id)
+    resolutionFailure = "unexpected"
+    await assert.rejects(cycle({ assessment: plan => ({ complete: true, summary: "Verified.",
+      findings: plan.snapshot.input.threads.map(thread => ({ thread, status: "fixed", detail: "Verified fix.", path: "", line: 0 })) }) }),
+      /Unexpected resolution failure/)
+    assert.equal(reviews.length, 1)
+    assert.equal(summary(), undefined)
+    assert.equal(threads[0].isResolved, false)
   })
   await t.test("missing historical findings cannot approve; denied approvals fall back to comments", async () => {
     reset()

@@ -2,6 +2,12 @@ import type { Snapshot } from "./freshness.ts"
 import type { Assessment } from "./graph.ts"
 import { verdictHeading } from "./github.ts"
 
+export function resolutionDenied(error: unknown): boolean {
+  if (!(error instanceof Error) || !("errors" in error) || !Array.isArray(error.errors)) return false
+  return error.errors.length > 0 && error.errors.every(e => e?.type === "FORBIDDEN" &&
+    e.message === "Resource not accessible by integration" && e.path?.[0] === "resolveReviewThread")
+}
+
 export function resolvableThreads(snapshot: Snapshot, review: Assessment) {
   if (!review.complete) return []
   return snapshot.context.threads.filter(thread => {
