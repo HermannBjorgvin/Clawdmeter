@@ -179,6 +179,28 @@ test("review lifecycle against simulated GitHub, without models or external writ
     await cycle()
     assert.equal(reviews.length, 1)
   })
+  await t.test("maintainer decisions mention the owner without duplicating a repeated question", async () => {
+    reset()
+    const assessment = (plan: Plan): Assessment => ({
+      complete: true, summary: "The maintainer must choose the audio scope.",
+      findings: (plan.snapshot.input.threads.length ? plan.snapshot.input.threads : [""]).map(thread => ({
+        thread, status: "preference", detail: "Apply the audio change to all boards or only this one?",
+        path: "README.md", line: 1,
+      })),
+    })
+    await cycle({ assessment })
+    assert.equal(reviews.length, 1)
+    assert.equal(reviews[0].state, "COMMENTED")
+    assert.match(reviews[0].body, /@HermannBjorgvin\n\nMaintainer decision needed\./)
+    assert.equal(threads.length, 1)
+    await cycle({ assessment })
+    assert.equal(reviews.length, 1)
+    assert.equal(threads.length, 1)
+    await cycle({ trigger: "ci" })
+    assert.equal(reviews.length, 1)
+    assert.match(summary().body, /Status: Maintainer decision needed/)
+    assert.doesNotMatch(summary().body, /@HermannBjorgvin/)
+  })
   await t.test("missed owner approval and author's inline scope answer recover together on a push", async () => {
     reset()
     const scope = { feature: { decision: "ask", question: "Want notifications?" }, split: { decision: "ask", question: "Split the display work?" } }

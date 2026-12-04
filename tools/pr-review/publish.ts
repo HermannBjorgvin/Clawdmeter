@@ -182,7 +182,7 @@ export async function publish(handoff: Handoff, current: Snapshot, canPublish: b
   )
   const states = { APPROVE: "APPROVED", REQUEST_CHANGES: "CHANGES_REQUESTED", COMMENT: "COMMENTED" }
   async function submit(event: keyof typeof states, verdict: string) {
-    const mention = code === "Recommend merge" ? `@${target.owner}\n\n` : ""
+    const mention = code === "Recommend merge" || code === "Maintainer decision needed" ? `@${target.owner}\n\n` : ""
     const body = `${verdictHeading}\n\n${mention}${verdict}\n\nReviewed base: \`${context.base}\``
     const repeated = latest?.state === states[event] && latest.commit === input.sha && latest.body === body
     if (repeated && !inlineComments.length) return
