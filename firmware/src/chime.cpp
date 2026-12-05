@@ -260,7 +260,7 @@ bool chime_init(const ChimeConfig& c) {
     // codec_first: the codec is set up before I2S starts its MCLK. Rewriting
     // its clock tree while MCLK runs made it NACK about one boot in three on
     // the LCD-3.5-C (ESP_ERR_INVALID_STATE in es8311_clock_config), leaving
-    // the board silent. Its registers don't need MCLK to be written.
+    // the board silent. Writing its registers without MCLK worked there.
     const bool ok = cfg.codec_first ? setup_codec() && start_i2s()
                                     : start_i2s() && setup_codec();
     if (!ok) return false;
