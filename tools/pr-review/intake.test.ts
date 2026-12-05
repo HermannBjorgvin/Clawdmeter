@@ -1,6 +1,30 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { answer, intakeOutputSchema, parseIntake, proposalQuestions, reconcile, replyDecision, replyOutputSchema, waitingOn } from "./intake.ts"
+import { answer, intakeComment, isIntakeComment, readIntake, intakeOutputSchema, parseIntake, proposalQuestions, reconcile, replyDecision, replyOutputSchema, waitingOn } from "./intake.ts"
+
+test("intake addresses the decision maker and preserves records across visible headings", () => {
+  const scope = reconcile("head", "base", { feature: "Want notifications?", split: "Split display work?" })
+  const feature = intakeComment(scope, "owner", "author")
+  assert.match(feature, /^## A question before review\n\n@owner, Want notifications\?/)
+  assert.match(feature, /Please reply here with your decision/)
+  assert.doesNotMatch(feature, /@author/)
+  const accepted = { ...scope, featureDecision: "accepted" as const }
+  const split = intakeComment(accepted, "owner", "author")
+  assert.match(split, /@author, Split display work\?/)
+  assert.match(split, /Please reply here/)
+  assert.doesNotMatch(split, /@owner/)
+  for (const body of [split, split.replace("## A question before review", "## Clawdmeter PR intake")]) {
+    assert.equal(isIntakeComment(body), true)
+    assert.deepEqual(readIntake(body), accepted)
+  }
+  assert.equal(isIntakeComment("## A question before review\n\nAn ordinary comment."), false)
+  assert.equal(isIntakeComment("## Previous Clawdmeter PR intake\n\nSuperseded."), false)
+  for (const state of [
+    { ...scope, featureDecision: "deferred" as const },
+    { ...accepted, splitDecision: "splitting" as const },
+    { ...accepted, splitDecision: "keep" as const },
+  ]) assert.doesNotMatch(intakeComment(state, "owner", "author"), /@(?:author|owner)/)
+})
 
 test("bug-fix intake can ask about a split without opening a feature gate", () => {
   const scope = proposalQuestions({

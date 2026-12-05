@@ -7,7 +7,7 @@ import { api, snapshot, ciStatus } from "./github.ts"
 import { source } from "./source.ts"
 import { prepare, prepareValidation, seal, load, type Plan, type Handoff } from "./runtime.ts"
 import { readCursor, unhandled, type Reply } from "./replies.ts"
-import type { ReplyDecision } from "./intake.ts"
+import { isIntakeComment, type ReplyDecision } from "./intake.ts"
 import type { Assessment } from "./graph.ts"
 import type { Trigger } from "./policy.ts"
 import { notify } from "./notify.ts"
@@ -130,7 +130,7 @@ test("review lifecycle against simulated GitHub, without models or external writ
   const outputs = async () => Object.fromEntries((await readFile(process.env.GITHUB_OUTPUT!, "utf8")).trim().split("\n")
     .map(line => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]))
   const summary = () => comments.find(c => c.body.startsWith("## Clawdmeter PR review"))!
-  const intake = () => comments.filter(c => c.body.startsWith("## Clawdmeter PR intake")).at(-1)!
+  const intake = () => comments.filter(c => isIntakeComment(c.body)).at(-1)!
   async function cycle(options: {
     trigger?: Trigger; answers?: (reply: Reply) => ReplyDecision; scope?: unknown; preview?: boolean;
     assessment?: (plan: Plan) => Assessment; during?: () => void; late?: (reply: Reply) => ReplyDecision; afterSeal?: () => void
@@ -200,6 +200,58 @@ test("review lifecycle against simulated GitHub, without models or external writ
     assert.equal(reviews.length, 1)
     assert.match(summary().body, /Status: Maintainer decision needed/)
     assert.doesNotMatch(summary().body, /@HermannBjorgvin/)
+  })
+  for (const status of ["blocking", "needs_evidence"] as const) {
+    await t.test(`${status} requests address the author once and notify for a changed question`, async () => {
+      reset()
+      let detail = "Please verify the board on battery power."
+      const assessment = (plan: Plan): Assessment => ({
+        complete: true, summary: "Author input needed.",
+        findings: (plan.snapshot.input.threads.length ? plan.snapshot.input.threads : [""]).map(thread => ({
+          thread, status, detail, path: "README.md", line: 1,
+        })),
+      })
+      await cycle({ assessment })
+      assert.equal(reviews[0].state, status === "blocking" ? "CHANGES_REQUESTED" : "COMMENTED")
+      assert.match(reviews[0].body, /## Your input is needed\n\n@author,/)
+      assert.ok(reviews[0].body.includes(detail))
+      assert.match(reviews[0].body, /ask for another review in plain language/)
+      assert.doesNotMatch(reviews[0].body, /@HermannBjorgvin/)
+      assert.equal(threads.length, 1)
+      assert.doesNotMatch(threads[0].comments.nodes[0].body, /@author/)
+      await cycle({ assessment })
+      await cycle({ trigger: "ci" })
+      assert.equal(reviews.length, 1)
+      assert.equal(threads.length, 1)
+      assert.doesNotMatch(summary().body, /@author/)
+      detail = "Please also verify the power button on battery."
+      await cycle({ assessment })
+      assert.equal(reviews.length, 2)
+      assert.ok(reviews[1].body.includes(detail))
+    })
+  }
+  await t.test("friendly and legacy intake questions accept replies without duplicating mentions", async () => {
+    for (const legacy of [false, true]) {
+      reset()
+      const scope = { feature: { decision: "proceed" }, split: { decision: "ask", question: "Split display work?" } }
+      await cycle({ scope })
+      const question = intake()
+      assert.match(question.body, /@author, Split display work\?/)
+      if (legacy) question.body = question.body.replace("## A question before review", "## Clawdmeter PR intake")
+      const body = question.body, updated = question.updated_at
+      await cycle({ trigger: "ci" })
+      assert.equal(intake().id, question.id)
+      assert.equal(question.body, body)
+      assert.equal(question.updated_at, updated)
+      add("These belong together because they fix the same problem.")
+      const { plan } = await cycle({ trigger: "comment", scope, answers: () => ({ ...request, split: "keep" }) })
+      assert.equal(plan.pendingReplies.length, 1)
+      assert.equal(reviews.at(-1)?.state, "APPROVED")
+      assert.equal(intake().id, question.id)
+      assert.match(intake().body, /^## Ready for code review/)
+      assert.doesNotMatch(intake().body, /@author/)
+      assert.equal((await snapshot(307)).context.priorIntake?.splitDecision, "keep")
+    }
   })
   await t.test("missed owner approval and author's inline scope answer recover together on a push", async () => {
     reset()

@@ -1,4 +1,4 @@
-import { intakeHeading, readIntake } from "./intake.ts"
+import { isIntakeComment, readIntake } from "./intake.ts"
 import { courtesy, summaryItems } from "./history.ts"
 import { Octokit } from "@octokit/rest"
 import { createHash } from "node:crypto"
@@ -101,7 +101,7 @@ export async function snapshot(number: number, cached?: { files: SourceFile[]; m
     (c) => c.user?.login === "github-actions[bot]" && c.body?.startsWith(heading + "\n"),
   )
   const intakeComments = comments.filter((c) =>
-    c.user?.login === "github-actions[bot]" && c.body?.startsWith(intakeHeading + "\n"),
+    c.user?.login === "github-actions[bot]" && isIntakeComment(c.body),
   )
   const intake = intakeComments.at(-1)
   const versions = await commentVersions([summary?.node_id, intake?.node_id])
@@ -142,7 +142,7 @@ export async function snapshot(number: number, cached?: { files: SourceFile[]; m
     if (/<!-- review-attention:[^>]+ -->$/.test(c.body || "")) return false
     // Welcome links can arrive while intake runs; they do not change the review snapshot.
     return !c.body?.startsWith("Thanks for opening this pull request.") &&
-      !c.body?.startsWith(intakeHeading + "\n") && !c.body?.startsWith("## Previous Clawdmeter PR intake\n")
+      !isIntakeComment(c.body) && !c.body?.startsWith("## Previous Clawdmeter PR intake\n")
   })
   const legacy = conversation.filter(
     (c) => c.user?.login === "github-actions[bot]" && /^## Claude review(?:\s|$)/i.test(c.body || ""),

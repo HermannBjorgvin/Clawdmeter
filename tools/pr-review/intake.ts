@@ -1,6 +1,11 @@
 import { z } from "zod"
 
-export const intakeHeading = "## Clawdmeter PR intake"
+const legacyIntakeHeading = "## Clawdmeter PR intake"
+const intakeMarker = /\n<!-- intake-v1 ([A-Za-z0-9+/=]+) -->$/
+
+export function isIntakeComment(body: string | null | undefined): boolean {
+  return !!body && (body.startsWith(legacyIntakeHeading + "\n") || intakeMarker.test(body))
+}
 const question = z.string().trim().max(700)
 const decision = z.discriminatedUnion("decision", [
   z.object({ decision: z.literal("proceed") }).strict(),
@@ -44,7 +49,7 @@ export function parseIntake(json: string): Intake {
 }
 
 export function readIntake(body: string): Intake {
-  const marker = /\n<!-- intake-v1 ([A-Za-z0-9+/=]+) -->$/.exec(body)
+  const marker = intakeMarker.exec(body)
   if (!marker) throw Error("Unrecognized intake record")
   return parseIntake(Buffer.from(marker[1], "base64").toString("utf8"))
 }
@@ -87,20 +92,23 @@ export function answer(state: Intake, prior: Intake | undefined, reply: ReplyDec
   return state
 }
 
-export function intakeComment(state: Intake, owner: string) {
+export function intakeComment(state: Intake, owner: string, author: string) {
+  let heading = "## Ready for code review"
   let text = "Scope is ready for code review."
   switch (waitingOn(state)) {
     case "feature":
+      heading = state.featureDecision === "deferred" ? "## Feature on hold" : "## A question before review"
       text = state.featureDecision === "deferred"
         ? "Feature review is on hold pending a revised scope or a new maintainer decision.\n\n" + state.feature
-        : "@" + owner + ", " + state.feature
+        : "@" + owner + ", " + state.feature + "\n\nPlease reply here with your decision so we can continue the review."
       break
     case "split":
+      heading = state.splitDecision === "splitting" ? "## Waiting for revised scope" : "## A question before review"
       text = state.splitDecision === "splitting"
         ? "Waiting for the revised scope.\n\n" + state.split
-        : state.split
+        : "@" + author + ", " + state.split + "\n\nPlease reply here so we can continue the review. If you prefer to keep the changes together, explain why."
       break
   }
   const encoded = Buffer.from(JSON.stringify(state)).toString("base64")
-  return intakeHeading + "\n\n" + text + "\n\n<!-- intake-v1 " + encoded + " -->"
+  return heading + "\n\n" + text + "\n\n<!-- intake-v1 " + encoded + " -->"
 }

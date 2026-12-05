@@ -1,6 +1,6 @@
 import { api, heading, target, verdictHeading } from "./github.ts"
 import { graph } from "./graph.ts"
-import { intakeComment, intakeHeading, sameQuestion, waitingOn, type Intake } from "./intake.ts"
+import { intakeComment, sameQuestion, waitingOn, type Intake } from "./intake.ts"
 import { checkpoint, readCursor } from "./replies.ts"
 import { resolvableThreads, resolutionDenied } from "./threads.ts"
 import { notify } from "./notify.ts"
@@ -56,13 +56,13 @@ export async function publish(handoff: Handoff, current: Snapshot, canPublish: b
     if (!canPublish) return
     for (const old of data.intakeComments) {
       if (old.id === keepId) continue
-      const question = (old.body || "").split("\n<!-- intake-v1 ")[0].slice(intakeHeading.length).trim()
+      const question = (old.body || "").split("\n<!-- intake-v1 ")[0].replace(/^## [^\n]+\n+/, "").trim()
       const archived = `## Previous Clawdmeter PR intake\n\n${question}\n\n**Superseded.** [Current intake question](#issuecomment-${keepId})`
       if (await currentRevision()) await api.rest.issues.updateComment({ ...target, comment_id: old.id, body: archived })
     }
   }
   if (reuse || (!scope && pending)) {
-    if (pending && !canPublish) console.log(intakeComment(prior, target.owner).split("\n<!--")[0])
+    if (pending && !canPublish) console.log(intakeComment(prior, target.owner, context.author).split("\n<!--")[0])
     await closeSuperseded(data.intake?.id)
     await refresh(pending ? holdStatus(prior) : prior?.reviewDue ? "Awaiting fresh code review" : undefined)
     return
@@ -72,7 +72,7 @@ export async function publish(handoff: Handoff, current: Snapshot, canPublish: b
     const waiting = waitingOn(scope) !== "ready"
     scope.reviewDue = !waiting && !!data.intake
     if (waiting || data.intake) {
-      const message = intakeComment(scope, target.owner)
+      const message = intakeComment(scope, target.owner, context.author)
       console.log(message.split("\n<!--")[0])
       let keepId = data.intake?.id
       if (canPublish && message !== data.intake?.body && await currentRevision()) {
@@ -182,8 +182,19 @@ export async function publish(handoff: Handoff, current: Snapshot, canPublish: b
   )
   const states = { APPROVE: "APPROVED", REQUEST_CHANGES: "CHANGES_REQUESTED", COMMENT: "COMMENTED" }
   async function submit(event: keyof typeof states, verdict: string) {
-    const mention = code === "Recommend merge" || code === "Maintainer decision needed" ? `@${target.owner}\n\n` : ""
-    const body = `${verdictHeading}\n\n${mention}${verdict}\n\nReviewed base: \`${context.base}\``
+    const authorNeeded = code === "Contributor follow-up" || code === "Changes requested"
+    const mention = authorNeeded ? `@${context.author}`
+      : code === "Recommend merge" || code === "Maintainer decision needed" ? `@${target.owner}\n\n` : ""
+    const requests = [...new Set((review?.findings ?? [])
+      .filter(f => f.status === "blocking" || f.status === "needs_evidence")
+      .map(f => (f.path ? `\`${f.path}\` — ` : "") + f.detail.replace(/\s+/g, " ").trim()))].sort()
+    const introduction = authorNeeded
+      ? `## Your input is needed\n\n${mention}, the code review is complete. ` +
+        (code === "Changes requested" ? "Please address the following before we can recommend merging:" : "Please answer the following before we can recommend merging:") +
+        "\n\n" + requests.map(r => "- " + r).join("\n") +
+        "\n\nReply in this conversation or the review threads. When your updates are ready, you can ask for another review in plain language."
+      : mention + verdict
+    const body = `${verdictHeading}\n\n${introduction}\n\nReviewed base: \`${context.base}\``
     const repeated = latest?.state === states[event] && latest.commit === input.sha && latest.body === body
     if (repeated && !inlineComments.length) return
     if (!(await currentRevision())) return
@@ -228,7 +239,7 @@ export async function publish(handoff: Handoff, current: Snapshot, canPublish: b
   // A failed review or summary write leaves the durable retry outstanding.
   if (review && code !== "Review incomplete" && scope?.reviewDue && data.intake && await currentRevision()) {
     await api.rest.issues.updateComment({ ...target, comment_id: data.intake.id,
-      body: intakeComment({ ...scope, reviewDue: false }, target.owner) })
+      body: intakeComment({ ...scope, reviewDue: false }, target.owner, context.author) })
   }
 }
 function onRightSide(patch: string, targetLine: number) {
