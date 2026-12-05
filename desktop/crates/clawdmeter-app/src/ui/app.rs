@@ -574,7 +574,8 @@ mod tests {
 
     // In the narrowest window, with a long folder chosen, the drop-down's
     // label gives way: the title keeps its room (Clawd, then at least 150
-    // px) and the refresh button stays in the window.
+    // px, which the controls' least width leaves it) and the refresh button
+    // stays in the window.
     #[gpui::test]
     fn a_long_choice_truncates_in_a_narrow_window(cx: &mut TestAppContext) {
         let root = std::env::temp_dir().join(format!("cm-app-narrow-{}", std::process::id()));
@@ -594,6 +595,54 @@ mod tests {
         assert!(menu.left() >= page_left + px(96. + 20. + 150.), "{menu:?} runs into the title");
         assert!(refresh.right() <= px(720.), "{refresh:?}");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // A long title ("Looking for Clawdmeter") beside the refresh note never
+    // runs under the controls, with one account or several, in the default
+    // and the narrowest window: the note gives way first, and the title
+    // keeps at least 150 px.
+    #[gpui::test]
+    fn a_long_title_stays_clear_of_the_controls(cx: &mut TestAppContext) {
+        for several in [false, true] {
+            let root = std::env::temp_dir().join(format!("cm-app-title-{several}-{}", std::process::id()));
+            let (claude, work) = (root.join("acct"), root.join("work"));
+            let dirs = if several {
+                format!("{}, {}", claude.display(), work.display())
+            } else {
+                claude.display().to_string()
+            };
+            let config = format!("config_dirs = {dirs}\ncodex_dirs =\n");
+            let (paths, _view, _overview, cx) = overview_window(cx, &root, &config, &claude);
+            // Searching for the board, and a refresh that has to wait.
+            let snap = ipc::StatusSnapshot {
+                updated_at: clawdmeter_core::unix_now(),
+                account: Some(claude.display().to_string()),
+                link: "searching".into(),
+                tray: "Searching".into(),
+                refresh_at: Some(clawdmeter_core::unix_now() + 100),
+                ..Default::default()
+            };
+            ipc::write_status(&paths, &snap).unwrap();
+            cx.executor().advance_clock(REFRESH * 2);
+            cx.run_until_parked();
+            for width in [880., 720.] {
+                cx.simulate_resize(gpui::size(px(width), px(640.)));
+                cx.run_until_parked();
+                let title = cx.debug_bounds("overview-title").expect("the title");
+                let note = cx.debug_bounds("refresh-note").expect("the note");
+                let refresh = cx.debug_bounds("refresh").expect("the refresh button");
+                let at = format!("several {several}, {width} px");
+                let controls_left = if several {
+                    cx.debug_bounds("device-account").expect("the drop-down").left()
+                } else {
+                    note.left()
+                };
+                assert!(title.right() <= controls_left, "{at}: {title:?} runs under the controls");
+                assert!(title.size.width >= px(150.), "{at}: {title:?}");
+                assert!(refresh.right() <= px(width), "{at}: {refresh:?}");
+            }
+            let _ = std::fs::remove_dir_all(&root);
+        }
     }
 
     // With one account there's nothing to pick: no drop-down.

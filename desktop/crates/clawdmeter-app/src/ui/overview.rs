@@ -16,7 +16,7 @@ use gpui::{
 use super::theme::{Theme, FONT_BODY, FONT_DISPLAY, FONT_MONO, R_M, R_PILL};
 use super::widgets::{
     button, clawd, dot, field, icon, icon_button, menu_button, menu_row, notice, popover_menu, toggle, tone_color,
-    usage_tone, ButtonKind, Tone,
+    usage_tone, ButtonKind, Tone, ICON_BUTTON,
 };
 use super::{command, live_status, not_running_text, Navigate, REFRESH};
 use crate::art::TrayState;
@@ -140,6 +140,12 @@ impl OverviewView {
 const REFRESH_SETTLE_SECS: i64 = 3;
 /// A `/usage` poll times out well before this.
 const REFRESH_GIVE_UP_SECS: i64 = 60;
+
+/// The account drop-down's least width in the header: its padding, icon
+/// and chevron (66 px) and a couple of letters of the label.
+const ACCOUNT_MENU_MIN: f32 = 84.;
+/// The gap between the header's controls.
+const CONTROLS_GAP: f32 = 8.;
 
 /// A refresh pressed at `at` is over: the check ran (fresh numbers or a new
 /// error) or never will. The Overview and the tray header show it as
@@ -472,18 +478,30 @@ impl Render for OverviewView {
         let several = self.accounts.len() > 1;
         // The top right: the refresh button, its note before it. With
         // several accounts the account drop-down comes first and the note
-        // goes under them both; that side gives way (the drop-down's label
-        // truncates) before the title does.
+        // goes under them both. Either way that side gives way (the note or
+        // the drop-down's label truncates) before the title does, and goes
+        // no narrower than what can't be cut: the button, and the
+        // drop-down's least width.
         let mute = t.mute;
-        let note_el = move |n: SharedString| div().text_size(px(12.5)).text_color(mute).truncate().child(n);
+        let note_el = move |n: SharedString| {
+            div().debug_selector(|| "refresh-note".into()).text_size(px(12.5)).text_color(mute).truncate().child(n)
+        };
+        let has_button = refresh.is_some();
         let controls = match (several, refresh) {
-            (false, refresh) => {
-                div().flex().flex_shrink_0().items_center().gap(px(8.)).children(refresh.map(|(note, button)| {
-                    div().flex().items_center().gap(px(8.)).children(note.map(note_el)).child(button)
-                }))
-            }
+            (false, refresh) => div().flex().justify_end().when(has_button, |d| d.min_w(px(ICON_BUTTON))).children(
+                refresh.map(|(note, button)| {
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(CONTROLS_GAP))
+                        .min_w_0()
+                        .children(note.map(note_el))
+                        .child(button)
+                }),
+            ),
             (true, refresh) => {
                 let (note, button) = refresh.map_or((None, None), |(n, b)| (n, Some(b)));
+                let least = if has_button { ACCOUNT_MENU_MIN + CONTROLS_GAP + ICON_BUTTON } else { ACCOUNT_MENU_MIN };
                 // Rows stretched to the column's width and their contents
                 // pushed right: a right-aligned row wider than the column
                 // would spill to the left, over Clawd and the title.
@@ -491,13 +509,13 @@ impl Render for OverviewView {
                     .flex()
                     .flex_col()
                     .gap(px(6.))
-                    .min_w_0()
+                    .min_w(px(least))
                     .child(
                         div()
                             .flex()
                             .items_center()
                             .justify_end()
-                            .gap(px(8.))
+                            .gap(px(CONTROLS_GAP))
                             .min_w_0()
                             .child(self.account_control(&t, window, cx))
                             .children(button),
@@ -505,6 +523,21 @@ impl Render for OverviewView {
                     .children(note.map(|n| div().flex().justify_end().min_w_0().child(note_el(n))))
             }
         };
+        // When the row runs short, the controls shrink a hundred times faster
+        // than the title column (the weights are relative, and scaled by each
+        // side's width), so the title only truncates once they are down to
+        // their least.
+        let controls = controls.map(|mut d| {
+            d.style().flex_shrink = Some(100.);
+            d
+        });
+        let title = div()
+            .debug_selector(|| "overview-title".into())
+            .min_w_0()
+            .font_family(FONT_DISPLAY)
+            .text_size(px(24.))
+            .truncate()
+            .child(title);
         let header = div()
             .flex()
             .items_start()
@@ -514,18 +547,12 @@ impl Render for OverviewView {
                 div()
                     .flex()
                     .flex_col()
-                    .flex_1()
+                    // Starts at its content's width and takes the spare
+                    // room; truncates rather than run under the controls.
+                    .flex_auto()
                     .min_w_0()
-                    .when(several, |d| d.min_w(px(150.)))
                     .gap(px(6.))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(10.))
-                            .child(dot(&t, tone))
-                            .child(div().font_family(FONT_DISPLAY).text_size(px(24.)).child(title)),
-                    )
+                    .child(div().flex().items_center().gap(px(10.)).min_w_0().child(dot(&t, tone)).child(title))
                     .child(div().text_size(px(13.)).text_color(t.mute).truncate().child(sub)),
             )
             .child(controls);
@@ -697,7 +724,7 @@ impl OverviewView {
                 }
             }),
         );
-        div().flex().flex_col().min_w_0().child(trigger).when(self.account_menu_open, |d| {
+        div().flex().flex_col().min_w(px(ACCOUNT_MENU_MIN)).child(trigger).when(self.account_menu_open, |d| {
             d.child(div().flex().justify_end().children(self.account_menu(t, window, cx)))
         })
     }

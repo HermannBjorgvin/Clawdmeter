@@ -236,6 +236,9 @@ pub fn tooltip(text: &'static str) -> impl Fn(&mut Window, &mut App) -> AnyView 
     move |_, cx| cx.new(|_| Tip(text.into())).into()
 }
 
+/// `icon_button`'s side.
+pub const ICON_BUTTON: f32 = 30.;
+
 /// A square icon-only button (page actions) named by `label` in its
 /// tooltip. `spinning` turns the glyph while something runs.
 pub fn icon_button(
@@ -266,7 +269,7 @@ pub fn icon_button(
         .flex_shrink_0()
         .items_center()
         .justify_center()
-        .size(px(30.))
+        .size(px(ICON_BUTTON))
         .rounded(px(R_ITEM))
         .tooltip(tooltip(label))
         .child(glyph);

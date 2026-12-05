@@ -5,7 +5,7 @@
 //!
 //! ```text
 //! HOME=/tmp/cm XDG_CACHE_HOME=/tmp/cm/.cache \
-//!   cargo run -p clawdmeter-app --example demo -- [--page PAGE] [--status connected|off]
+//!   cargo run -p clawdmeter-app --example demo -- [--page PAGE] [--status connected|searching|off]
 //!   [--board none|fresh|current|old] [--setup welcome|board|flash|pair|hooks|done] [--hooks-preview]
 //!   [--flash-to identify|firmware|flash|done] [--shop] [--accounts retrying] [--refresh wait|checking]
 //!   [--app-update download|downloading|ready|failed|none|linux|linux-menu]
@@ -146,7 +146,7 @@ struct FakeUsage {
     week_pct: Option<u32>,
 }
 
-fn fake_status(paths: &Paths, retrying: bool, refresh: Option<String>, usage: FakeUsage) {
+fn fake_status(paths: &Paths, searching: bool, retrying: bool, refresh: Option<String>, usage: FakeUsage) {
     let FakeUsage { session, codex, resets, fable, week_pct } = usage;
     // `idle`: session not started; `week`: no 5-hour limit (verified Ultra).
     let idle = session.as_deref() == Some("idle");
@@ -222,6 +222,16 @@ fn fake_status(paths: &Paths, retrying: bool, refresh: Option<String>, usage: Fa
                 ..snap
             };
         }
+        if searching {
+            snap = StatusSnapshot {
+                link: "searching".into(),
+                device_key: None,
+                device_name: None,
+                last_write_at: None,
+                tray: "Searching".into(),
+                ..snap
+            };
+        }
         let _ = ipc::write_status(&paths, &snap);
         std::thread::sleep(Duration::from_secs(2));
     });
@@ -255,6 +265,7 @@ fn main() {
     if arg(&args, "--status").as_deref() != Some("off") {
         fake_status(
             &paths,
+            arg(&args, "--status").as_deref() == Some("searching"),
             arg(&args, "--accounts").as_deref() == Some("retrying"),
             arg(&args, "--refresh"),
             FakeUsage {
