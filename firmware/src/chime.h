@@ -11,8 +11,8 @@
 //
 // amp_enable is the only part that differs structurally between boards: the
 // 2.16 toggles a GPIO, the 1.8 and the LCD-3.5-C drive an XCA9554/TCA9554
-// expander line. May be null (an amp with no enable line). A codec's DAC is
-// muted between dings either way.
+// expander line. May be null (an amp with no enable line): the codec's DAC is
+// then muted between dings (with codec_first, it is muted either way).
 //
 // es8311_addr 0 is an I2S amplifier that needs no setup (the M5Stack Core2's
 // NS4168): no codec is driven and `volume` scales the rendered samples.
@@ -27,7 +27,15 @@ struct ChimeConfig {
                                              // scale on the samples without one)
     amp_enable_fn amp_enable;                // power-amp on/off hook (nullable)
     uint8_t      style;                      // DingStyle (ding.h); 0 = DING_STRIKE
+    bool         codec_first;                // see below; false keeps the original order
 };
+
+// codec_first (LCD-3.5-C only so far; off on every other board until it is
+// tested there): the ES8311 is set up before I2S starts MCLK, since rewriting
+// its clock tree with MCLK running made that board's codec NACK about one
+// boot in three; and its DAC stays muted between dings even with an amp line,
+// sequenced so the amp never switches into a live signal (amp on, 2 ms,
+// unmute; mute, 2 ms, amp off).
 
 // Bring up I2S, and the ES8311 codec unless es8311_addr is 0. Returns true on success; false leaves the
 // engine inert (chime_play becomes a no-op). Wire/I2C must already be up.

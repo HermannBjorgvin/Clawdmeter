@@ -18,9 +18,13 @@ void sound_hal_init(void) {
     // power_hal_init() has just switched on ALDO1 (the codec's rail): give it
     // time to settle before the codec is probed.
     delay(100);
+    // codec_first: this board's codec NACKs a clock write on about one boot
+    // in three when set up with MCLK running, and its switched amp pops
+    // unless the DAC is muted around it (chime.h).
     const ChimeConfig cfg = {
         SND_I2S_MCLK, SND_I2S_BCLK, SND_I2S_WS, SND_I2S_DOUT, SND_I2S_DIN,
-        SND_SAMPLE_RATE, SND_ES8311_ADDR, SND_VOLUME, amp_enable
+        SND_SAMPLE_RATE, SND_ES8311_ADDR, SND_VOLUME, amp_enable,
+        0 /* DING_STRIKE */, true /* codec_first */
     };
     chime_init(cfg);
 }
