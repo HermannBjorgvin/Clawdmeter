@@ -100,6 +100,7 @@ static const uint16_t DESIRED_TIMEOUT   = 600;   // ×10ms = 6s, matches PPCP
 static volatile uint16_t param_fix_handle = CONN_HANDLE_NONE;  // pending retry
 static volatile uint32_t param_fix_at_ms  = 0;                 // when to send it
 static volatile uint16_t param_fix_spent  = CONN_HANDLE_NONE;  // one per connection
+static volatile uint16_t param_fix_latency = 0;                // the central's latency
 // RX writes land in rx_buf on the NimBLE host task (core 0); the loop parses
 // on core 1. Both sides copy under rx_lock, and the loop parses its own copy
 // (parse_buf), so a write never changes the text mid-parse.
@@ -197,6 +198,14 @@ static void start_advertising() {
     scanResp.setCompleteServices(NimBLEUUID(SERVICE_UUID));
     adv->setScanResponseData(scanResp);
     adv->enableScanResponse(true);
+#ifdef BLE_CONNECTED_ADV_INTERVAL
+    // Re-advertising only fills the second connection slot; an env that sets
+    // this (×0.625 ms) slows it down so a whole connection costs less battery.
+    if (server && server->getConnectedCount() > 0) {
+        adv->setMinInterval(BLE_CONNECTED_ADV_INTERVAL);
+        adv->setMaxInterval(BLE_CONNECTED_ADV_INTERVAL);
+    }
+#endif
     bool ok = adv->start();
     // Only reflect ADVERTISING in the UI state when no client is connected.
     // With MAX_CONNECTIONS=2, onConnect re-advertises to fill the second slot;
@@ -325,8 +334,9 @@ class ServerCallbacks : public NimBLEServerCallbacks {
             info.getConnLatency(), info.getConnTimeout(), info.getConnTimeout() * 10);
         if (info.getConnTimeout() < DESIRED_TIMEOUT &&
             info.getConnHandle() != param_fix_spent) {
-            param_fix_handle = info.getConnHandle();
-            param_fix_at_ms  = millis() + 2000;
+            param_fix_handle  = info.getConnHandle();
+            param_fix_latency = info.getConnLatency();
+            param_fix_at_ms   = millis() + 2000;
         }
     }
 
@@ -342,8 +352,9 @@ class ServerCallbacks : public NimBLEServerCallbacks {
         // also arm here, not just in onConnParamsUpdate.
         if (info.getConnTimeout() < DESIRED_TIMEOUT &&
             info.getConnHandle() != param_fix_spent) {
-            param_fix_handle = info.getConnHandle();
-            param_fix_at_ms  = millis() + 2000;
+            param_fix_handle  = info.getConnHandle();
+            param_fix_latency = info.getConnLatency();
+            param_fix_at_ms   = millis() + 2000;
         }
         if (id == ZERO_ADDR) return;
         if (!owner_set) {
@@ -534,8 +545,13 @@ void ble_tick(void) {
         param_fix_handle = CONN_HANDLE_NONE;
         param_fix_spent  = h;
         if (server && server->getConnectedCount() > 0) {
+            // An env that allows latency keeps a higher one the central chose
+            // (macOS offers 22), capped so (1 + lat) × 30 ms × 2 stays under
+            // the 6 s timeout. Envs with PPCP latency 0 still ask for 0.
+            uint16_t lat = MYNEWT_VAL_BLE_SVC_GAP_PPCP_SLAVE_LATENCY;
+            if (lat && param_fix_latency > lat) lat = param_fix_latency < 90 ? param_fix_latency : 90;
             Serial.println("BLE: requesting 6s supervision timeout");
-            server->updateConnParams(h, 12, 24, 0, DESIRED_TIMEOUT);
+            server->updateConnParams(h, 12, 24, lat, DESIRED_TIMEOUT);
         }
     }
 }
