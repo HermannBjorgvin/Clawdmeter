@@ -192,7 +192,7 @@ export async function publish(handoff: Handoff, current: Snapshot, canPublish: b
       ? `## Your input is needed\n\n${mention}, the code review is complete. ` +
         (code === "Changes requested" ? "Please address the following before we can recommend merging:" : "Please answer the following before we can recommend merging:") +
         "\n\n" + requests.map(r => "- " + r).join("\n") +
-        "\n\nReply in this conversation or the review threads. When your updates are ready, you can ask for another review in plain language."
+        "\n\nThanks for working through the feedback with us. Just reply here when you’re ready for a follow-up review."
       : mention + verdict
     const body = `${verdictHeading}\n\n${introduction}\n\nReviewed base: \`${context.base}\``
     const repeated = latest?.state === states[event] && latest.commit === input.sha && latest.body === body

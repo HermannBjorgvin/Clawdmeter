@@ -215,7 +215,7 @@ test("review lifecycle against simulated GitHub, without models or external writ
       assert.equal(reviews[0].state, status === "blocking" ? "CHANGES_REQUESTED" : "COMMENTED")
       assert.match(reviews[0].body, /## Your input is needed\n\n@author,/)
       assert.ok(reviews[0].body.includes(detail))
-      assert.match(reviews[0].body, /ask for another review in plain language/)
+      assert.ok(reviews[0].body.includes("Thanks for working through the feedback with us. Just reply here when you’re ready for a follow-up review."))
       assert.doesNotMatch(reviews[0].body, /@HermannBjorgvin/)
       assert.equal(threads.length, 1)
       assert.doesNotMatch(threads[0].comments.nodes[0].body, /@author/)
