@@ -26,6 +26,6 @@ const char* board_hal_rev(void) {
     case PMU_AXP192:  pmu = "v1.0_axp192";  break;
     default:          break;
     }
-    snprintf(rev, sizeof(rev), "%s_%s", pmu, core2_panel_name());
+    snprintf(rev, sizeof(rev), "%s%s%s", pmu, *pmu ? "_" : "", core2_panel_name());
     return rev;
 }

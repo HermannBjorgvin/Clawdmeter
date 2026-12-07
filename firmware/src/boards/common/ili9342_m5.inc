@@ -67,7 +67,8 @@
 // are M5GFX's (Panel_ILI9342 and Panel_ILI9342E, m5stack/M5GFX, read
 // 2026-11-23; notices above). Later Core2 units carry the ILI9342E, whose
 // command set differs (unlock DDh, gamma E4h/E5h): the C list must not be
-// sent to it.
+// sent to it. A board whose probe gets no answer keeps Arduino_ILI9342's stock
+// init: only a positive C or E read-back gets one of these lists.
 
 enum Ili9342Variant : uint8_t { ILI9342_VARIANT_UNKNOWN, ILI9342_VARIANT_C, ILI9342_VARIANT_E };
 
@@ -104,6 +105,10 @@ public:
 
 protected:
     void tftInit() override {
+        if (_variant == ILI9342_VARIANT_UNKNOWN) {
+            Arduino_ILI9342::tftInit();
+            return;
+        }
         if (_rst != GFX_NOT_DEFINED) {
             pinMode(_rst, OUTPUT);
             digitalWrite(_rst, HIGH);
@@ -239,7 +244,7 @@ __attribute__((unused)) static Ili9342Variant ili9342_probe(uint32_t poll_ms) {
             return ILI9342_VARIANT_C;
         }
         if (millis() - start >= poll_ms) {
-            Serial.printf("[display] ILI9342 read-back DD:%04x CB:%04x ID4:%04x %04x -> unknown, C assumed\n",
+            Serial.printf("[display] ILI9342 read-back DD:%04x CB:%04x ID4:%04x %04x -> unknown, stock init\n",
                           dd, cb, id2, id3);
             return ILI9342_VARIANT_UNKNOWN;
         }
