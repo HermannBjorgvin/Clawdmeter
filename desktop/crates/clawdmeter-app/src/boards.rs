@@ -38,7 +38,7 @@ pub struct BoardInfo {
 }
 
 /// Every hardware env in `firmware/platformio.ini` (not `sim` / `native`).
-pub const BOARDS: [BoardInfo; 30] = [
+pub const BOARDS: [BoardInfo; 32] = [
     BoardInfo {
         env: "waveshare_amoled_216",
         name: "AMOLED 2.16",
@@ -172,6 +172,18 @@ pub const BOARDS: [BoardInfo; 30] = [
         buttons: &[(Button::Pwr, "BOOT")],
     },
     BoardInfo {
+        env: "waveshare_lcd_147_c6_nontouch",
+        name: "LCD 1.47 (C6, non-touch)",
+        product: "Waveshare ESP32-C6-LCD-1.47",
+        width: 320,
+        height: 172,
+        buy_url: "https://www.waveshare.com/esp32-c6-lcd-1.47.htm?aff_id=149786",
+        summary: "320×172 · C6 · no touch",
+        chip: "ESP32-C6",
+        pwr_button: true,
+        buttons: &[(Button::Pwr, "BOOT")],
+    },
+    BoardInfo {
         env: "lilygo_t4s3",
         name: "T4-S3",
         product: "LILYGO T4-S3",
@@ -299,6 +311,18 @@ pub const BOARDS: [BoardInfo; 30] = [
         height: 240,
         buy_url: "https://shop.m5stack.com/products/m5stack-fire-iot-development-kit-psram-v2-7",
         summary: "320×240 · 3 buttons · no touch",
+        chip: "ESP32",
+        pwr_button: true,
+        buttons: &[(Button::Primary, "A"), (Button::Pwr, "B"), (Button::Secondary, "C")],
+    },
+    BoardInfo {
+        env: "m5stack_core2",
+        name: "M5Stack Core2",
+        product: "M5Stack Core2 ESP32 IoT Development Kit",
+        width: 320,
+        height: 240,
+        buy_url: "https://shop.m5stack.com/products/m5stack-core2-esp32-iot-development-kit-v1-1",
+        summary: "320×240 · touch · 3 touch buttons",
         chip: "ESP32",
         pwr_button: true,
         buttons: &[(Button::Primary, "A"), (Button::Pwr, "B"), (Button::Secondary, "C")],

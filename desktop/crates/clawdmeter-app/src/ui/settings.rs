@@ -16,7 +16,7 @@ use clawdmeter_core::autostart::{self, LaunchMode};
 use clawdmeter_core::buttons::{KeyChord, LabelStyle, MediaKey, Unmappable, MOD_ALT, MOD_CTRL, MOD_GUI, MOD_SHIFT};
 use clawdmeter_core::config::{
     parse_rgb, AlertOn, AttentionAnim, Button, ButtonAction, ClockMode, ColorToken, ConfigFile, DeviceTheme, Palette,
-    LIVELINESS_MAX,
+    ScreensaverAfter, LIVELINESS_MAX,
 };
 use clawdmeter_core::platform::{Appearance, AppearanceWatch};
 use clawdmeter_core::themes::{FollowTheme, FOLLOWING, PRESETS};
@@ -31,7 +31,7 @@ use super::theme::{Theme, FONT_DISPLAY, FONT_MONO, R_ITEM, R_M, R_S};
 use super::update::UpdateView;
 use super::widgets::{
     button, caption, card, checkbox, field, field_stacked, heading, icon, notice, para, pill, segmented,
-    stepped_slider, subheading, toggle, update_pill, ButtonKind, Tone,
+    stepped_slider, subheading, toggle, update_pill, ButtonKind, Dots, Tone,
 };
 use super::{command, live_status, not_running_text, run_blocking, Navigate, REFRESH};
 use crate::boards::{self, BoardInfo};
@@ -143,6 +143,8 @@ pub struct SettingsView {
     /// The Update page's view: a newer app release shows as a pill beside
     /// the Settings heading.
     update: Option<Entity<UpdateView>>,
+    /// The dots after the Device page's "Searching".
+    dots: Entity<Dots>,
 }
 
 impl EventEmitter<Navigate> for SettingsView {}
@@ -210,6 +212,7 @@ impl SettingsView {
             follow_os: false,
             ticks: 0,
             update: None,
+            dots: cx.new(Dots::new),
         };
         v.reload();
         v.show(page, false, cx);
@@ -580,15 +583,18 @@ impl SettingsView {
             (None, false) => None,
         };
         let update = snap.as_ref().and_then(|s| s.update_available().map(str::to_owned));
-        let (link_tone, link): (Tone, SharedString) = match snap.as_ref() {
-            None => (Tone::Plain, "Clawdmeter isn't running".into()),
+        // Looking for the board: "Searching" counts up its dots, as on the
+        // Overview.
+        let (link_tone, link, searching): (Tone, SharedString, bool) = match snap.as_ref() {
+            None => (Tone::Plain, "Clawdmeter isn't running".into(), false),
             Some(s) => match s.link.as_str() {
-                "connected" => (Tone::Ok, "Bluetooth connected".into()),
-                "no_adapter" => (Tone::Bad, "Bluetooth unavailable".into()),
-                "connecting" => (Tone::Accent, "Connecting…".into()),
-                _ => (Tone::Plain, "Looking for Clawdmeter".into()),
+                "connected" => (Tone::Ok, "Bluetooth connected".into(), false),
+                "no_adapter" => (Tone::Bad, "Bluetooth unavailable".into(), false),
+                "connecting" => (Tone::Accent, "Connecting…".into(), false),
+                _ => (Tone::Plain, "Searching".into(), true),
             },
         };
+        let link = div().flex().child(link).when(searching, |d| d.child(self.dots.clone()));
         let usb: SharedString = match (&self.device.port, self.device.probing) {
             (_, true) => "Checking USB…".into(),
             (Some(p), _) => format!("USB: {p}").into(),
@@ -723,6 +729,38 @@ impl SettingsView {
             ),
         ));
         let me = cx.entity().downgrade();
+        pane = pane.child(field(
+            t,
+            "Screensaver",
+            "How long the device sits quiet before Clawd's face covers the meters. Off keeps the meters up.",
+            segmented(
+                t,
+                "screensaver",
+                &ScreensaverAfter::ALL.map(|a| (a, screensaver_label(a))),
+                &self.settings.screensaver,
+                true,
+                move |a, _, cx| {
+                    let _ = me.update(cx, |v, cx| {
+                        v.save(|s, _| s.screensaver = a);
+                        cx.notify();
+                    });
+                },
+            ),
+        ));
+        let me = cx.entity().downgrade();
+        let tap = self.settings.tap_face;
+        pane = pane.child(field(
+            t,
+            "Face on tap",
+            "Tapping the meters brings Clawd's face up for a few minutes. Off, a tap leaves the meters as they are.",
+            toggle(t, "tap-face", tap, true, move |_, _, cx| {
+                let _ = me.update(cx, |v, cx| {
+                    v.save(|s, _| s.tap_face = !tap);
+                    cx.notify();
+                });
+            }),
+        ));
+        let me = cx.entity().downgrade();
         let pace = self.settings.pace_marker;
         pane = pane.child(field(
             t,
@@ -745,7 +783,7 @@ impl SettingsView {
             .child(field(
                 t,
                 "Alert chime",
-                "Chimes when Claude needs you, on boards with a speaker.",
+                "Chimes when Claude needs you, on boards with a speaker or buzzer.",
                 toggle(t, "alert-chime", alert, true, move |_, _, cx| {
                     let _ = me1.update(cx, |v, cx| {
                         v.save(|s, _| s.alert_chime = !alert);
@@ -756,8 +794,8 @@ impl SettingsView {
             .child(field(
                 t,
                 "Session reset chime",
-                "Chimes when your session usage resets (weekly usage, on accounts with no 5-hour limit), \
-                 on boards with a speaker.",
+                "Chimes when your session usage resets, on boards with a speaker or buzzer. \
+                 On accounts with no 5-hour limit, that's the weekly usage.",
                 toggle(t, "reset-chime", reset, true, move |_, _, cx| {
                     let _ = me2.update(cx, |v, cx| {
                         v.save(|s, _| s.reset_chime = !reset);
@@ -770,7 +808,7 @@ impl SettingsView {
         pane = pane.child(field(
             t,
             "Check for updates",
-            "Checks GitHub daily. Firmware updates appear here and in the tray, app updates in the sidebar.",
+            "Checks GitHub every 6 hours. Firmware updates appear here and in the tray, app updates in the sidebar.",
             toggle(t, "update-check", on, true, move |_, _, cx| {
                 let _ = me.update(cx, |v, cx| {
                     v.save(|s, _| s.update_check = !on);
@@ -1448,7 +1486,7 @@ impl SettingsView {
                 t,
                 "The default Claude Code folder is ~/.claude. Add a config folder for each other account you want \
                  to monitor. The device follows the account whose usage increased most recently (weekly usage, on \
-                 accounts with no 5-hour limit).",
+                 accounts with no 5-hour limit), unless you pick one at the top of the Overview.",
             ))
             .child(caption(
                 t,
@@ -1544,6 +1582,10 @@ impl SettingsView {
                                 v.save(|s, _| {
                                     s.config_dirs.retain(|x| *x != dir);
                                     s.codex_dirs.retain(|x| *x != dir);
+                                    // A removed account can't stay on the device.
+                                    if s.device_account.as_ref() == Some(&dir) {
+                                        s.device_account = None;
+                                    }
                                 });
                                 cx.notify();
                             });
@@ -2429,6 +2471,16 @@ fn liveliness_info(level: u8) -> &'static str {
     }
 }
 
+fn screensaver_label(a: ScreensaverAfter) -> &'static str {
+    match a {
+        ScreensaverAfter::Off => "Off",
+        ScreensaverAfter::Min2 => "2m",
+        ScreensaverAfter::Min5 => "5m",
+        ScreensaverAfter::Min10 => "10m",
+        ScreensaverAfter::Min30 => "30m",
+    }
+}
+
 fn attention_anim_label(a: AttentionAnim) -> &'static str {
     match a {
         AttentionAnim::Min2 => "2m",
@@ -2574,6 +2626,13 @@ mod tests {
         click(cx, "theme-custom");
         let text = config();
         assert!(text.contains("color_bg = 000000") && !text.contains("21222c"), "{text}");
+
+        click(cx, "screensaver-0"); // Off
+        assert!(config().contains("screensaver = off"));
+        click(cx, "screensaver-4"); // 30 min
+        assert!(config().contains("screensaver = 30m"));
+        click(cx, "tap-face");
+        assert!(config().contains("tap_face = off"));
 
         view.update(cx, |v, cx| v.show(Page::Settings, false, cx));
         click(cx, "poll-2"); // While working: 5 min
@@ -2783,6 +2842,26 @@ mod tests {
         click(cx, "alert-permission");
         let text = std::fs::read_to_string(&paths.config_file).unwrap();
         assert!(text.contains("alert_on = question, idle, elicitation"), "{text}");
+        let _ = std::fs::remove_dir_all(&paths.home);
+    }
+
+    // Removing the account chosen for the device goes back to the latest
+    // active one; removing another keeps the choice.
+    #[gpui::test]
+    fn removing_the_chosen_account_clears_the_choice(cx: &mut TestAppContext) {
+        let paths = home("device-account");
+        let (a, b, c) = (paths.home.join("acct"), paths.home.join("acct2"), paths.home.join("acct3"));
+        std::fs::create_dir_all(&b).unwrap();
+        std::fs::create_dir_all(&c).unwrap();
+        let dirs = format!("config_dirs = {}, {}, {}\n", a.display(), b.display(), c.display());
+        std::fs::write(&paths.config_file, format!("{dirs}device_account = ~/acct2\n")).unwrap();
+        let p = paths.clone();
+        let (_view, cx) = cx.add_window_view(move |_, cx| SettingsView::with_usb(p, Page::Accounts, false, cx));
+        let config = || std::fs::read_to_string(&paths.config_file).unwrap();
+        click(cx, "rm-2");
+        assert!(config().contains("device_account = ~/acct2\n"), "{}", config());
+        click(cx, "rm-1");
+        assert!(!config().contains("device_account"), "{}", config());
         let _ = std::fs::remove_dir_all(&paths.home);
     }
 

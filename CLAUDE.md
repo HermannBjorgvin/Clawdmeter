@@ -47,6 +47,7 @@ Nested `CLAUDE.md` files load when you read or edit a file in their folder.
 | `esp32_2432s028r`, `esp32_2432s028r_landscape` | Sunton ESP32-2432S028R (CYD) | classic ESP32, no PSRAM, ILI9341 SPI 240×320 / 320×240, resistive XPT2046 touch |
 | `m5sticks3` | M5Stack M5StickS3 | ST7789P3 SPI 135×240, no touch, M5PM1 PMIC, ES8311 chime |
 | `m5stack_fire` | M5Stack FIRE | ESP32 (classic, no S3), ILI9342C SPI 320×240, no touch, 3 buttons, IP5306 |
+| `m5stack_core2` | M5Stack Core2 (v1.0 / v1.1) | ESP32 (classic), ILI9342C SPI 320×240, FT6336U touch + 3 touch buttons, AXP192 or AXP2101 detected at boot, NS4168 I2S speaker |
 | `lilygo_t_display_s3` | LILYGO T-Display S3 (non-touch) | ST7789 i80 parallel 170×320, BOOT + a PWR-role key |
 | `waveshare_lcd_2` | Waveshare ESP32-S3-Touch-LCD-2 | ST7789T3 SPI 240×320, CST816D touch, no usable buttons |
 | `waveshare_epaper_154` | Waveshare ESP32-S3-ePaper-1.54 | SSD1681 e-paper 200×200, no touch, `minimal_ui` |
@@ -110,7 +111,8 @@ The app writes one complete JSON object per write to RX
   primary, secondary and PWR buttons do: presets 0–6, keyboard shortcuts
   and media keys as bit fields, `button_action.h`), `lv` (liveliness 1–5), `aa`
   (attention animation seconds: 120, 30, 10, 0 = off; only his animation,
-  not the alert), `pm` (pace marker on the usage bars, `pace.h`), `th`
+  not the alert), `pm` (pace marker on the usage bars, `pace.h`), `ss`
+  (screensaver quiet minutes, 0 = never), `pk` (face on tap), `th`
   (the palette, 11 hex colours run together, `theme_palette.h`; never any
   other length, or older firmware drops it) and `fc` (the Fable overlay's
   colour, 6 hex digits, `fable.h`). The device keeps them in NVS
@@ -187,7 +189,7 @@ Workflows in `.github/workflows/`:
 - `firmware.yml`: builds every hardware env plus merged images, runs native
   tests, captures a headless sim screenshot, runs `tools/ci` unittests.
 - `desktop.yml`: fmt, clippy and workspace tests on Linux; core tests on
-  macOS and Windows.
+  macOS and Windows, plus workspace clippy on macOS.
 - `release.yml`: runs on `v*` tags; see the `cutting-a-release` skill.
 
 ## Skills

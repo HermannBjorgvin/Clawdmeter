@@ -6,11 +6,17 @@ use clawdmeter_core::themes;
 use clawdmeter_core::usage::{fable_reaches_week, FABLE_WEEKLY_SHARE_PCT};
 use clawdmeter_core::{Paths, Settings};
 use clawdmeter_flash::release::release_tag;
-use gpui::{div, prelude::*, px, relative, rgb, Context, EventEmitter, Rgba, SharedString, Window};
+use std::path::PathBuf;
 
-use super::theme::{Theme, FONT_BODY, FONT_DISPLAY, R_M, R_PILL};
+use gpui::{
+    div, prelude::*, px, relative, rgb, AnyElement, Context, Corner, Entity, EventEmitter, FocusHandle, Rgba,
+    SharedString, Window,
+};
+
+use super::theme::{Theme, FONT_BODY, FONT_DISPLAY, FONT_MONO, R_M, R_PILL};
 use super::widgets::{
-    button, clawd, dot, field, icon, icon_button, notice, toggle, tone_color, usage_tone, ButtonKind, Tone,
+    button, clawd, dot, icon, icon_button, menu_button, menu_row, notice, one_line, popover_menu, toggle, tone_color,
+    tooltip, usage_tone, ButtonKind, Dots, Tone, ICON_BUTTON,
 };
 use super::{command, live_status, not_running_text, Navigate, REFRESH};
 use crate::art::TrayState;
@@ -30,6 +36,18 @@ pub struct OverviewView {
     skipped_firmware: Option<String>,
     /// "Skip this update" couldn't be saved.
     skip_failed: bool,
+    /// Every account ([`Settings::accounts`]): with two or more, the header
+    /// has the drop-down that picks the one the device shows.
+    accounts: Vec<(PathBuf, bool)>,
+    /// The account chosen for the device ([`Settings::chosen_account`]);
+    /// `None`: the most recent one.
+    device_account: Option<PathBuf>,
+    /// The account drop-down is open.
+    account_menu_open: bool,
+    /// The open drop-down's focus, for Escape.
+    account_menu_focus: FocusHandle,
+    /// The dots after "Searching" in the header.
+    dots: Entity<Dots>,
 }
 
 impl EventEmitter<Navigate> for OverviewView {}
@@ -51,6 +69,11 @@ impl OverviewView {
             desktop_chime: false,
             skipped_firmware: None,
             skip_failed: false,
+            accounts: Vec::new(),
+            device_account: None,
+            account_menu_open: false,
+            account_menu_focus: cx.focus_handle(),
+            dots: cx.new(Dots::new),
         };
         v.reload(clawdmeter_core::unix_now());
         v
@@ -60,6 +83,10 @@ impl OverviewView {
         self.snap = live_status(&self.paths);
         if let Ok(s) = Settings::load(&self.paths) {
             self.desktop_chime = s.desktop_chime;
+            self.accounts = s.accounts().map(|(d, codex)| (d.clone(), codex)).collect();
+            // Nothing left to pick: the drop-down is gone, so its menu is too.
+            self.account_menu_open &= self.accounts.len() > 1;
+            self.device_account = s.chosen_account().cloned();
             self.skipped_firmware = s.skipped_firmware;
         }
         if let Some(at) = self.refreshing {
@@ -116,6 +143,12 @@ impl OverviewView {
 const REFRESH_SETTLE_SECS: i64 = 3;
 /// A `/usage` poll times out well before this.
 const REFRESH_GIVE_UP_SECS: i64 = 60;
+
+/// The account drop-down's least width in the header: its padding, icon
+/// and chevron (66 px) and a couple of letters of the label.
+const ACCOUNT_MENU_MIN: f32 = 84.;
+/// The gap between the header's controls.
+const CONTROLS_GAP: f32 = 8.;
 
 /// A refresh pressed at `at` is over: the check ran (fresh numbers or a new
 /// error) or never will. The Overview and the tray header show it as
@@ -179,6 +212,13 @@ pub fn state_tone(state: TrayState) -> Tone {
     }
 }
 
+/// The app is looking for the board (Bluetooth works): the Overview's
+/// header reads "Searching" with [`Dots`] rather than [`state_title`]'s
+/// longer headline, which the account drop-down would cut short.
+pub fn searching(s: &StatusSnapshot) -> bool {
+    s.link != "no_adapter" && s.tray_state() == TrayState::Searching
+}
+
 /// One headline for the link and data state.
 pub fn state_title(s: &StatusSnapshot) -> &'static str {
     match (s.link.as_str(), s.tray_state()) {
@@ -228,8 +268,9 @@ fn fable_frac(fable_pct: Option<u32>) -> Option<f32> {
 /// The overlay's width (0..1 of the bar) on a weekly fill at `week_pct`, and
 /// whether it reaches the fill's end. It never runs past the fill, and runs
 /// to its end by the device's rule ([`fable_reaches_week`]: within 1.5
-/// points of it, since Fable usage is part of the week's).
-fn fable_extent(fable_pct: Option<u32>, week_pct: u32) -> Option<(f32, bool)> {
+/// points of it, since Fable usage is part of the week's). The macOS tray
+/// panel's Weekly meter draws the same strip (`tray::header::Meter::fable`).
+pub fn fable_extent(fable_pct: Option<u32>, week_pct: u32) -> Option<(f32, bool)> {
     let f = fable_frac(fable_pct)?;
     let fable_pct = fable_pct?;
     let fill = week_pct.min(100) as f32 / 100.;
@@ -237,9 +278,10 @@ fn fable_extent(fable_pct: Option<u32>, week_pct: u32) -> Option<(f32, bool)> {
 }
 
 /// The overlay's colour: the device's Dark or Light violet, as the meters
-/// here follow the device's Dark and Light palettes.
-fn fable_color(t: &Theme) -> u32 {
-    let preset = if t.dark { themes::default_preset() } else { themes::light() };
+/// here follow the device's Dark and Light palettes (`dark`: the theme's
+/// `dark`). The tray panel uses it too.
+pub fn fable_color(dark: bool) -> u32 {
+    let preset = if dark { themes::default_preset() } else { themes::light() };
     preset.colors.get(ColorToken::Fable)
 }
 
@@ -278,7 +320,7 @@ fn meter_in(
     let value = pct.map_or_else(|| "--%".to_owned(), |p| format!("{p}%"));
     let frac = pct.unwrap_or(0).min(100) as f32 / 100.;
     let fable = fable_extent(fable, pct.unwrap_or(0)).map(|(f, _)| {
-        let strip = div().h_full().w(relative(frac / f)).rounded(px(4.)).bg(rgb(fable_color(t)));
+        let strip = div().h_full().w(relative(frac / f)).rounded(px(4.)).bg(rgb(fable_color(t.dark)));
         div().absolute().top_0().left_0().h_full().w(relative(f)).overflow_hidden().child(strip)
     });
     div()
@@ -442,49 +484,133 @@ impl Render for OverviewView {
                 (state_tone(s.tray_state()), state_title(s), sub)
             }
         };
+        let title = if self.snap.as_ref().is_some_and(searching) {
+            div().child(div().flex().child("Searching").child(self.dots.clone()).debug_selector(|| "searching".into()))
+        } else {
+            div().child(title)
+        };
         let refresh = self.snap.as_ref().map(|s| self.refresh_control(&t, s, now, cx));
+        let several = self.accounts.len() > 1;
+        // The top right: the refresh button, its note before it. With
+        // several accounts the account drop-down comes first and the note
+        // goes under them both. Either way that side gives way (the note or
+        // the drop-down's label truncates) before the title does, and goes
+        // no narrower than what can't be cut: the button, and the
+        // drop-down's least width.
+        let mute = t.mute;
+        let note_el = move |n: SharedString| {
+            one_line(second_line(div()).debug_selector(|| "refresh-note".into()).text_color(mute)).child(n)
+        };
+        let has_button = refresh.is_some();
+        let controls = match (several, refresh) {
+            // The button stays at the right edge.
+            (false, refresh) => div()
+                .flex()
+                .h(px(HEADER_ROW_H))
+                .items_center()
+                .justify_end()
+                .when(has_button, |d| d.min_w(px(ICON_BUTTON)))
+                .children(refresh.map(|(note, button)| {
+                    div()
+                        .flex()
+                        .min_w_0()
+                        .items_center()
+                        .justify_end()
+                        .gap(px(CONTROLS_GAP))
+                        .children(note.map(note_el))
+                        .child(button)
+                })),
+            (true, refresh) => {
+                let (note, button) = refresh.map_or((None, None), |(n, b)| (n, Some(b)));
+                let least = if has_button { ACCOUNT_MENU_MIN + CONTROLS_GAP + ICON_BUTTON } else { ACCOUNT_MENU_MIN };
+                // Rows stretched to the column's width and their contents
+                // pushed right: a right-aligned row wider than the column
+                // would spill to the left, over Clawd and the title.
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .min_w(px(least))
+                    .child(
+                        div()
+                            .flex()
+                            .h(px(HEADER_ROW_H))
+                            .items_center()
+                            .justify_end()
+                            .gap(px(CONTROLS_GAP))
+                            .min_w_0()
+                            .child(self.account_control(&t, window, cx))
+                            .children(button),
+                    )
+                    .children(note.map(|n| note_el(n).text_right()))
+            }
+        };
+        // When the row runs short, the controls shrink a hundred times faster
+        // than the title column (the weights are relative, and scaled by each
+        // side's width), so the title only truncates once they are down to
+        // their least.
+        let controls = controls.map(|mut d| {
+            d.style().flex_shrink = Some(100.);
+            d
+        });
+        let title = title
+            .debug_selector(|| "overview-title".into())
+            .min_w_0()
+            .truncate()
+            .font_family(FONT_DISPLAY)
+            .text_size(px(24.))
+            .line_height(px(HEADER_ROW_H));
+        // The page column's width inside its padding. Short of room for the
+        // title, the drop-down and the refresh button side by side, the
+        // header draws Clawd smaller and closes up its gaps.
+        let page_w = (f32::from(window.viewport_size().width) - super::SIDEBAR_W).min(super::PAGE_MAX_W)
+            - 2. * super::PAGE_PAD_X;
+        let compact = page_w < HEADER_FULL_W;
+        let (cell, gap) = if compact { (3., 12.) } else { (4., 20.) };
         let header = div()
             .flex()
             .items_start()
-            .gap(px(20.))
-            .child(clawd(4.))
+            .gap(px(gap))
+            .child(div().debug_selector(|| "header-clawd".into()).child(clawd(cell)))
             .child(
                 div()
                     .flex()
                     .flex_col()
-                    .flex_1()
+                    // Starts at its content's width and takes the spare
+                    // room; truncates rather than run under the controls.
+                    .flex_auto()
                     .min_w_0()
                     .gap(px(6.))
                     .child(
                         div()
                             .flex()
+                            .h(px(HEADER_ROW_H))
                             .items_center()
                             .gap(px(10.))
+                            .min_w_0()
                             .child(dot(&t, tone))
-                            .child(div().font_family(FONT_DISPLAY).text_size(px(24.)).child(title)),
+                            .child(title),
                     )
-                    .child(div().text_size(px(13.)).text_color(t.mute).truncate().child(sub)),
+                    .child(
+                        one_line(second_line(div()))
+                            .debug_selector(|| "header-sub".into())
+                            .text_color(t.mute)
+                            .child(sub),
+                    ),
             )
-            .children(refresh);
-        // The setup guide link sits at the foot of the page, bottom right.
-        let text = t.text;
-        let setup = div().flex_1().flex().items_end().justify_end().pt(px(16.)).child(
-            div()
-                .id("run-setup")
-                .debug_selector(|| "run-setup".into())
-                .text_size(px(13.))
-                .text_color(t.dim)
-                .cursor_pointer()
-                .hover(move |s| s.text_color(text))
-                .on_click(cx.listener(|_, _, _, cx| cx.emit(Navigate(Page::Setup))))
-                .child("Run setup guide again"),
-        );
+            .child(controls);
+        // The page's foot: the chime on this computer (bell and switch, the
+        // heading as their tooltip) at the left, the setup guide link at the
+        // right.
         let on = self.desktop_chime;
-        let chime = field(
-            &t,
-            "Play a chime on this computer when Claude needs you",
-            "Follows the alert types on the Hooks page. The tray menu switches it too.",
-            toggle(
+        let chime = div()
+            .id("desktop-chime-tip")
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .tooltip(tooltip(CHIME_TIP))
+            .child(icon("bell", 16., t.dim))
+            .child(toggle(
                 &t,
                 "desktop-chime",
                 on,
@@ -496,11 +622,27 @@ impl Render for OverviewView {
                     }
                     cx.notify();
                 }),
-            ),
-        );
+            ));
+        let text = t.text;
+        let setup = div()
+            .id("run-setup")
+            .debug_selector(|| "run-setup".into())
+            .text_size(px(13.))
+            .text_color(t.dim)
+            .cursor_pointer()
+            .hover(move |s| s.text_color(text))
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(Navigate(Page::Setup))))
+            .child("Run setup guide again");
+        let foot = div()
+            .flex_1()
+            .flex()
+            .flex_col()
+            .justify_end()
+            .pt(px(16.))
+            .child(div().flex().items_center().justify_between().gap(px(16.)).child(chime).child(setup));
         let mut page = div().flex_1().flex().flex_col().gap(px(20.)).child(header);
         let Some(s) = self.snap.clone() else {
-            return page.child(chime).child(setup);
+            return page.child(foot);
         };
 
         if s.codex {
@@ -510,8 +652,7 @@ impl Render for OverviewView {
             // reset credits.
             let meters = div().flex().flex_col().gap(px(12.));
             // The cards' width: the page column beside the sidebar, inside its padding.
-            let card_w = (f32::from(window.viewport_size().width) - super::SIDEBAR_W).min(super::PAGE_MAX_W)
-                - 2. * super::PAGE_PAD_X;
+            let card_w = page_w;
             let session_reset = reset_text(s.session_resets_at, now, "Not started");
             let week_reset = reset_text(s.week_resets_at, now, "---");
             page = page.child(if s.no_session_limit {
@@ -534,7 +675,7 @@ impl Render for OverviewView {
                 });
                 session
                     .into_iter()
-                    .chain([meter(&t, "Weekly", s.week_pct, s.fable_pct, reset_text(s.week_resets_at, now, "---"))])
+                    .chain([meter(&t, "Weekly", s.week_pct, s.shown_fable(), reset_text(s.week_resets_at, now, "---"))])
                     .collect()
             };
             page = page.child(div().flex().flex_col().gap(px(12.)).children(meters));
@@ -569,14 +710,22 @@ impl Render for OverviewView {
                 page = page.child(notice(&t, Tone::Bad, "Couldn't save that to the config file."));
             }
         }
-        page.child(chime).child(setup)
+        page.child(foot)
     }
 }
 
 impl OverviewView {
     /// The refresh icon at the top right, with a quiet note when a press
     /// can't check right away.
-    fn refresh_control(&self, t: &Theme, s: &StatusSnapshot, now: i64, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The refresh button and the note that goes with it (checking, how long
+    /// until it can check again, or the usage endpoint's pause).
+    fn refresh_control(
+        &self,
+        t: &Theme,
+        s: &StatusSnapshot,
+        now: i64,
+        cx: &mut Context<Self>,
+    ) -> (Option<SharedString>, AnyElement) {
         let state = refresh_state(s, self.refreshing.is_some(), now);
         let note: Option<SharedString> = match &state {
             RefreshState::Checking => Some("Checking…".into()),
@@ -598,15 +747,141 @@ impl OverviewView {
                     cx.notify();
                 })
             });
-        div()
-            .flex()
-            .flex_shrink_0()
-            .items_center()
-            .gap(px(8.))
-            .when_some(note, |d, n| d.child(div().text_size(px(12.5)).text_color(t.mute).child(n)))
-            .child(button)
+        (note, button.into_any_element())
+    }
+
+    /// The drop-down that picks the account the device shows: the most
+    /// recent one (the default) or one of them (`device_account`). Its menu
+    /// hangs under it, right edges lined up.
+    fn account_control(&self, t: &Theme, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let label = match &self.device_account {
+            Some(d) => tilde(&d.to_string_lossy(), &self.paths.home),
+            None => MOST_RECENT.to_owned(),
+        };
+        let trigger = menu_button(
+            t,
+            "device-account",
+            Some("users"),
+            label,
+            ButtonKind::Small,
+            true,
+            cx.listener(|v, _, window, cx| {
+                if v.account_menu_open {
+                    v.close_account_menu(cx);
+                } else {
+                    v.account_menu_open = true;
+                    window.focus(&v.account_menu_focus);
+                    cx.notify();
+                }
+            }),
+        );
+        div().flex().flex_col().min_w(px(ACCOUNT_MENU_MIN)).child(trigger).when(self.account_menu_open, |d| {
+            d.child(div().flex().justify_end().children(self.account_menu(t, window, cx)))
+        })
+    }
+
+    /// The drop-down's choices, the chosen one ticked. Most recent names the
+    /// one it shows now; Codex folders say so.
+    fn account_menu(&self, t: &Theme, window: &Window, cx: &mut Context<Self>) -> [AnyElement; 2] {
+        let home = &self.paths.home;
+        let row = |id: String,
+                   label: String,
+                   mono: bool,
+                   hint: String,
+                   choice: Option<PathBuf>,
+                   cx: &mut Context<Self>| {
+            let ticked = self.device_account == choice;
+            let name = div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .min_w_0()
+                .child(div().w(px(14.)).flex_shrink_0().when(ticked, |d| d.child(icon("check", 14., t.text))))
+                .child(
+                    div()
+                        .text_size(px(13.5))
+                        .text_color(t.text)
+                        .truncate()
+                        .when(mono, |d| d.font_family(FONT_MONO).text_size(px(13.)))
+                        .child(label),
+                );
+            menu_row(t, id, name, hint, t.mute, cx.listener(move |v, _, _, cx| v.choose_account(choice.clone(), cx)))
+                .into_any_element()
+        };
+        let shown = match (&self.device_account, self.snap.as_ref().and_then(|s| s.account.as_deref())) {
+            (None, Some(a)) => tilde(a, home),
+            _ => String::new(),
+        };
+        let mut rows = vec![row("device-account-auto".into(), MOST_RECENT.into(), false, shown, None, cx)];
+        for (i, (d, codex)) in self.accounts.iter().enumerate() {
+            let label = tilde(&d.to_string_lossy(), home);
+            let hint = if *codex { "Codex" } else { "" }.to_owned();
+            rows.push(row(format!("device-account-{i}"), label, true, hint, Some(d.clone()), cx));
+        }
+        let me = cx.entity().downgrade();
+        popover_menu(
+            t,
+            "device-account-menu",
+            &self.account_menu_focus,
+            window.viewport_size(),
+            Corner::TopRight,
+            rows,
+            move |_, cx| {
+                let _ = me.update(cx, |v, cx| v.close_account_menu(cx));
+            },
+        )
+    }
+
+    fn close_account_menu(&mut self, cx: &mut Context<Self>) {
+        self.account_menu_open = false;
+        cx.notify();
+    }
+
+    /// Save the account the device shows (`None`: the most recent one).
+    /// The tray hands it to the daemon at once.
+    fn choose_account(&mut self, choice: Option<PathBuf>, cx: &mut Context<Self>) {
+        self.account_menu_open = false;
+        let saved = choice.clone();
+        match super::settings::write_settings(&self.paths, move |s, _| s.device_account = saved) {
+            Ok(()) => self.device_account = choice,
+            Err(e) => log::warn!("couldn't save the device account: {e}"),
+        }
+        cx.notify();
+    }
+
+    /// Open or close the account drop-down (tests and the demo).
+    pub fn set_account_menu_open(&mut self, open: bool) {
+        self.account_menu_open = open;
+    }
+
+    /// Whether the account drop-down is open (tests).
+    pub fn account_menu_open(&self) -> bool {
+        self.account_menu_open
     }
 }
+
+/// The drop-down's default: the account whose usage rose most recently.
+pub(crate) const MOST_RECENT: &str = "Most recent";
+
+/// The page width (inside its padding) below which the header goes compact
+/// (Clawd at 3 px cells, 12 px gaps), so that in the narrowest window (440
+/// px) "● Searching...", "Most recent" and the refresh button still fit
+/// side by side: 72 + 2 × 12 + about 152 + about 183.
+const HEADER_FULL_W: f32 = 480.;
+
+/// The header's first row (the title, and beside it the drop-down and the
+/// refresh button), the same height on both sides so the lines under them
+/// share a baseline.
+const HEADER_ROW_H: f32 = 32.;
+
+/// The header's second lines (the account and its age, the refresh note):
+/// one size and line height, so they sit on one baseline.
+fn second_line(d: gpui::Div) -> gpui::Div {
+    d.text_size(px(13.)).line_height(px(18.))
+}
+
+/// The chime switch's tooltip: what it does.
+const CHIME_TIP: &str = "Play a chime on this computer when Claude needs you";
 
 #[cfg(test)]
 mod tests {
@@ -705,6 +980,17 @@ mod tests {
         assert_eq!(reset_text(Some(59 * 60 + 30), 0, "---"), "Resets in 1h 0m", "rounded, like the payload's minutes");
         assert_eq!(reset_text(Some(177 * 60), 0, "---"), "Resets in 2h 57m");
         assert_eq!(reset_text(Some(5 * 1440 * 60 + 11 * 3600), 0, "---"), "Resets in 5d 11h");
+    }
+
+    #[test]
+    fn searching_needs_bluetooth() {
+        let snap =
+            |link: &str, tray: &str| StatusSnapshot { link: link.into(), tray: tray.into(), ..Default::default() };
+        assert!(searching(&snap("searching", "Searching")));
+        assert!(searching(&snap("connecting", "Searching")));
+        assert!(!searching(&snap("no_adapter", "Searching")), "Bluetooth unavailable says so");
+        assert!(!searching(&snap("connected", "Connected")));
+        assert!(!searching(&snap("connected", "Stale")));
     }
 
     #[test]

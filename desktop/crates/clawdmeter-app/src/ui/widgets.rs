@@ -2,12 +2,13 @@
 //! buttons, pills, toggles, segmented choices, a stepped slider, setting
 //! rows, icons and Clawd.
 
+use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    canvas, div, fill, percentage, point, prelude::*, px, relative, rgb, size, svg, Animation, AnimationExt as _,
-    AnyView, App, Bounds, ClickEvent, Div, ElementId, Hsla, MouseButton, Rgba, SharedString, Stateful, Svg,
-    Transformation, Window,
+    anchored, canvas, deferred, div, fill, percentage, point, prelude::*, px, relative, rgb, size, svg, Animation,
+    AnimationExt as _, AnyElement, AnyView, App, Bounds, ClickEvent, Corner, Div, ElementId, FocusHandle, Hsla,
+    KeyDownEvent, MouseButton, Pixels, Rgba, SharedString, Size, Stateful, Svg, Transformation, Window,
 };
 
 use super::theme::{Theme, FONT_BODY, FONT_DISPLAY, FONT_MONO, R_ITEM, R_M, R_PILL, R_S};
@@ -54,6 +55,101 @@ pub fn menu_button(
     button_with(t, id, Some(lead), label, kind, enabled, on_click)
 }
 
+/// The open menu of a [`menu_button`], drawn over the page: a clear layer
+/// over the window that closes it on any click (so that click doesn't also
+/// land on what is under it), and the panel of `rows`, which closes on
+/// Escape too (it tracks `focus`: focus it when the menu opens). The panel
+/// hangs from where these elements are laid out by its `corner`: put them
+/// right after the button, in a column that lines them up with the button's
+/// left edge (`Corner::TopLeft`) or right edge (`Corner::TopRight`, with
+/// `items_end`).
+pub fn popover_menu(
+    t: &Theme,
+    id: &str,
+    focus: &FocusHandle,
+    viewport: Size<Pixels>,
+    corner: Corner,
+    rows: impl IntoIterator<Item = AnyElement>,
+    on_close: impl Fn(&mut Window, &mut App) + 'static,
+) -> [AnyElement; 2] {
+    let close = Rc::new(on_close);
+    let on_down = close.clone();
+    let backdrop_id = SharedString::from(format!("{id}-backdrop"));
+    let backdrop_selector = backdrop_id.to_string();
+    let backdrop = deferred(
+        anchored().position(point(px(0.), px(0.))).child(
+            div()
+                .id(backdrop_id)
+                .debug_selector(move || backdrop_selector)
+                .w(viewport.width)
+                .h(viewport.height)
+                .occlude()
+                .on_any_mouse_down(move |_, window, cx| on_down(window, cx)),
+        ),
+    )
+    .with_priority(1);
+    let panel_id = SharedString::from(id.to_owned());
+    let panel_selector = id.to_owned();
+    let menu = deferred(
+        // Laid out after the button, so this is the gap under it.
+        anchored().anchor(corner).offset(point(px(0.), px(4.))).snap_to_window_with_margin(px(8.)).child(
+            div()
+                .id(panel_id)
+                .debug_selector(move || panel_selector)
+                .track_focus(focus)
+                .on_key_down(move |e: &KeyDownEvent, window, cx| {
+                    if e.keystroke.key == "escape" {
+                        close(window, cx);
+                    }
+                })
+                .occlude()
+                .flex()
+                .flex_col()
+                .min_w(px(260.))
+                .p(px(4.))
+                .rounded(px(R_M))
+                .border_1()
+                .border_color(t.line)
+                .bg(t.surface)
+                .shadow_lg()
+                .children(rows),
+        ),
+    )
+    .with_priority(2);
+    // The anchored panel is positioned absolutely: this empty box, laid out
+    // in flow after the button, is the point it hangs from.
+    [backdrop.into_any_element(), div().child(menu).into_any_element()]
+}
+
+/// One row of a [`popover_menu`]: `name` on the left, `hint` on the right.
+pub fn menu_row(
+    t: &Theme,
+    id: impl Into<SharedString>,
+    name: impl IntoElement,
+    hint: impl Into<SharedString>,
+    hint_color: impl Into<Hsla>,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let id: SharedString = id.into();
+    let selector = id.to_string();
+    let hover = t.hover;
+    div()
+        .id(id)
+        .debug_selector(move || selector)
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(24.))
+        .h(px(34.))
+        .px(px(10.))
+        .rounded(px(R_S))
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover))
+        .child(name)
+        .child(div().flex_shrink_0().text_size(px(12.5)).text_color(hint_color).child(hint.into()))
+        .on_click(on_click)
+}
+
 /// [`button`], or with `menu` a [`menu_button`] with that leading icon.
 fn button_with(
     t: &Theme,
@@ -92,9 +188,14 @@ fn button_with(
         .text_color(fg)
         .text_size(px(size))
         .whitespace_nowrap()
-        .when_some(menu.flatten(), |el, lead| el.child(icon(lead, 18., fg).ml(px(-2.)).mr(px(7.))))
-        .child(label.into())
-        .when(menu.is_some(), |el| el.child(icon("chevron-down", 15., fg).ml(px(6.)).mr(px(-4.))));
+        .when_some(menu.flatten(), |el, lead| el.child(icon(lead, 18., fg).flex_shrink_0().ml(px(-2.)).mr(px(7.))))
+        // A menu button's label (a choice, which can be long) truncates
+        // when its row is short of room; other buttons keep their size.
+        .map(|el| match menu {
+            Some(_) => el.flex_shrink().min_w_0().child(one_line(div().min_w_0()).child(label.into())),
+            None => el.child(label.into()),
+        })
+        .when(menu.is_some(), |el| el.child(icon("chevron-down", 15., fg).flex_shrink_0().ml(px(6.)).mr(px(-4.))));
     if enabled {
         let handler: Handler = Box::new(on_click);
         el.cursor_pointer().hover(move |s| s.bg(hover_bg)).on_click(move |e, w, cx| handler(e, w, cx))
@@ -117,6 +218,7 @@ impl Render for Tip {
     fn render(&mut self, window: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
         let t = Theme::for_appearance(window.appearance());
         div()
+            .debug_selector(|| "tooltip".into())
             .px(px(8.))
             .py(px(4.))
             .rounded(px(R_S))
@@ -134,6 +236,9 @@ impl Render for Tip {
 pub fn tooltip(text: &'static str) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
     move |_, cx| cx.new(|_| Tip(text.into())).into()
 }
+
+/// `icon_button`'s side.
+pub const ICON_BUTTON: f32 = 30.;
 
 /// A square icon-only button (page actions) named by `label` in its
 /// tooltip. `spinning` turns the glyph while something runs.
@@ -165,7 +270,7 @@ pub fn icon_button(
         .flex_shrink_0()
         .items_center()
         .justify_center()
-        .size(px(30.))
+        .size(px(ICON_BUTTON))
         .rounded(px(R_ITEM))
         .tooltip(tooltip(label))
         .child(glyph);
@@ -256,7 +361,7 @@ fn tint(c: Rgba, alpha: f32) -> Hsla {
 }
 
 /// A small status chip.
-pub fn pill(t: &Theme, text: impl Into<SharedString>, tone: Tone) -> impl IntoElement {
+pub fn pill(t: &Theme, text: impl IntoElement, tone: Tone) -> impl IntoElement {
     let c = tone_color(t, tone);
     div()
         .flex()
@@ -271,7 +376,60 @@ pub fn pill(t: &Theme, text: impl Into<SharedString>, tone: Tone) -> impl IntoEl
         .text_size(px(12.))
         .whitespace_nowrap()
         .child(div().size(px(6.)).rounded(px(R_PILL)).bg(c))
-        .child(text.into())
+        .child(text)
+}
+
+/// One line of text that ends in an ellipsis when its box is short of room.
+/// Not `truncate()`: GPUI 0.2.2 measures nowrap text once and keeps that
+/// size, so text shrunk by its flex row afterwards is clipped mid-word with
+/// no ellipsis. Wrapping text is measured again at its final width, and
+/// `line_clamp(1)` holds it to one line, cut with the ellipsis.
+pub fn one_line<E: Styled>(el: E) -> E {
+    el.whitespace_normal().line_clamp(1).text_ellipsis()
+}
+
+/// How long each step of [`Dots`] shows.
+const DOTS_STEP: Duration = Duration::from_millis(400);
+
+/// Dots after a word while something is under way ("Searching"): `.`,
+/// `..`, `...`, round again. Always as wide as three dots (the ones not
+/// yet shown are drawn clear), so nothing beside them moves. In the text
+/// style it's placed in; its own timer redraws it.
+pub struct Dots {
+    shown: usize,
+}
+
+impl Dots {
+    /// One dot, then a step every [`DOTS_STEP`] while the view lives.
+    pub fn new(cx: &mut gpui::Context<Self>) -> Self {
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(DOTS_STEP).await;
+            let step = |d: &mut Dots, cx: &mut gpui::Context<Dots>| {
+                d.shown = next_dots(d.shown);
+                cx.notify();
+            };
+            if this.update(cx, step).is_err() {
+                break;
+            }
+        })
+        .detach();
+        Dots { shown: 1 }
+    }
+}
+
+/// The step after showing `shown` dots: 1, 2, 3, then 1 again.
+fn next_dots(shown: usize) -> usize {
+    shown % 3 + 1
+}
+
+impl Render for Dots {
+    fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        let shown = self.shown;
+        div()
+            .flex()
+            .flex_shrink_0()
+            .children((0..3).map(|i| div().when(i >= shown, |d| d.text_color(gpui::transparent_black())).child(".")))
+    }
 }
 
 /// A round status dot.
@@ -680,5 +838,18 @@ mod tests {
         assert_eq!(usage_tone(79), Tone::Accent);
         assert_eq!(usage_tone(80), Tone::Bad);
         assert_eq!(usage_tone(100), Tone::Bad);
+    }
+
+    #[gpui::test]
+    fn dots_count_up_and_round_again(cx: &mut gpui::TestAppContext) {
+        use gpui::AppContext as _;
+        let dots = cx.new(Dots::new);
+        let shown = |cx: &mut gpui::TestAppContext| dots.read_with(cx, |d, _| d.shown);
+        assert_eq!(shown(cx), 1);
+        for want in [2, 3, 1, 2] {
+            cx.executor().advance_clock(DOTS_STEP);
+            cx.run_until_parked();
+            assert_eq!(shown(cx), want);
+        }
     }
 }

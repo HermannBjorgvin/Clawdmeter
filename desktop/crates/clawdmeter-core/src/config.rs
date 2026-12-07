@@ -233,6 +233,67 @@ impl AttentionAnim {
     }
 }
 
+/// `screensaver`: how long the device sits quiet before Clawd's face covers
+/// the meters, or never.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ScreensaverAfter {
+    /// Never.
+    Off,
+    /// 2 minutes.
+    Min2,
+    /// 5 minutes.
+    Min5,
+    /// 10 minutes (default).
+    #[default]
+    Min10,
+    /// 30 minutes.
+    Min30,
+}
+
+impl ScreensaverAfter {
+    /// Every option, in the order the Device page shows them.
+    pub const ALL: [ScreensaverAfter; 5] = [
+        ScreensaverAfter::Off,
+        ScreensaverAfter::Min2,
+        ScreensaverAfter::Min5,
+        ScreensaverAfter::Min10,
+        ScreensaverAfter::Min30,
+    ];
+
+    /// Parse a config value; anything unknown (`on` included) is the default.
+    pub fn parse(v: &str) -> Self {
+        match v.trim().to_ascii_lowercase().as_str() {
+            "off" => ScreensaverAfter::Off,
+            "2m" => ScreensaverAfter::Min2,
+            "5m" => ScreensaverAfter::Min5,
+            "30m" => ScreensaverAfter::Min30,
+            _ => ScreensaverAfter::Min10,
+        }
+    }
+
+    /// The config-file spelling, also the Device page's label.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ScreensaverAfter::Off => "off",
+            ScreensaverAfter::Min2 => "2m",
+            ScreensaverAfter::Min5 => "5m",
+            ScreensaverAfter::Min10 => "10m",
+            ScreensaverAfter::Min30 => "30m",
+        }
+    }
+
+    /// The payload's `ss`: minutes, 0 = never.
+    pub fn minutes(self) -> u8 {
+        match self {
+            ScreensaverAfter::Off => 0,
+            ScreensaverAfter::Min2 => 2,
+            ScreensaverAfter::Min5 => 5,
+            ScreensaverAfter::Min10 => 10,
+            ScreensaverAfter::Min30 => 30,
+        }
+    }
+}
+
 /// One of the device's UI colours: the eleven the payload's `th` carries, in
 /// its order (`firmware/src/theme_palette.h`), then the Fable overlay's,
 /// which goes out on its own as `fc` so `th` stays the length older firmware
@@ -472,6 +533,12 @@ pub struct Settings {
     /// with an `auth.json`): what no `codex_dirs` key means, so saving an
     /// unchanged list doesn't pin it into the file.
     pub codex_default: Option<PathBuf>,
+    /// The account the device shows, picked on the Overview or in the tray
+    /// (`device_account`, a folder from `config_dirs` or `codex_dirs`).
+    /// `None` (no key, or `auto`): the account whose usage rose most
+    /// recently. The engine falls back to that choice while this one isn't
+    /// listed or can't be read ([`crate::engine::Engine`]).
+    pub device_account: Option<PathBuf>,
     /// `/usage` poll interval while a session is working (s, >= 10).
     pub poll_interval: u64,
     /// True when `poll_interval` came from the file or the env var, in which
@@ -493,7 +560,7 @@ pub struct Settings {
     pub release_repo: String,
     /// Explicit path to the `claude` CLI, if the user set one.
     pub claude_path: Option<PathBuf>,
-    /// Daily firmware update check (default on).
+    /// Firmware and app update check, every 6 hours (default on).
     pub update_check: bool,
     /// The app release the user chose not to be told about (`skipped_update`,
     /// a tag like `v2.5.0`); a later release is announced again.
@@ -509,9 +576,25 @@ pub struct Settings {
     pub attention_anim: AttentionAnim,
     /// Pace marker on the device's usage bars (`pm`, default off).
     pub pace_marker: bool,
+    /// How long the device sits quiet before Clawd's face covers the meters
+    /// (`ss` minutes, default 10).
+    pub screensaver: ScreensaverAfter,
+    /// A tap on the device's meters brings Clawd's face up (`pk`, default on).
+    pub tap_face: bool,
     /// The main meter's percentage beside the macOS menu bar icon
     /// (`menu_bar_usage`, default off).
     pub menu_bar_usage: bool,
+    /// Keep this computer awake with the lid closed, and for how long
+    /// (`keep_awake`: `off`, the default, `1h`, `3h`, `7h`, `claude` or
+    /// `on`): the tray's submenu. [`crate::keep_awake`] has what it holds
+    /// and when it lets go.
+    pub keep_awake: crate::keep_awake::Mode,
+    /// When a timed `keep_awake` ends (`keep_awake_until`, unix seconds),
+    /// saved with the choice so a restart carries on. It means nothing
+    /// under a choice with no timer: one left in the file there (a hand
+    /// edit of `keep_awake` alone) is read as it is, so the next save
+    /// removes it and it can't end a timed choice picked later.
+    pub keep_awake_until: Option<i64>,
     /// What the device's primary, secondary and PWR buttons do, by
     /// [`Button::index`] (`button_primary`, `button_secondary`, `button_pwr`;
     /// sent as `k1`, `k2`, `k3`).
@@ -620,6 +703,19 @@ fn on_off(v: Option<&str>, default: bool) -> bool {
 }
 
 impl Settings {
+    /// Every account: the Claude Code folders, then the Codex ones (`true`).
+    pub fn accounts(&self) -> impl Iterator<Item = (&PathBuf, bool)> {
+        self.config_dirs.iter().map(|d| (d, false)).chain(self.codex_dirs.iter().map(|d| (d, true)))
+    }
+
+    /// The account chosen for the device (`device_account`) as the lists
+    /// spell it (`~/b/` names `~/b`), while it's one of them; `None` is
+    /// automatic.
+    pub fn chosen_account(&self) -> Option<&PathBuf> {
+        let chosen = self.device_account.as_ref()?;
+        self.accounts().map(|(d, _)| d).find(|d| *d == chosen)
+    }
+
     /// The palette the device gets (`th`): for System (Dark or Light) and
     /// Solarized (its Dark or Light), the one the OS's `appearance` picks;
     /// the chosen preset's; or the custom colours.
@@ -649,6 +745,7 @@ impl Settings {
         let poll_interval = file_poll.or(env_default).unwrap_or(DEFAULT_POLL_INTERVAL);
         let heartbeat_interval =
             cfg.get("heartbeat_interval").and_then(parse_interval).unwrap_or(DEFAULT_HEARTBEAT_INTERVAL);
+        let keep_awake = cfg.get("keep_awake").map(crate::keep_awake::Mode::parse).unwrap_or_default();
         Settings {
             config_dirs: parse_config_dirs(cfg.get("config_dirs"), paths),
             codex_dirs: {
@@ -659,6 +756,11 @@ impl Settings {
                 v
             },
             codex_default: None,
+            device_account: cfg
+                .get("device_account")
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("auto"))
+                .map(|s| config_folder(s, paths)),
             poll_interval,
             poll_interval_explicit: file_poll.is_some() || env_default.is_some(),
             heartbeat_interval,
@@ -681,7 +783,11 @@ impl Settings {
             liveliness: cfg.get("liveliness").map(parse_liveliness).unwrap_or(DEFAULT_LIVELINESS),
             attention_anim: cfg.get("attention_anim").map(AttentionAnim::parse).unwrap_or_default(),
             pace_marker: on_off(cfg.get("pace_marker"), false),
+            screensaver: cfg.get("screensaver").map(ScreensaverAfter::parse).unwrap_or_default(),
+            tap_face: on_off(cfg.get("tap_face"), true),
             menu_bar_usage: on_off(cfg.get("menu_bar_usage"), false),
+            keep_awake,
+            keep_awake_until: cfg.get("keep_awake_until").and_then(|v| v.trim().parse().ok()),
             buttons: Button::ALL.map(|b| {
                 cfg.get(b.config_key()).map_or(b.default_action(), |v| ButtonAction::parse(v, b.default_action()))
             }),
@@ -739,7 +845,7 @@ impl Settings {
             return;
         }
         if let Some(d) = env_dir.map(str::trim).filter(|d| !d.is_empty()) {
-            self.config_dirs = vec![paths.expand_tilde(d)];
+            self.config_dirs = vec![config_folder(d, paths)];
         }
     }
 
@@ -769,6 +875,13 @@ impl Settings {
         if current.codex_dirs != self.codex_dirs {
             cfg.set("codex_dirs", &list(&self.codex_dirs));
         }
+        // Automatic is the default, so it leaves no key behind.
+        if current.device_account != self.device_account {
+            match &self.device_account {
+                Some(d) => cfg.set("device_account", &list(std::slice::from_ref(d))),
+                None => cfg.remove("device_account"),
+            }
+        }
         if current.poll_interval != self.poll_interval {
             cfg.set("poll_interval", &self.poll_interval.to_string());
         }
@@ -783,6 +896,7 @@ impl Settings {
             ("alert_chime", "beep", self.alert_chime, current.alert_chime),
             ("desktop_chime", "", self.desktop_chime, current.desktop_chime),
             ("pace_marker", "", self.pace_marker, current.pace_marker),
+            ("tap_face", "", self.tap_face, current.tap_face),
             ("menu_bar_usage", "", self.menu_bar_usage, current.menu_bar_usage),
         ] {
             if now != was {
@@ -791,6 +905,17 @@ impl Settings {
                     cfg.remove(old);
                 }
             }
+        }
+        if current.keep_awake != self.keep_awake {
+            cfg.set("keep_awake", self.keep_awake.as_str());
+        }
+        // The deadline belongs to a timed choice and goes with it: under
+        // any other choice the key is removed, whoever left it there (one
+        // that doesn't parse too).
+        match self.keep_awake_until.filter(|_| self.keep_awake.secs().is_some()) {
+            Some(at) if current.keep_awake_until != Some(at) => cfg.set("keep_awake_until", &at.to_string()),
+            None if cfg.get("keep_awake_until").is_some() => cfg.remove("keep_awake_until"),
+            _ => {}
         }
         if current.clock != self.clock {
             cfg.set("clock", self.clock.as_str());
@@ -828,6 +953,9 @@ impl Settings {
         if current.attention_anim != self.attention_anim {
             cfg.set("attention_anim", self.attention_anim.as_str());
         }
+        if current.screensaver != self.screensaver {
+            cfg.set("screensaver", self.screensaver.as_str());
+        }
         for b in Button::ALL {
             let a = self.buttons[b.index()];
             if current.buttons[b.index()] != a {
@@ -856,7 +984,23 @@ impl Settings {
 
 /// A comma list of folders, `~` expanded, blanks dropped.
 pub fn parse_dir_list(raw: &str, paths: &Paths) -> Vec<PathBuf> {
-    raw.split(',').map(str::trim).filter(|s| !s.is_empty()).map(|s| paths.expand_tilde(s)).collect()
+    raw.split(',').map(str::trim).filter(|s| !s.is_empty()).map(|s| config_folder(s, paths)).collect()
+}
+
+/// A folder from the config: `~` expanded, and a relative one taken from
+/// home. The app's own working directory means nothing here, and the probe
+/// runs from another, so the folder check and `claude` would look in
+/// different places.
+/// A Windows drive-relative entry (`C:foo`) can't be placed under home and
+/// stays as it is.
+fn config_folder(raw: &str, paths: &Paths) -> PathBuf {
+    let p = paths.expand_tilde(raw);
+    let drive = matches!(p.components().next(), Some(std::path::Component::Prefix(_)));
+    if p.is_relative() && !p.has_root() && !drive {
+        paths.home.join(p)
+    } else {
+        p
+    }
 }
 
 /// `config_dirs`: comma list, `~` expanded, blanks dropped; default `[~/.claude]`.
@@ -947,6 +1091,9 @@ mod tests {
             vec![PathBuf::from("/home/u/.claude"), PathBuf::from("/home/u/.claude-work")]
         );
         assert_eq!(settings("config_dirs = , ,\n").config_dirs, vec![PathBuf::from("/home/u/.claude")]);
+        let rel = settings("config_dirs = ~/.claude, claude-work\ndevice_account = claude-work\n");
+        assert_eq!(rel.config_dirs[1], PathBuf::from("/home/u/claude-work"), "relative: under home");
+        assert_eq!(rel.device_account.as_deref(), Some(rel.config_dirs[1].as_path()));
     }
 
     // Codex accounts: the default Codex home with no key, the list once
@@ -1008,6 +1155,42 @@ mod tests {
         let two = Settings { codex_dirs: vec![codex, PathBuf::from("/srv/codex")], ..s };
         two.apply_to(&mut cfg, &p);
         assert_eq!(cfg.get("codex_dirs"), Some("~/.codex, /srv/codex"));
+    }
+
+    // The account the device shows: a folder, or automatic (no key, `auto`
+    // or empty). Saving writes it like the folder lists and drops it for
+    // automatic.
+    #[test]
+    fn device_account() {
+        let p = paths();
+        assert_eq!(settings("").device_account, None);
+        assert_eq!(settings("device_account = auto\n").device_account, None);
+        assert_eq!(settings("device_account = Auto\n").device_account, None);
+        assert_eq!(settings("device_account =\n").device_account, None);
+        assert_eq!(settings("device_account = ~/.codex\n").device_account, Some(PathBuf::from("/home/u/.codex")));
+        assert_eq!(settings("device_account = /srv/claude\n").device_account, Some(PathBuf::from("/srv/claude")));
+
+        let mut cfg = ConfigFile::parse("clock = auto\n");
+        let mut s = Settings::from_config(&cfg, &p, None);
+        s.apply_to(&mut cfg, &p);
+        assert_eq!(cfg.get("device_account"), None, "automatic stays out of the file");
+        s.device_account = Some(PathBuf::from("/home/u/.claude-work"));
+        s.apply_to(&mut cfg, &p);
+        assert_eq!(cfg.get("device_account"), Some("~/.claude-work"));
+        assert_eq!(Settings::from_config(&cfg, &p, None).device_account, s.device_account);
+        s.device_account = None;
+        s.apply_to(&mut cfg, &p);
+        assert_eq!(cfg.get("device_account"), None, "back to automatic removes it");
+
+        // The listed account it names, Claude Code folders first.
+        let s = settings("config_dirs = ~/.claude, ~/b\ncodex_dirs = ~/.codex\ndevice_account = ~/b/\n");
+        let accounts: Vec<(&PathBuf, bool)> = s.accounts().collect();
+        let (claude, b, codex) =
+            (PathBuf::from("/home/u/.claude"), PathBuf::from("/home/u/b"), PathBuf::from("/home/u/.codex"));
+        assert_eq!(accounts, vec![(&claude, false), (&b, false), (&codex, true)]);
+        // As the list spells it (`~/b`, not `~/b/`), whatever the OS's separator.
+        assert_eq!(s.chosen_account().map(|d| d.as_os_str()), Some(s.config_dirs[1].as_os_str()));
+        assert_eq!(settings("device_account = ~/elsewhere\n").chosen_account(), None, "not listed: automatic");
     }
 
     // The Windows daemon read the token from $CLAUDE_CONFIG_DIR when set
@@ -1302,6 +1485,41 @@ mod tests {
     }
 
     #[test]
+    fn screensaver() {
+        assert_eq!(settings("").screensaver, ScreensaverAfter::Min10);
+        assert_eq!(settings("screensaver = off\n").screensaver, ScreensaverAfter::Off);
+        assert_eq!(settings("screensaver = 30M\n").screensaver, ScreensaverAfter::Min30);
+        assert_eq!(settings("screensaver = on\n").screensaver, ScreensaverAfter::Min10);
+        let mins: Vec<u8> = ScreensaverAfter::ALL.iter().map(|a| a.minutes()).collect();
+        assert_eq!(mins, [0, 2, 5, 10, 30]);
+        for a in ScreensaverAfter::ALL {
+            assert_eq!(ScreensaverAfter::parse(a.as_str()), a, "round trip");
+        }
+
+        let mut cfg = ConfigFile::parse("");
+        let mut s = Settings::from_config(&cfg, &paths(), None);
+        s.apply_to(&mut cfg, &paths());
+        assert!(cfg.get("screensaver").is_none(), "the default stays out of the file");
+        s.screensaver = ScreensaverAfter::Min5;
+        s.apply_to(&mut cfg, &paths());
+        assert_eq!(cfg.get("screensaver"), Some("5m"));
+    }
+
+    #[test]
+    fn tap_face() {
+        assert!(settings("").tap_face, "on by default");
+        assert!(!settings("tap_face = off\n").tap_face);
+
+        let mut cfg = ConfigFile::parse("");
+        let mut s = Settings::from_config(&cfg, &paths(), None);
+        s.apply_to(&mut cfg, &paths());
+        assert!(cfg.get("tap_face").is_none(), "the default stays out of the file");
+        s.tap_face = false;
+        s.apply_to(&mut cfg, &paths());
+        assert_eq!(cfg.get("tap_face"), Some("off"));
+    }
+
+    #[test]
     fn menu_bar_usage() {
         assert!(!settings("").menu_bar_usage, "off by default");
         assert!(settings("menu_bar_usage = on\n").menu_bar_usage);
@@ -1313,6 +1531,61 @@ mod tests {
         s.menu_bar_usage = true;
         s.apply_to(&mut cfg, &paths());
         assert_eq!(cfg.get("menu_bar_usage"), Some("on"));
+    }
+
+    #[test]
+    fn keep_awake() {
+        use crate::keep_awake::Mode;
+        assert_eq!(settings("").keep_awake, Mode::Off, "off by default");
+        assert_eq!(settings("keep_awake = on\n").keep_awake, Mode::Forever, "the checkbox's old value is Forever");
+        assert_eq!(settings("keep_awake = yes\n").keep_awake, Mode::Off, "only a known value holds");
+        assert_eq!(settings("keep_awake = 2h\n").keep_awake, Mode::Off);
+        for (text, mode) in [("1h", Mode::Hour1), ("3H", Mode::Hours3), ("7h", Mode::Hours7), ("Claude", Mode::Claude)]
+        {
+            assert_eq!(settings(&format!("keep_awake = {text}\n")).keep_awake, mode, "{text}");
+        }
+        for mode in Mode::ALL {
+            assert_eq!(Mode::parse(mode.as_str()), mode);
+        }
+
+        // The deadline belongs to a timed choice.
+        let timed = settings("keep_awake = 3h\nkeep_awake_until = 1790000000\n");
+        assert_eq!((timed.keep_awake, timed.keep_awake_until), (Mode::Hours3, Some(1_790_000_000)));
+        assert_eq!(settings("keep_awake = 3h\nkeep_awake_until = soon\n").keep_awake_until, None);
+
+        // A deadline left under a choice with no timer (`3h` edited to `on`
+        // by hand) goes with the next save, whatever is saved, so a later
+        // `3h` doesn't find it past and end at once.
+        for stale in ["keep_awake = on\nkeep_awake_until = 1790000000\n", "keep_awake_until = soon\n"] {
+            let mut cfg = ConfigFile::parse(stale);
+            let mut s = Settings::from_config(&cfg, &paths(), None);
+            s.desktop_chime = !s.desktop_chime;
+            s.apply_to(&mut cfg, &paths());
+            assert_eq!(cfg.get("keep_awake_until"), None, "{stale}");
+        }
+        let stale = settings("keep_awake = on\nkeep_awake_until = 1790000000\n");
+        assert_eq!(
+            stale.keep_awake.wish(stale.keep_awake_until),
+            crate::keep_awake::Wish::Forever,
+            "and means nothing"
+        );
+
+        let mut cfg = ConfigFile::parse("");
+        let mut s = Settings::from_config(&cfg, &paths(), None);
+        s.apply_to(&mut cfg, &paths());
+        assert!(cfg.get("keep_awake").is_none(), "the default stays out of the file");
+        s.keep_awake = Mode::Hours7;
+        s.keep_awake_until = Some(1_790_000_000);
+        s.apply_to(&mut cfg, &paths());
+        assert_eq!((cfg.get("keep_awake"), cfg.get("keep_awake_until")), (Some("7h"), Some("1790000000")));
+        let mut s = Settings::from_config(&cfg, &paths(), None);
+        s.keep_awake = Mode::Claude;
+        s.apply_to(&mut cfg, &paths());
+        assert_eq!((cfg.get("keep_awake"), cfg.get("keep_awake_until")), (Some("claude"), None), "the deadline goes");
+        let mut s = Settings::from_config(&cfg, &paths(), None);
+        s.keep_awake = Mode::Off;
+        s.apply_to(&mut cfg, &paths());
+        assert_eq!(cfg.get("keep_awake"), Some("off"));
     }
 
     #[test]

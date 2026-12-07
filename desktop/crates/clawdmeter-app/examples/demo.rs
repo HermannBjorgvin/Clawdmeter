@@ -5,13 +5,13 @@
 //!
 //! ```text
 //! HOME=/tmp/cm XDG_CACHE_HOME=/tmp/cm/.cache \
-//!   cargo run -p clawdmeter-app --example demo -- [--page PAGE] [--status connected|off]
+//!   cargo run -p clawdmeter-app --example demo -- [--page PAGE] [--status connected|searching|off]
 //!   [--board none|fresh|current|old] [--env ENV] [--setup welcome|board|flash|pair|hooks|done] [--hooks-preview]
 //!   [--flash-to identify|firmware|flash|done] [--shop] [--accounts retrying] [--refresh wait|checking]
 //!   [--app-update download|downloading|ready|failed|none|linux|linux-menu]
 //!   [--advanced] [--session idle|week] [--buttons custom] [--edit primary|secondary|pwr] [--record]
 //!   [--firmware-skipped] [--codex week|5h|listed] [--resets N] [--fable PCT] [--week PCT]
-//!   [--width PX] [--height PX]
+//!   [--account-menu] [--width PX] [--height PX]
 //! ```
 //!
 //! `--codex` adds a Codex account (`~/.codex` with an `auth.json`, found as
@@ -33,6 +33,9 @@
 //! `--firmware-skipped` skips the fake firmware release, as the Overview's
 //! "Skip this update" does: no nudge on the Overview and no Flash badge,
 //! while the Device page still offers it.
+//!
+//! `--account-menu` opens the Overview's drop-down that picks the account
+//! the device shows (it needs two or more accounts, e.g. `--codex week`).
 //!
 //! `--accounts retrying` adds a second account that is being rate-limited;
 //! `--refresh` shows the Overview's refresh button waiting out the
@@ -145,7 +148,7 @@ struct FakeUsage {
     week_pct: Option<u32>,
 }
 
-fn fake_status(paths: &Paths, retrying: bool, refresh: Option<String>, usage: FakeUsage) {
+fn fake_status(paths: &Paths, searching: bool, retrying: bool, refresh: Option<String>, usage: FakeUsage) {
     let FakeUsage { session, codex, resets, fable, week_pct } = usage;
     // `idle`: session not started; `week`: no 5-hour limit (verified Ultra).
     let idle = session.as_deref() == Some("idle");
@@ -221,6 +224,16 @@ fn fake_status(paths: &Paths, retrying: bool, refresh: Option<String>, usage: Fa
                 ..snap
             };
         }
+        if searching {
+            snap = StatusSnapshot {
+                link: "searching".into(),
+                device_key: None,
+                device_name: None,
+                last_write_at: None,
+                tray: "Searching".into(),
+                ..snap
+            };
+        }
         let _ = ipc::write_status(&paths, &snap);
         std::thread::sleep(Duration::from_secs(2));
     });
@@ -254,6 +267,7 @@ fn main() {
     if arg(&args, "--status").as_deref() != Some("off") {
         fake_status(
             &paths,
+            arg(&args, "--status").as_deref() == Some("searching"),
             arg(&args, "--accounts").as_deref() == Some("retrying"),
             arg(&args, "--refresh"),
             FakeUsage {
@@ -299,6 +313,7 @@ fn main() {
     let app_update = arg(&args, "--app-update");
     let height = arg(&args, "--height").and_then(|h| h.parse::<f32>().ok());
     let width = arg(&args, "--width").and_then(|w| w.parse::<f32>().ok());
+    let account_menu = args.iter().any(|a| a == "--account-menu");
 
     clawdmeter_app::ui::open_with_size(width, height, move |window, cx| {
         let p = paths.clone();
@@ -307,7 +322,10 @@ fn main() {
         let overview = cx.new(|cx| OverviewView::new(p.clone(), cx));
         let settings = cx.new(|cx| SettingsView::with_usb(p.clone(), Page::Device, false, cx));
         let flasher = cx.new(|cx| FlasherView::with_hardware(p.clone(), Some(manifest), hw, cx));
-        let app = AppView::build(p, page, overview, settings.clone(), flasher.clone(), window, cx);
+        let app = AppView::build(p, page, overview.clone(), settings.clone(), flasher.clone(), window, cx);
+        if account_menu {
+            overview.update(cx, |o, _| o.set_account_menu_open(true));
+        }
         // `--app-update` offers the fake release as an app update too, with
         // made-up notes and the download in the given state (`none`: an
         // install with no package to download).
