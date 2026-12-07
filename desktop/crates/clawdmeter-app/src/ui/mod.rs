@@ -113,6 +113,7 @@ const ASSETS: &[(&str, &[u8])] = bundled![
         "copy",
         "chevron-right",
         "chevron-down",
+        "chevron-up",
         "check",
         "mic",
         "keyboard",

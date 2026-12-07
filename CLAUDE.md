@@ -112,7 +112,10 @@ The app writes one complete JSON object per write to RX
   and media keys as bit fields, `button_action.h`), `lv` (liveliness 1–5), `aa`
   (attention animation seconds: 120, 30, 10, 0 = off; only his animation,
   not the alert), `pm` (pace marker on the usage bars, `pace.h`), `ss`
-  (screensaver quiet minutes, 0 = never), `pk` (face on tap), `th`
+  (screensaver quiet minutes, 0 = never), `pk` (face on tap), `ds` (display
+  sleep: 0 never, 1 through the quiet hours, 2 with the computer; with 1,
+  `qs`/`qe`, the minutes until the quiet hours next begin and end, which the
+  device counts down and never stores, `display_sleep.h`), `th`
   (the palette, 11 hex colours run together, `theme_palette.h`; never any
   other length, or older firmware drops it) and `fc` (the Fable overlay's
   colour, 6 hex digits, `fable.h`). The device keeps them in NVS

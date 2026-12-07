@@ -15,8 +15,8 @@ use std::time::Duration;
 use clawdmeter_core::autostart::{self, LaunchMode};
 use clawdmeter_core::buttons::{KeyChord, LabelStyle, MediaKey, Unmappable, MOD_ALT, MOD_CTRL, MOD_GUI, MOD_SHIFT};
 use clawdmeter_core::config::{
-    parse_rgb, AlertOn, AttentionAnim, Button, ButtonAction, ClockMode, ColorToken, ConfigFile, DeviceTheme, Palette,
-    ScreensaverAfter, LIVELINESS_MAX,
+    parse_rgb, AlertOn, AttentionAnim, Button, ButtonAction, ClockMode, ColorToken, ConfigFile, DeviceTheme,
+    DisplaySleep, Palette, QuietHours, ScreensaverAfter, TimeOfDay, LIVELINESS_MAX,
 };
 use clawdmeter_core::platform::{Appearance, AppearanceWatch};
 use clawdmeter_core::themes::{FollowTheme, FOLLOWING, PRESETS};
@@ -123,6 +123,12 @@ pub struct SettingsView {
     hex_focus: FocusHandle,
     hex_draft: String,
     hex_focused: bool,
+    /// The quiet hours' four number fields, by [`TimeField::index`].
+    time_focus: [FocusHandle; 4],
+    /// The digits typed into the focused one.
+    time_draft: String,
+    /// Which one is focused, as of the last render.
+    time_focused: Option<TimeField>,
     /// The Device page's button whose editor is open under its keycap.
     button_open: Option<Button>,
     /// Its shortcut recorder: the button listening for a key, the focus it
@@ -201,6 +207,9 @@ impl SettingsView {
             hex_focus: cx.focus_handle(),
             hex_draft: String::new(),
             hex_focused: false,
+            time_focus: std::array::from_fn(|_| cx.focus_handle()),
+            time_draft: String::new(),
+            time_focused: None,
             button_open: None,
             recording: None,
             record_focus: cx.focus_handle(),
@@ -761,6 +770,41 @@ impl SettingsView {
             }),
         ));
         let me = cx.entity().downgrade();
+        pane = pane.child(field(
+            t,
+            "Display sleep",
+            "When the panel goes dark on its own while plugged in. A touch or a button lights it for a moment.",
+            segmented(
+                t,
+                "display-sleep",
+                &DisplaySleep::ALL.map(|d| (d, display_sleep_label(d))),
+                &self.settings.display_sleep,
+                true,
+                move |d, _, cx| {
+                    let _ = me.update(cx, |v, cx| {
+                        v.save(|s, _| s.display_sleep = d);
+                        cx.notify();
+                    });
+                },
+            ),
+        ));
+        if self.settings.display_sleep == DisplaySleep::QuietHours {
+            pane = pane
+                .child(field(
+                    t,
+                    "Quiet from",
+                    "The panel goes dark and the chimes silent at this time every day, whatever the computer is doing. \
+                     Type the hour and the minute, or step them with the arrows.",
+                    self.time_field(t, QuietEnd::From, cx),
+                ))
+                .child(field(
+                    t,
+                    "Quiet until",
+                    "When it lights up again. The same time as above means never quiet.",
+                    self.time_field(t, QuietEnd::To, cx),
+                ));
+        }
+        let me = cx.entity().downgrade();
         let pace = self.settings.pace_marker;
         pane = pane.child(field(
             t,
@@ -1073,6 +1117,137 @@ impl SettingsView {
                 cx.notify();
             }))
             .on_key_down(cx.listener(|v, ev: &KeyDownEvent, window, cx| v.hex_key(ev, window, cx)))
+    }
+
+    /// One end of the quiet hours: its hour and its minute, a number field
+    /// each.
+    fn time_field(&self, t: &Theme, end: QuietEnd, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .child(self.number_field(t, TimeField { end, part: TimePart::Hour }, cx))
+            .child(div().text_size(px(13.)).text_color(t.dim).child(":"))
+            .child(self.number_field(t, TimeField { end, part: TimePart::Minute }, cx))
+    }
+
+    /// The hour or the minute of a time: two typed digits, saved once they
+    /// make one, beside arrows that step it (as the Up and Down keys do).
+    fn number_field(&self, t: &Theme, field: TimeField, cx: &mut Context<Self>) -> impl IntoElement {
+        let focused = self.time_focused == Some(field);
+        // Focused, it shows the digits being typed, or its number until
+        // there are some (after a click, or a step).
+        let text = if focused && !self.time_draft.is_empty() {
+            self.time_draft.clone()
+        } else {
+            format!("{:02}", field.get(self.settings.quiet_hours))
+        };
+        let color = if focused { t.text } else { t.dim };
+        let hover = t.hover;
+        let arrow = |up: bool| {
+            let id = format!("{}-{}", field.id(), if up { "up" } else { "down" });
+            let selector = id.clone();
+            div()
+                .id(SharedString::from(id))
+                .debug_selector(move || selector)
+                .flex()
+                .items_center()
+                .justify_center()
+                .w(px(16.))
+                .h(px(14.))
+                .rounded(px(R_S))
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover))
+                .child(icon(if up { "chevron-up" } else { "chevron-down" }, 12., t.dim))
+                .on_click(cx.listener(move |v, _, _, cx| v.step_time(field, up, cx)))
+        };
+        let input = div()
+            .id(field.id())
+            .debug_selector(move || field.id().to_owned())
+            .track_focus(&self.time_focus[field.index()])
+            .flex()
+            .items_center()
+            .w(px(38.))
+            .h(px(28.))
+            .px(px(8.))
+            .rounded(px(R_ITEM))
+            .bg(t.surface)
+            .border_1()
+            .border_color(if focused { t.focus } else { t.line })
+            .cursor_text()
+            .font_family(FONT_MONO)
+            .text_size(px(13.))
+            .text_color(color)
+            .child(text)
+            .when(focused, |d| d.child(div().w(px(1.)).h(px(15.)).bg(t.text)))
+            .on_click(cx.listener(move |v, _, window, cx| {
+                v.time_draft.clear();
+                window.focus(&v.time_focus[field.index()]);
+                cx.notify();
+            }))
+            .on_key_down(cx.listener(move |v, ev: &KeyDownEvent, window, cx| v.time_key(field, ev, window, cx)));
+        div()
+            .flex()
+            .items_center()
+            .gap(px(2.))
+            .child(input)
+            .child(div().flex().flex_col().child(arrow(true)).child(arrow(false)))
+    }
+
+    fn step_time(&mut self, field: TimeField, up: bool, cx: &mut Context<Self>) {
+        self.time_draft.clear();
+        self.save(|s, _| s.quiet_hours = field.stepped(s.quiet_hours, up));
+        cx.notify();
+    }
+
+    /// Save the digits typed into `field`, if they make an hour or a minute.
+    fn commit_time(&mut self, field: TimeField) {
+        let typed = self.time_draft.parse().ok().and_then(|value| field.set(self.settings.quiet_hours, value));
+        if let Some(quiet) = typed.filter(|quiet| *quiet != self.settings.quiet_hours) {
+            self.save(|s, _| s.quiet_hours = quiet);
+        }
+    }
+
+    /// A key in a number field: digits (two are saved at once), Backspace,
+    /// Up and Down to step it, Enter or Tab to leave with what is typed, and
+    /// Escape to leave without it.
+    fn time_key(&mut self, field: TimeField, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let k = &ev.keystroke;
+        let shortcut = k.modifiers.control || k.modifiers.platform || k.modifiers.alt;
+        match k.key.as_str() {
+            "backspace" => {
+                self.time_draft.pop();
+            }
+            "enter" | "tab" => {
+                self.commit_time(field);
+                self.time_draft.clear();
+                window.blur();
+            }
+            "escape" => {
+                self.time_draft.clear();
+                window.blur();
+            }
+            "up" => self.step_time(field, true, cx),
+            "down" => self.step_time(field, false, cx),
+            _ if shortcut => {}
+            key => {
+                let typed = k.key_char.as_deref().unwrap_or(key);
+                let mut chars = typed.chars();
+                if let (Some(c), None) = (chars.next(), chars.next()) {
+                    if c.is_ascii_digit() {
+                        if self.time_draft.len() >= 2 {
+                            self.time_draft.clear(); // a new number after a full one
+                        }
+                        self.time_draft.push(c);
+                    }
+                }
+            }
+        }
+        if self.time_draft.len() == 2 {
+            self.commit_time(field);
+        }
+        cx.stop_propagation();
+        cx.notify();
     }
 
     /// A key in the hex field: hex digits, Backspace, Escape (leave), Enter
@@ -2157,6 +2332,7 @@ fn with_alpha(c: gpui::Rgba, a: f32) -> gpui::Hsla {
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.hex_focused = self.hex_focus.is_focused(window);
+        self.time_focused = TimeField::ALL.into_iter().find(|f| self.time_focus[f.index()].is_focused(window));
         // The recorder stops when it loses focus (e.g. the hex field takes it).
         let record_focused = self.record_focus.is_focused(window);
         if self.recording.is_some() && self.record_focused && !record_focused {
@@ -2481,6 +2657,98 @@ fn screensaver_label(a: ScreensaverAfter) -> &'static str {
     }
 }
 
+fn display_sleep_label(d: DisplaySleep) -> &'static str {
+    match d {
+        DisplaySleep::Off => "Off",
+        DisplaySleep::QuietHours => "Quiet hours",
+        DisplaySleep::WithComputer => "With computer",
+    }
+}
+
+/// How far an arrow moves the minute of a time; the hour moves by one.
+const MINUTE_STEP: u16 = 5;
+
+/// One end of the quiet hours.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum QuietEnd {
+    From,
+    To,
+}
+
+/// One number of a time of day.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TimePart {
+    Hour,
+    Minute,
+}
+
+/// One of the Device page's number fields for the quiet hours.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct TimeField {
+    end: QuietEnd,
+    part: TimePart,
+}
+
+impl TimeField {
+    const ALL: [TimeField; 4] = [
+        TimeField { end: QuietEnd::From, part: TimePart::Hour },
+        TimeField { end: QuietEnd::From, part: TimePart::Minute },
+        TimeField { end: QuietEnd::To, part: TimePart::Hour },
+        TimeField { end: QuietEnd::To, part: TimePart::Minute },
+    ];
+
+    /// Its place in [`TimeField::ALL`].
+    fn index(self) -> usize {
+        self.end as usize * 2 + self.part as usize
+    }
+
+    fn id(self) -> &'static str {
+        match (self.end, self.part) {
+            (QuietEnd::From, TimePart::Hour) => "quiet-from-hour",
+            (QuietEnd::From, TimePart::Minute) => "quiet-from-minute",
+            (QuietEnd::To, TimePart::Hour) => "quiet-to-hour",
+            (QuietEnd::To, TimePart::Minute) => "quiet-to-minute",
+        }
+    }
+
+    /// Its number in `quiet`.
+    fn get(self, quiet: QuietHours) -> u16 {
+        let at = match self.end {
+            QuietEnd::From => quiet.from,
+            QuietEnd::To => quiet.to,
+        };
+        match self.part {
+            TimePart::Hour => at.hour(),
+            TimePart::Minute => at.minute(),
+        }
+    }
+
+    /// `quiet` with its number set to `value`; `None` when that is no hour
+    /// or no minute.
+    fn set(self, mut quiet: QuietHours, value: u16) -> Option<QuietHours> {
+        let at = match self.end {
+            QuietEnd::From => &mut quiet.from,
+            QuietEnd::To => &mut quiet.to,
+        };
+        *at = match self.part {
+            TimePart::Hour => TimeOfDay::new(value, at.minute())?,
+            TimePart::Minute => TimeOfDay::new(at.hour(), value)?,
+        };
+        Some(quiet)
+    }
+
+    /// `quiet` with its number a step up or down, round the end of its
+    /// range: 23 to 0 and back, 55 to 0 and back.
+    fn stepped(self, quiet: QuietHours, up: bool) -> QuietHours {
+        let (range, step) = match self.part {
+            TimePart::Hour => (24, 1),
+            TimePart::Minute => (60, MINUTE_STEP),
+        };
+        let value = (self.get(quiet) + if up { step } else { range - step }) % range;
+        self.set(quiet, value).unwrap_or(quiet)
+    }
+}
+
 fn attention_anim_label(a: AttentionAnim) -> &'static str {
     match a {
         AttentionAnim::Min2 => "2m",
@@ -2633,6 +2901,30 @@ mod tests {
         assert!(config().contains("screensaver = 30m"));
         click(cx, "tap-face");
         assert!(config().contains("tap_face = off"));
+        click(cx, "display-sleep-2"); // With computer
+        assert!(config().contains("display_sleep = computer"));
+        click(cx, "display-sleep-1"); // Quiet hours, which shows their two ends
+        assert!(config().contains("display_sleep = quiet"));
+        click(cx, "quiet-from-hour");
+        cx.simulate_keystrokes("2");
+        assert!(!config().contains("quiet_from"), "one digit waits for a second, or for Enter");
+        cx.simulate_keystrokes("escape");
+        assert!(!config().contains("quiet_from"), "Escape leaves it as it was");
+        click(cx, "quiet-from-hour");
+        cx.simulate_keystrokes("9 enter");
+        assert!(config().contains("quiet_from = 09:00"), "Enter takes a single digit");
+        click(cx, "quiet-from-hour");
+        cx.simulate_keystrokes("2 2 enter");
+        click(cx, "quiet-from-minute");
+        cx.simulate_keystrokes("7 5"); // no minute: not saved
+        cx.simulate_keystrokes("3 0 escape");
+        assert!(config().contains("quiet_from = 22:30"));
+        click(cx, "quiet-to-hour-down"); // 07:00 to 06:00
+        click(cx, "quiet-to-minute-up");
+        assert!(config().contains("quiet_to = 06:05"));
+        click(cx, "quiet-to-minute");
+        cx.simulate_keystrokes("down down up escape"); // 06:00, 06:55, 06:00
+        assert!(config().contains("quiet_to = 06:00"));
 
         view.update(cx, |v, cx| v.show(Page::Settings, false, cx));
         click(cx, "poll-2"); // While working: 5 min
@@ -2641,6 +2933,25 @@ mod tests {
         click(cx, "poll-0"); // Automatic removes the key again.
         assert!(!std::fs::read_to_string(&paths.config_file).unwrap().contains("poll_interval"));
         let _ = std::fs::remove_dir_all(&paths.home);
+    }
+
+    #[test]
+    fn time_fields_set_and_step_one_number() {
+        let at = |h, m| TimeOfDay::new(h, m).unwrap();
+        let night = QuietHours::default(); // 23:00 to 07:00
+        let [from_hour, from_minute, to_hour, to_minute] = TimeField::ALL;
+        assert_eq!(TimeField::ALL.map(TimeField::index), [0, 1, 2, 3]);
+        assert_eq!(TimeField::ALL.map(|f| f.get(night)), [23, 0, 7, 0]);
+
+        assert_eq!(from_minute.set(night, 45), Some(QuietHours { from: at(23, 45), ..night }));
+        assert_eq!(to_hour.set(night, 6), Some(QuietHours { to: at(6, 0), ..night }));
+        assert_eq!(from_hour.set(night, 24), None);
+        assert_eq!(to_minute.set(night, 60), None);
+
+        assert_eq!(from_hour.stepped(night, true).from, at(0, 0), "23 goes round to 0");
+        assert_eq!(from_hour.stepped(night, false).from, at(22, 0));
+        assert_eq!(to_minute.stepped(night, false).to, at(7, 55), "0 goes round to 55, the hour stays");
+        assert_eq!(to_minute.stepped(QuietHours { to: at(7, 58), ..night }, true).to, at(7, 3));
     }
 
     #[test]

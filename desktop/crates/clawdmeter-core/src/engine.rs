@@ -11,9 +11,9 @@ use chrono::{DateTime, TimeZone, Utc};
 use crate::attention::{Alert, AttentionState};
 use crate::backoff::SavedBlock;
 use crate::cadence::{heartbeat_due, AccountClock, Cadence, PollReason, Scheduler};
-use crate::config::{ButtonAction, Palette, Settings};
+use crate::config::{ButtonAction, DisplaySleep, Palette, QuietHours, Settings};
 use crate::events::{Activity, HookEvent, Signal};
-use crate::payload::{clock_fields, Payload};
+use crate::payload::{clock_fields, quiet_countdown, Payload};
 use crate::platform::Appearance;
 use crate::probe::{self, Plan as ProbePlan, Source};
 use crate::rate::{Mood, RateTracker};
@@ -207,6 +207,11 @@ pub struct Engine {
     sent_ss: Option<u8>,
     /// Face on tap as the device last got it (`pk`).
     sent_pk: Option<u8>,
+    /// Display sleep as the device last got it (`ds`).
+    sent_ds: Option<u8>,
+    /// The quiet hours its last `qs`/`qe` counted down to; `None` when it
+    /// got none.
+    sent_quiet: Option<QuietHours>,
     /// The button actions the device last got (`k1`, `k2`, `k3`).
     sent_k: Option<[u32; 3]>,
     /// Last `th` sent.
@@ -275,6 +280,8 @@ impl Engine {
             sent_pm: None,
             sent_ss: None,
             sent_pk: None,
+            sent_ds: None,
+            sent_quiet: None,
             sent_k: None,
             sent_th: None,
             appearance: Appearance::default(),
@@ -303,6 +310,12 @@ impl Engine {
     /// The palette the device gets as `th`, a following theme resolved.
     pub fn colors(&self) -> Palette {
         self.settings.colors(self.appearance)
+    }
+
+    /// The quiet hours the device counts down to (`qs`/`qe`), when display
+    /// sleep goes by them.
+    fn quiet_hours(&self) -> Option<QuietHours> {
+        (self.settings.display_sleep == DisplaySleep::QuietHours).then_some(self.settings.quiet_hours)
     }
 
     /// Apply re-read settings (the config is re-read every few seconds).
@@ -411,6 +424,8 @@ impl Engine {
         self.sent_pm = None;
         self.sent_ss = None;
         self.sent_pk = None;
+        self.sent_ds = None;
+        self.sent_quiet = None;
         self.sent_k = None;
         self.sent_th = None;
         self.sent_tf = None;
@@ -802,6 +817,8 @@ impl Engine {
         let pm = u8::from(self.settings.pace_marker);
         let ss = self.settings.screensaver.minutes();
         let pk = u8::from(self.settings.tap_face);
+        let ds = self.settings.display_sleep.code();
+        let quiet = self.quiet_hours();
         let k = self.settings.buttons.map(ButtonAction::code);
         let th = self.colors();
         let clock = clock_fields(self.settings.clock, utc(now), host.utc_offset_secs, host.prefers_12h);
@@ -811,6 +828,8 @@ impl Engine {
             || self.sent_pm != Some(pm)
             || self.sent_ss != Some(ss)
             || self.sent_pk != Some(pk)
+            || self.sent_ds != Some(ds)
+            || self.sent_quiet != quiet
             || self.sent_k != Some(k)
             || self.sent_th != Some(th)
             || self.sent_tf != Some(tf);
@@ -859,6 +878,11 @@ impl Engine {
             p.pm = Some(pm);
             p.ss = Some(ss);
             p.pk = Some(pk);
+            p.ds = Some(ds);
+            if let Some(quiet) = quiet {
+                let (begins_in, ends_in) = quiet_countdown(quiet, utc(now), host.utc_offset_secs);
+                (p.qs, p.qe) = (Some(begins_in), Some(ends_in));
+            }
             [p.k1, p.k2, p.k3] = k.map(Some);
             p.th = Some(th);
             // The Fable overlay's colour goes with Claude's numbers only; the
@@ -923,6 +947,12 @@ impl Engine {
         }
         if let Some(pk) = w.payload.pk {
             self.sent_pk = Some(pk);
+        }
+        if let Some(ds) = w.payload.ds {
+            self.sent_ds = Some(ds);
+            // `qs`/`qe` count down to the quiet hours without naming them, so
+            // which ones went out is read from the settings they came from.
+            self.sent_quiet = w.payload.qs.and(self.quiet_hours());
         }
         if let (Some(k1), Some(k2), Some(k3)) = (w.payload.k1, w.payload.k2, w.payload.k3) {
             self.sent_k = Some([k1, k2, k3]);
@@ -1059,7 +1089,7 @@ mod tests {
         assert_eq!(w.kind, WriteKind::Poll);
         assert_eq!(
             w.payload.to_json(),
-            r#"{"s":15,"sr":60,"w":10,"wr":1440,"st":"allowed","acct":"pro","ok":true,"lv":3,"aa":120,"pm":0,"ss":10,"pk":1,"k1":1,"k2":2,"k3":6,"th":"0000001f1f1efaf9f5b0aea5d97757788c5dd97757c0392b2a2a28d97757141413","fc":"9775c7"}"#
+            r#"{"s":15,"sr":60,"w":10,"wr":1440,"st":"allowed","acct":"pro","ok":true,"lv":3,"aa":120,"pm":0,"ss":10,"pk":1,"ds":0,"k1":1,"k2":2,"k3":6,"th":"0000001f1f1efaf9f5b0aea5d97757788c5dd97757c0392b2a2a28d97757141413","fc":"9775c7"}"#
         );
         assert!(write(&mut e, T0 + 1).is_none());
     }
@@ -1081,7 +1111,7 @@ mod tests {
         let w = write(&mut e, T0).unwrap();
         assert_eq!(
             w.payload.to_json(),
-            r#"{"s":0,"sr":-1,"w":48,"wr":1440,"st":"allowed","acct":"week","ok":true,"lv":3,"aa":120,"pm":0,"ss":10,"pk":1,"k1":1,"k2":2,"k3":6,"th":"0000001f1f1efaf9f5b0aea5d97757788c5dd97757c0392b2a2a28d97757141413","fc":"9775c7"}"#
+            r#"{"s":0,"sr":-1,"w":48,"wr":1440,"st":"allowed","acct":"week","ok":true,"lv":3,"aa":120,"pm":0,"ss":10,"pk":1,"ds":0,"k1":1,"k2":2,"k3":6,"th":"0000001f1f1efaf9f5b0aea5d97757788c5dd97757c0392b2a2a28d97757141413","fc":"9775c7"}"#
         );
         // An account with the limit still wakes at its session reset.
         e.on_poll_results(T0 + 200, vec![(dir.clone(), Ok(reading(5)))]);
@@ -1100,7 +1130,7 @@ mod tests {
         assert_eq!(hb.kind, WriteKind::Heartbeat);
         assert_eq!(
             hb.payload.to_json(),
-            r#"{"s":15,"sr":55,"w":10,"wr":1435,"st":"allowed","acct":"pro","c":1,"ok":true,"rp":1,"lv":3,"aa":120,"pm":0,"ss":10,"pk":1,"k1":1,"k2":2,"k3":6,"th":"0000001f1f1efaf9f5b0aea5d97757788c5dd97757c0392b2a2a28d97757141413","fc":"9775c7"}"#
+            r#"{"s":15,"sr":55,"w":10,"wr":1435,"st":"allowed","acct":"pro","c":1,"ok":true,"rp":1,"lv":3,"aa":120,"pm":0,"ss":10,"pk":1,"ds":0,"k1":1,"k2":2,"k3":6,"th":"0000001f1f1efaf9f5b0aea5d97757788c5dd97757c0392b2a2a28d97757141413","fc":"9775c7"}"#
         );
         // Three misses: stale, heartbeats stop so the device's freshness lapses.
         for i in 1..=3 {
@@ -1713,6 +1743,38 @@ mod tests {
         e.on_connected();
         let p = write(&mut e, T0 + 5).unwrap().payload;
         assert_eq!((p.ss, p.pk), (Some(2), Some(0)), "resent on a reconnect");
+    }
+
+    #[test]
+    fn display_sleep_goes_out_with_the_data_and_when_it_changes() {
+        // T0 is 08:53:20 UTC, and the test host keeps UTC.
+        let mut e = Engine::new(settings(""));
+        e.on_poll_results(T0, vec![(PathBuf::from("/h/.claude"), Ok(reading(15)))]);
+        let p = write(&mut e, T0).unwrap().payload;
+        assert_eq!((p.ds, p.qs, p.qe), (Some(0), None, None), "off by default, and no quiet hours with it");
+        e.update_settings(settings("display_sleep = computer\n"));
+        let w = write(&mut e, T0 + 2).expect("a new setting is sent right away");
+        assert_eq!((w.kind, w.payload.ds, w.payload.qs, w.payload.qe), (WriteKind::Event, Some(2), None, None));
+        e.update_settings(settings("display_sleep = quiet\n"));
+        let p = write(&mut e, T0 + 4).expect("a new setting is sent right away").payload;
+        assert_eq!((p.ds, p.qs, p.qe), (Some(1), Some(847), Some(1327)), "23:00 and 07:00 from 08:53");
+        assert!(write(&mut e, T0 + 5).is_none(), "the countdown moving on is no news");
+        e.update_settings(settings("display_sleep = quiet\nquiet_to = 08:00\n"));
+        let w = write(&mut e, T0 + 6).expect("new quiet hours are sent right away");
+        assert_eq!((w.kind, w.payload.qs, w.payload.qe), (WriteKind::Event, Some(847), Some(1387)));
+        assert!(write(&mut e, T0 + 7).is_none());
+        e.on_connected();
+        let p = write(&mut e, T0 + 8).unwrap().payload;
+        assert_eq!((p.ds, p.qs, p.qe), (Some(1), Some(847), Some(1387)), "resent on a reconnect");
+    }
+
+    #[test]
+    fn quiet_hours_are_recounted_on_every_heartbeat() {
+        let mut e = Engine::new(settings("display_sleep = quiet\n"));
+        e.on_poll_results(T0, vec![(PathBuf::from("/h/.claude"), Ok(reading(15)))]);
+        assert_eq!(write(&mut e, T0).unwrap().payload.qs, Some(847));
+        let hb = write(&mut e, T0 + 60).unwrap();
+        assert_eq!((hb.kind, hb.payload.qs, hb.payload.qe), (WriteKind::Heartbeat, Some(846), Some(1326)));
     }
 
     #[test]

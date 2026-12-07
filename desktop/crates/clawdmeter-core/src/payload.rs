@@ -3,13 +3,13 @@
 //! Keys match `payload_parse()` in `firmware/src/payload.cpp`, in the order
 //! the old daemons wrote them, plus the Fable weekly % `wf`, the Codex keys
 //! `pv`, `rc`, `rx`, the additive fast-clock fields `a`, `e`, `es`, `n`, `rp`
-//! and the device settings `lv`, `aa`, `pm`, `ss`, `pk`, `k1`–`k3`, `th` and `fc` (old
-//! firmware ignores unknown keys).
+//! and the device settings `lv`, `aa`, `pm`, `ss`, `pk`, `ds`, `qs`, `qe`, `k1`–`k3`,
+//! `th` and `fc` (old firmware ignores unknown keys).
 
 use chrono::{DateTime, Datelike, Months, TimeZone, Utc};
 use serde::Serialize;
 
-use crate::config::{ClockMode, Palette, Rgb};
+use crate::config::{ClockMode, Palette, QuietHours, Rgb, TimeOfDay};
 use crate::usage::{Provider, ResetCredits, SpendPeriod, UsageReading};
 
 /// One device payload. `None` fields are omitted.
@@ -120,6 +120,17 @@ pub struct Payload {
     /// device keeps the last value it got.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pk: Option<u8>,
+    /// When the panel goes dark on its own
+    /// ([`crate::config::DisplaySleep::code`]). The device keeps the last
+    /// value it got.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ds: Option<u8>,
+    /// Minutes until the quiet hours next begin ([`quiet_countdown`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub qs: Option<u16>,
+    /// Minutes until the quiet hours next end.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub qe: Option<u16>,
     /// What the primary button does ([`crate::buttons::ButtonAction::code`]).
     /// The device keeps the last value it got.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -145,7 +156,7 @@ pub struct Payload {
 /// Every key [`Payload`] can emit, in serialization order.
 pub const PAYLOAD_KEYS: &[&str] = &[
     "s", "sr", "w", "wr", "wf", "st", "acct", "pv", "rc", "rx", "tp", "pd", "rd", "t", "tf", "c", "ok", "b", "m", "x",
-    "a", "e", "es", "n", "rp", "lv", "aa", "pm", "ss", "pk", "k1", "k2", "k3", "th", "fc",
+    "a", "e", "es", "n", "rp", "lv", "aa", "pm", "ss", "pk", "ds", "qs", "qe", "k1", "k2", "k3", "th", "fc",
 ];
 
 /// The fast-clock keys added in v0.4 (old firmware ignores them).
@@ -195,6 +206,24 @@ pub fn clock_fields(
         }
     };
     Some(ClockFields { local_epoch: now.timestamp() + utc_offset_secs, hour_format })
+}
+
+/// `qs` and `qe` for `quiet` at `now`: the minutes until the quiet hours next
+/// begin and next end, each 1..=1440. The device has no clock, so it counts
+/// them down and repeats them daily; a moment that is now is a whole day
+/// away, which is how "they began this minute" and "they ended this minute"
+/// are told apart.
+pub fn quiet_countdown(quiet: QuietHours, now: DateTime<Utc>, utc_offset_secs: i64) -> (u16, u16) {
+    const DAY_SECS: u32 = 24 * 3600;
+    let local_secs = (now.timestamp() + utc_offset_secs).rem_euclid(i64::from(DAY_SECS)) as u32;
+    let minutes_until = |at: TimeOfDay| {
+        let secs = (u32::from(at.minutes()) * 60 + DAY_SECS - local_secs) % DAY_SECS;
+        match secs.div_ceil(60) {
+            0 => 1440,
+            m => m as u16,
+        }
+    };
+    (minutes_until(quiet.from), minutes_until(quiet.to))
 }
 
 /// Billing-period fields for a spend-capped account.
@@ -563,6 +592,20 @@ mod tests {
     }
 
     #[test]
+    fn quiet_hours_count_down() {
+        let night = QuietHours::default(); // 23:00 to 07:00
+        let countdown = |now, offset| quiet_countdown(night, at(now), offset);
+        assert_eq!(countdown("2026-10-13T22:00:00Z", 0), (60, 540));
+        assert_eq!(countdown("2026-10-13T22:59:30Z", 0), (1, 481), "a part of a minute counts as one");
+        assert_eq!(countdown("2026-10-13T23:00:00Z", 0), (1440, 480), "begun: the next beginning is tomorrow's");
+        assert_eq!(countdown("2026-10-14T03:00:00Z", 0), (1200, 240));
+        assert_eq!(countdown("2026-10-14T07:00:00Z", 0), (960, 1440), "ended: the next end is tomorrow's");
+        // The host's local time, either side of UTC.
+        assert_eq!(countdown("2026-10-13T21:00:00Z", 3600), (60, 540));
+        assert_eq!(countdown("2026-10-14T01:00:00Z", -3 * 3600), (60, 540));
+    }
+
+    #[test]
     fn clock() {
         let now = at("2026-10-13T12:00:00Z");
         assert_eq!(clock_fields(ClockMode::Off, now, 3600, true), None);
@@ -675,6 +718,9 @@ mod tests {
             pm: Some(1),
             ss: Some(30),
             pk: Some(1),
+            ds: Some(1),
+            qs: Some(1440),
+            qe: Some(1440),
             k1: Some(chord),
             k2: Some(chord),
             k3: Some(chord),
@@ -730,6 +776,9 @@ mod tests {
             pm: Some(1),
             ss: Some(0),
             pk: Some(0),
+            ds: Some(1),
+            qs: Some(60),
+            qe: Some(540),
             k1: Some(1),
             k2: Some(2),
             k3: Some(6),

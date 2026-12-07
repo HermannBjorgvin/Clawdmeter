@@ -198,7 +198,14 @@ is faked behind `FlashHardware`.
   `attention_anim` (`off`/`10s`/`30s`/`2m`, default `2m`, sent as `aa`
   seconds), `pace_marker` (default off, sent as `pm`), `screensaver`
   (`off`/`2m`/`5m`/`10m`/`30m`, default `10m`, sent as `ss` minutes) and
-  `tap_face` (default on, sent as `pk`), both on the Device page, `menu_bar_usage`
+  `tap_face` (default on, sent as `pk`), both on the Device page,
+  `display_sleep` (`off`/`quiet`/`computer`, default off, sent as `ds` 0–2:
+  when the device's panel goes dark on its own) with `quiet_from` and
+  `quiet_to` (`HH:MM`, default `23:00` and `07:00`: the quiet hours, sent
+  with `ds:1` as `qs`/`qe`, the minutes until they next begin and end in
+  the host's local time, `payload::quiet_countdown`, counted afresh on
+  every write; on the Device page each end is an hour and a minute field,
+  typed or stepped with their arrows, the minute by 5), `menu_bar_usage`
   (default off; macOS only: the higher of the session and weekly
   percentages as the status item's title, `tray::menu_bar_title`), `button_primary`
   (default `space`), `button_secondary` (default `shift-tab`) and
@@ -424,7 +431,7 @@ runs or shows (bar the Accounts page's trial note).
   also queues `settings-changed` on `<state>/app-commands`; the tray (it
   takes the queue every 200 ms) forwards it as `Command::ReloadSettings`, so
   a device setting goes out within about a second. `Engine::next_write` sends
-  a changed `lv`/`aa`/`pm`/`ss`/`pk`/`k1`–`k3`/`th`/`fc` or clock format (`tf`, off
+  a changed `lv`/`aa`/`pm`/`ss`/`pk`/`ds`/`k1`–`k3`/`th`/`fc`, new quiet hours or clock format (`tf`, off
   included) at once, unless the numbers are stale (then it waits for the
   next good poll).
   The 5 s re-read stays for hand edits and `--daemon` without a tray.
