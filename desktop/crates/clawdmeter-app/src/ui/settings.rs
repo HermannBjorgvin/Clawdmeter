@@ -16,7 +16,7 @@ use clawdmeter_core::autostart::{self, LaunchMode};
 use clawdmeter_core::buttons::{KeyChord, LabelStyle, MediaKey, Unmappable, MOD_ALT, MOD_CTRL, MOD_GUI, MOD_SHIFT};
 use clawdmeter_core::config::{
     parse_rgb, AlertOn, AttentionAnim, Button, ButtonAction, ClockMode, ColorToken, ConfigFile, DeviceTheme, Palette,
-    Rotation, LIVELINESS_MAX,
+    Rotation, ScreensaverAfter, LIVELINESS_MAX,
 };
 use clawdmeter_core::platform::{Appearance, AppearanceWatch};
 use clawdmeter_core::themes::{FollowTheme, FOLLOWING, PRESETS};
@@ -31,7 +31,7 @@ use super::theme::{Theme, FONT_DISPLAY, FONT_MONO, R_ITEM, R_M, R_S};
 use super::update::UpdateView;
 use super::widgets::{
     button, caption, card, checkbox, field, field_stacked, heading, icon, icon_button, notice, para, pill, segmented,
-    stepped_slider, subheading, toggle, update_pill, ButtonKind, Tone,
+    stepped_slider, subheading, toggle, update_pill, ButtonKind, Dots, Tone,
 };
 use super::{command, live_status, not_running_text, run_blocking, Navigate, REFRESH};
 use crate::boards::{self, BoardInfo};
@@ -143,6 +143,8 @@ pub struct SettingsView {
     /// The Update page's view: a newer app release shows as a pill beside
     /// the Settings heading.
     update: Option<Entity<UpdateView>>,
+    /// The dots after the Device page's "Searching".
+    dots: Entity<Dots>,
 }
 
 impl EventEmitter<Navigate> for SettingsView {}
@@ -210,6 +212,7 @@ impl SettingsView {
             follow_os: false,
             ticks: 0,
             update: None,
+            dots: cx.new(Dots::new),
         };
         v.reload();
         v.show(page, false, cx);
@@ -620,15 +623,18 @@ impl SettingsView {
             (None, false) => None,
         };
         let update = snap.as_ref().and_then(|s| s.update_available().map(str::to_owned));
-        let (link_tone, link): (Tone, SharedString) = match snap.as_ref() {
-            None => (Tone::Plain, "Clawdmeter isn't running".into()),
+        // Looking for the board: "Searching" counts up its dots, as on the
+        // Overview.
+        let (link_tone, link, searching): (Tone, SharedString, bool) = match snap.as_ref() {
+            None => (Tone::Plain, "Clawdmeter isn't running".into(), false),
             Some(s) => match s.link.as_str() {
-                "connected" => (Tone::Ok, "Bluetooth connected".into()),
-                "no_adapter" => (Tone::Bad, "Bluetooth unavailable".into()),
-                "connecting" => (Tone::Accent, "Connecting…".into()),
-                _ => (Tone::Plain, "Looking for Clawdmeter".into()),
+                "connected" => (Tone::Ok, "Bluetooth connected".into(), false),
+                "no_adapter" => (Tone::Bad, "Bluetooth unavailable".into(), false),
+                "connecting" => (Tone::Accent, "Connecting…".into(), false),
+                _ => (Tone::Plain, "Searching".into(), true),
             },
         };
+        let link = div().flex().child(link).when(searching, |d| d.child(self.dots.clone()));
         let usb: SharedString = match (&self.device.port, self.device.probing) {
             (_, true) => "Checking USB…".into(),
             (Some(p), _) => format!("USB: {p}").into(),
@@ -761,6 +767,38 @@ impl SettingsView {
                     });
                 },
             ),
+        ));
+        let me = cx.entity().downgrade();
+        pane = pane.child(field(
+            t,
+            "Screensaver",
+            "How long the device sits quiet before Clawd's face covers the meters. Off keeps the meters up.",
+            segmented(
+                t,
+                "screensaver",
+                &ScreensaverAfter::ALL.map(|a| (a, screensaver_label(a))),
+                &self.settings.screensaver,
+                true,
+                move |a, _, cx| {
+                    let _ = me.update(cx, |v, cx| {
+                        v.save(|s, _| s.screensaver = a);
+                        cx.notify();
+                    });
+                },
+            ),
+        ));
+        let me = cx.entity().downgrade();
+        let tap = self.settings.tap_face;
+        pane = pane.child(field(
+            t,
+            "Face on tap",
+            "Tapping the meters brings Clawd's face up for a few minutes. Off, a tap leaves the meters as they are.",
+            toggle(t, "tap-face", tap, true, move |_, _, cx| {
+                let _ = me.update(cx, |v, cx| {
+                    v.save(|s, _| s.tap_face = !tap);
+                    cx.notify();
+                });
+            }),
         ));
         let me = cx.entity().downgrade();
         let pace = self.settings.pace_marker;
@@ -2476,6 +2514,16 @@ fn liveliness_info(level: u8) -> &'static str {
     }
 }
 
+fn screensaver_label(a: ScreensaverAfter) -> &'static str {
+    match a {
+        ScreensaverAfter::Off => "Off",
+        ScreensaverAfter::Min2 => "2m",
+        ScreensaverAfter::Min5 => "5m",
+        ScreensaverAfter::Min10 => "10m",
+        ScreensaverAfter::Min30 => "30m",
+    }
+}
+
 fn attention_anim_label(a: AttentionAnim) -> &'static str {
     match a {
         AttentionAnim::Min2 => "2m",
@@ -2621,6 +2669,13 @@ mod tests {
         click(cx, "theme-custom");
         let text = config();
         assert!(text.contains("color_bg = 000000") && !text.contains("21222c"), "{text}");
+
+        click(cx, "screensaver-0"); // Off
+        assert!(config().contains("screensaver = off"));
+        click(cx, "screensaver-4"); // 30 min
+        assert!(config().contains("screensaver = 30m"));
+        click(cx, "tap-face");
+        assert!(config().contains("tap_face = off"));
 
         view.update(cx, |v, cx| v.show(Page::Settings, false, cx));
         click(cx, "poll-2"); // While working: 5 min

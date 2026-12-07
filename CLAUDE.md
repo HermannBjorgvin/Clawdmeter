@@ -111,7 +111,8 @@ The app writes one complete JSON object per write to RX
   primary, secondary and PWR buttons do: presets 0–6, keyboard shortcuts
   and media keys as bit fields, `button_action.h`), `lv` (liveliness 1–5), `aa`
   (attention animation seconds: 120, 30, 10, 0 = off; only his animation,
-  not the alert), `pm` (pace marker on the usage bars, `pace.h`), `ro` (display
+  not the alert), `pm` (pace marker on the usage bars, `pace.h`), `ss`
+  (screensaver quiet minutes, 0 = never), `pk` (face on tap), `ro` (display
   rotation: -1 auto via the IMU (the AMOLED 1.32: its BOOT button), 0–3 fixed quarter turns, on boards with
   `has_rotation`; `display_rotation_quadrant()` feeds flush and touch), `th`
   (the palette, 11 hex colours run together, `theme_palette.h`; never any

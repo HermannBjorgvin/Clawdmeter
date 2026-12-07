@@ -29,6 +29,8 @@ void display_hal_init(void) {
     gfx = new Arduino_CO5300(
         bus, GFX_NOT_DEFINED, 0 /* rotation disabled */,
         LCD_WIDTH, LCD_HEIGHT, 0, 0, 0, 0);
+    // display_hal_begin writes MADCTL 0x30, quadrant 3; touch maps through this.
+    rotation_transition_begin(3);
 }
 
 // Arduino_CO5300::begin() already issues SLPOUT, SPI-mode control, pixel
@@ -88,8 +90,6 @@ static void apply_rotation(uint8_t q) {
 // new orientation, then ramp brightness back up over ~125 ms (same feel as
 // the S3 port).
 void display_hal_tick(void) {
-    static bool begun = (rotation_transition_begin(3), true);   // init writes MADCTL 0x30
-    (void)begun;
     rotation_transition_tick(display_rotation_quadrant(), apply_rotation);
 }
 

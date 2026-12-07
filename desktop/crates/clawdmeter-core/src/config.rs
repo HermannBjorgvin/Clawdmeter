@@ -233,6 +233,67 @@ impl AttentionAnim {
     }
 }
 
+/// `screensaver`: how long the device sits quiet before Clawd's face covers
+/// the meters, or never.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ScreensaverAfter {
+    /// Never.
+    Off,
+    /// 2 minutes.
+    Min2,
+    /// 5 minutes.
+    Min5,
+    /// 10 minutes (default).
+    #[default]
+    Min10,
+    /// 30 minutes.
+    Min30,
+}
+
+impl ScreensaverAfter {
+    /// Every option, in the order the Device page shows them.
+    pub const ALL: [ScreensaverAfter; 5] = [
+        ScreensaverAfter::Off,
+        ScreensaverAfter::Min2,
+        ScreensaverAfter::Min5,
+        ScreensaverAfter::Min10,
+        ScreensaverAfter::Min30,
+    ];
+
+    /// Parse a config value; anything unknown (`on` included) is the default.
+    pub fn parse(v: &str) -> Self {
+        match v.trim().to_ascii_lowercase().as_str() {
+            "off" => ScreensaverAfter::Off,
+            "2m" => ScreensaverAfter::Min2,
+            "5m" => ScreensaverAfter::Min5,
+            "30m" => ScreensaverAfter::Min30,
+            _ => ScreensaverAfter::Min10,
+        }
+    }
+
+    /// The config-file spelling, also the Device page's label.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ScreensaverAfter::Off => "off",
+            ScreensaverAfter::Min2 => "2m",
+            ScreensaverAfter::Min5 => "5m",
+            ScreensaverAfter::Min10 => "10m",
+            ScreensaverAfter::Min30 => "30m",
+        }
+    }
+
+    /// The payload's `ss`: minutes, 0 = never.
+    pub fn minutes(self) -> u8 {
+        match self {
+            ScreensaverAfter::Off => 0,
+            ScreensaverAfter::Min2 => 2,
+            ScreensaverAfter::Min5 => 5,
+            ScreensaverAfter::Min10 => 10,
+            ScreensaverAfter::Min30 => 30,
+        }
+    }
+}
+
 /// `rotation`: how a board that rotates its screen
 /// (`BoardCaps::has_rotation`) turns it. Sent as `ro`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -561,12 +622,28 @@ pub struct Settings {
     pub attention_anim: AttentionAnim,
     /// Pace marker on the device's usage bars (`pm`, default off).
     pub pace_marker: bool,
+    /// How long the device sits quiet before Clawd's face covers the meters
+    /// (`ss` minutes, default 10).
+    pub screensaver: ScreensaverAfter,
+    /// A tap on the device's meters brings Clawd's face up (`pk`, default on).
+    pub tap_face: bool,
     /// Screen rotation on boards that rotate (`rotation`, sent as `ro`,
     /// default auto).
     pub rotation: Rotation,
     /// The main meter's percentage beside the macOS menu bar icon
     /// (`menu_bar_usage`, default off).
     pub menu_bar_usage: bool,
+    /// Keep this computer awake with the lid closed, and for how long
+    /// (`keep_awake`: `off`, the default, `1h`, `3h`, `7h`, `claude` or
+    /// `on`): the tray's submenu. [`crate::keep_awake`] has what it holds
+    /// and when it lets go.
+    pub keep_awake: crate::keep_awake::Mode,
+    /// When a timed `keep_awake` ends (`keep_awake_until`, unix seconds),
+    /// saved with the choice so a restart carries on. It means nothing
+    /// under a choice with no timer: one left in the file there (a hand
+    /// edit of `keep_awake` alone) is read as it is, so the next save
+    /// removes it and it can't end a timed choice picked later.
+    pub keep_awake_until: Option<i64>,
     /// What the device's primary, secondary and PWR buttons do, by
     /// [`Button::index`] (`button_primary`, `button_secondary`, `button_pwr`;
     /// sent as `k1`, `k2`, `k3`).
@@ -717,6 +794,7 @@ impl Settings {
         let poll_interval = file_poll.or(env_default).unwrap_or(DEFAULT_POLL_INTERVAL);
         let heartbeat_interval =
             cfg.get("heartbeat_interval").and_then(parse_interval).unwrap_or(DEFAULT_HEARTBEAT_INTERVAL);
+        let keep_awake = cfg.get("keep_awake").map(crate::keep_awake::Mode::parse).unwrap_or_default();
         Settings {
             config_dirs: parse_config_dirs(cfg.get("config_dirs"), paths),
             codex_dirs: {
@@ -754,8 +832,12 @@ impl Settings {
             liveliness: cfg.get("liveliness").map(parse_liveliness).unwrap_or(DEFAULT_LIVELINESS),
             attention_anim: cfg.get("attention_anim").map(AttentionAnim::parse).unwrap_or_default(),
             pace_marker: on_off(cfg.get("pace_marker"), false),
+            screensaver: cfg.get("screensaver").map(ScreensaverAfter::parse).unwrap_or_default(),
+            tap_face: on_off(cfg.get("tap_face"), true),
             rotation: cfg.get("rotation").map(Rotation::parse).unwrap_or_default(),
             menu_bar_usage: on_off(cfg.get("menu_bar_usage"), false),
+            keep_awake,
+            keep_awake_until: cfg.get("keep_awake_until").and_then(|v| v.trim().parse().ok()),
             buttons: Button::ALL.map(|b| {
                 cfg.get(b.config_key()).map_or(b.default_action(), |v| ButtonAction::parse(v, b.default_action()))
             }),
@@ -864,6 +946,7 @@ impl Settings {
             ("alert_chime", "beep", self.alert_chime, current.alert_chime),
             ("desktop_chime", "", self.desktop_chime, current.desktop_chime),
             ("pace_marker", "", self.pace_marker, current.pace_marker),
+            ("tap_face", "", self.tap_face, current.tap_face),
             ("menu_bar_usage", "", self.menu_bar_usage, current.menu_bar_usage),
         ] {
             if now != was {
@@ -872,6 +955,17 @@ impl Settings {
                     cfg.remove(old);
                 }
             }
+        }
+        if current.keep_awake != self.keep_awake {
+            cfg.set("keep_awake", self.keep_awake.as_str());
+        }
+        // The deadline belongs to a timed choice and goes with it: under
+        // any other choice the key is removed, whoever left it there (one
+        // that doesn't parse too).
+        match self.keep_awake_until.filter(|_| self.keep_awake.secs().is_some()) {
+            Some(at) if current.keep_awake_until != Some(at) => cfg.set("keep_awake_until", &at.to_string()),
+            None if cfg.get("keep_awake_until").is_some() => cfg.remove("keep_awake_until"),
+            _ => {}
         }
         if current.clock != self.clock {
             cfg.set("clock", self.clock.as_str());
@@ -908,6 +1002,9 @@ impl Settings {
         }
         if current.attention_anim != self.attention_anim {
             cfg.set("attention_anim", self.attention_anim.as_str());
+        }
+        if current.screensaver != self.screensaver {
+            cfg.set("screensaver", self.screensaver.as_str());
         }
         if current.rotation != self.rotation {
             cfg.set("rotation", &self.rotation.as_config());
@@ -1441,6 +1538,41 @@ mod tests {
     }
 
     #[test]
+    fn screensaver() {
+        assert_eq!(settings("").screensaver, ScreensaverAfter::Min10);
+        assert_eq!(settings("screensaver = off\n").screensaver, ScreensaverAfter::Off);
+        assert_eq!(settings("screensaver = 30M\n").screensaver, ScreensaverAfter::Min30);
+        assert_eq!(settings("screensaver = on\n").screensaver, ScreensaverAfter::Min10);
+        let mins: Vec<u8> = ScreensaverAfter::ALL.iter().map(|a| a.minutes()).collect();
+        assert_eq!(mins, [0, 2, 5, 10, 30]);
+        for a in ScreensaverAfter::ALL {
+            assert_eq!(ScreensaverAfter::parse(a.as_str()), a, "round trip");
+        }
+
+        let mut cfg = ConfigFile::parse("");
+        let mut s = Settings::from_config(&cfg, &paths(), None);
+        s.apply_to(&mut cfg, &paths());
+        assert!(cfg.get("screensaver").is_none(), "the default stays out of the file");
+        s.screensaver = ScreensaverAfter::Min5;
+        s.apply_to(&mut cfg, &paths());
+        assert_eq!(cfg.get("screensaver"), Some("5m"));
+    }
+
+    #[test]
+    fn tap_face() {
+        assert!(settings("").tap_face, "on by default");
+        assert!(!settings("tap_face = off\n").tap_face);
+
+        let mut cfg = ConfigFile::parse("");
+        let mut s = Settings::from_config(&cfg, &paths(), None);
+        s.apply_to(&mut cfg, &paths());
+        assert!(cfg.get("tap_face").is_none(), "the default stays out of the file");
+        s.tap_face = false;
+        s.apply_to(&mut cfg, &paths());
+        assert_eq!(cfg.get("tap_face"), Some("off"));
+    }
+
+    #[test]
     fn rotation() {
         assert_eq!(settings("").rotation, Rotation::Auto, "auto by default");
         assert_eq!(
@@ -1497,6 +1629,61 @@ mod tests {
         s.menu_bar_usage = true;
         s.apply_to(&mut cfg, &paths());
         assert_eq!(cfg.get("menu_bar_usage"), Some("on"));
+    }
+
+    #[test]
+    fn keep_awake() {
+        use crate::keep_awake::Mode;
+        assert_eq!(settings("").keep_awake, Mode::Off, "off by default");
+        assert_eq!(settings("keep_awake = on\n").keep_awake, Mode::Forever, "the checkbox's old value is Forever");
+        assert_eq!(settings("keep_awake = yes\n").keep_awake, Mode::Off, "only a known value holds");
+        assert_eq!(settings("keep_awake = 2h\n").keep_awake, Mode::Off);
+        for (text, mode) in [("1h", Mode::Hour1), ("3H", Mode::Hours3), ("7h", Mode::Hours7), ("Claude", Mode::Claude)]
+        {
+            assert_eq!(settings(&format!("keep_awake = {text}\n")).keep_awake, mode, "{text}");
+        }
+        for mode in Mode::ALL {
+            assert_eq!(Mode::parse(mode.as_str()), mode);
+        }
+
+        // The deadline belongs to a timed choice.
+        let timed = settings("keep_awake = 3h\nkeep_awake_until = 1790000000\n");
+        assert_eq!((timed.keep_awake, timed.keep_awake_until), (Mode::Hours3, Some(1_790_000_000)));
+        assert_eq!(settings("keep_awake = 3h\nkeep_awake_until = soon\n").keep_awake_until, None);
+
+        // A deadline left under a choice with no timer (`3h` edited to `on`
+        // by hand) goes with the next save, whatever is saved, so a later
+        // `3h` doesn't find it past and end at once.
+        for stale in ["keep_awake = on\nkeep_awake_until = 1790000000\n", "keep_awake_until = soon\n"] {
+            let mut cfg = ConfigFile::parse(stale);
+            let mut s = Settings::from_config(&cfg, &paths(), None);
+            s.desktop_chime = !s.desktop_chime;
+            s.apply_to(&mut cfg, &paths());
+            assert_eq!(cfg.get("keep_awake_until"), None, "{stale}");
+        }
+        let stale = settings("keep_awake = on\nkeep_awake_until = 1790000000\n");
+        assert_eq!(
+            stale.keep_awake.wish(stale.keep_awake_until),
+            crate::keep_awake::Wish::Forever,
+            "and means nothing"
+        );
+
+        let mut cfg = ConfigFile::parse("");
+        let mut s = Settings::from_config(&cfg, &paths(), None);
+        s.apply_to(&mut cfg, &paths());
+        assert!(cfg.get("keep_awake").is_none(), "the default stays out of the file");
+        s.keep_awake = Mode::Hours7;
+        s.keep_awake_until = Some(1_790_000_000);
+        s.apply_to(&mut cfg, &paths());
+        assert_eq!((cfg.get("keep_awake"), cfg.get("keep_awake_until")), (Some("7h"), Some("1790000000")));
+        let mut s = Settings::from_config(&cfg, &paths(), None);
+        s.keep_awake = Mode::Claude;
+        s.apply_to(&mut cfg, &paths());
+        assert_eq!((cfg.get("keep_awake"), cfg.get("keep_awake_until")), (Some("claude"), None), "the deadline goes");
+        let mut s = Settings::from_config(&cfg, &paths(), None);
+        s.keep_awake = Mode::Off;
+        s.apply_to(&mut cfg, &paths());
+        assert_eq!(cfg.get("keep_awake"), Some("off"));
     }
 
     #[test]
