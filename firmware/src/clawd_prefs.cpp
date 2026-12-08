@@ -151,7 +151,11 @@ bool rotation_set(int8_t ro) {
     if (!rotation_ok(ro)) {
         // Never clamp to something else: a value meant for another board, or
         // auto on a board without a sensor, leaves the current one alone.
-        Serial.printf("Rotation: %d not supported on this board, keeping %d\n", (int)ro, (int)rotation);
+        // `ro` rides on every payload once the app has a choice: say it once.
+        static int last_refused = -99;
+        if (ro != last_refused)
+            Serial.printf("Rotation: %d not supported on this board, keeping %d\n", (int)ro, (int)rotation);
+        last_refused = ro;
         return false;
     }
     if (ro == rotation) return true;

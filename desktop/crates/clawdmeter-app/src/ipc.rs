@@ -472,7 +472,9 @@ pub fn save_firmware_record(paths: &Paths, rec: &FirmwareRecord) -> io::Result<(
 
 /// The remembered firmware, if any.
 pub fn load_firmware_record(paths: &Paths) -> Option<FirmwareRecord> {
-    serde_json::from_slice(&fs::read(firmware_record_file(paths)).ok()?).ok()
+    let mut rec: FirmwareRecord = serde_json::from_slice(&fs::read(firmware_record_file(paths)).ok()?).ok()?;
+    rec.env = clawdmeter_flash::manifest::current_env(&rec.env).to_owned();
+    Some(rec)
 }
 
 /// `<cache>/latest-release`: tag of the last release the update check saw.

@@ -55,7 +55,10 @@ void touch_hal_read(uint16_t* x, uint16_t* y, bool* pressed) {
     // The two maps the portrait and _landscape images shipped with. This
     // panel's portrait MADCTL (0x88, MY) isn't Adafruit's, so the shared
     // orientation.h map doesn't apply; follow the turn the panel shows.
-    if (rotation_transition_shown() == LCD_ROTATION_LANDSCAPE) {
+    // Unverified on hardware: against portrait, this landscape map mirrors X
+    // relative to the panel's turn 1 ((y, 239 - x)); one of the two shipped
+    // maps is probably mirrored. A tap test decides; then use orient_map_touch.
+    if (rotation_transition_shown() == LCD_TURN_LANDSCAPE) {
         *x = 319 - min(raw_y, static_cast<uint16_t>(319));
         *y = 239 - min(raw_x, static_cast<uint16_t>(239));
     } else {

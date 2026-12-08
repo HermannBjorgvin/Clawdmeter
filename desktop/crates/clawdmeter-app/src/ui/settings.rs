@@ -562,30 +562,34 @@ impl SettingsView {
     /// (`BoardInfo::orientation`): only what that board supports. Auto
     /// follows its motion sensor (or, on the AMOLED 1.32, its BOOT button,
     /// named as such); a fixed choice applies at once, portrait or landscape
-    /// alike, with no restart. Nothing is sent until a choice is made.
+    /// alike, with no restart. Nothing is sent until a choice is made, and
+    /// until then nothing shows as chosen.
     fn rotation_field(&mut self, t: &Theme, b: &'static boards::BoardInfo, cx: &mut Context<Self>) -> impl IntoElement {
         let o = b.orientation;
         let chosen = self.settings.rotation;
         let unsupported = chosen.is_some_and(|r| !o.supports(r));
-        // What the board shows: the choice if it can, else its own default.
-        let shown = chosen.filter(|r| o.supports(*r)).or(o.default_rotation()).unwrap_or(Rotation::Fixed(0));
+        // Only a choice this board takes is current. With none (never set,
+        // or one it can't show) the board keeps what it has, which the app
+        // doesn't know: nothing is highlighted and every option is a click.
+        let current = chosen.filter(|r| o.supports(*r));
         let auto_label = match o.auto {
             AutoSource::Button => "BOOT button",
             _ => "Auto",
         };
-        let mut help = match shown {
-            Rotation::Auto => match o.auto {
+        let mut help = match current {
+            Some(Rotation::Auto) => match o.auto {
                 AutoSource::Button => "Each press of BOOT turns it a quarter turn.".to_owned(),
                 _ => "Turns with the board, using its motion sensor.".to_owned(),
             },
-            Rotation::Fixed(q) => format!("{}. Applies right away.", turn_name(b, q)),
+            Some(Rotation::Fixed(q)) => format!("{}. Applies right away.", turn_name(b, q)),
+            None => "Not set here: the board keeps its own. A choice applies right away.".to_owned(),
         };
         if unsupported {
             help = format!("The saved orientation isn't available on this board. {help}");
         }
-        let fixed_turn = match shown {
-            Rotation::Fixed(q) => Some(q),
-            Rotation::Auto => None,
+        let fixed_turn = match current {
+            Some(Rotation::Fixed(q)) => Some(q),
+            _ => None,
         };
         let choices: Vec<u8> = o.turns_cw().collect();
         let me = cx.entity().downgrade();
@@ -598,11 +602,15 @@ impl SettingsView {
         let control = div().flex().items_center().gap(px(10.));
         // Two fixed orientations and nothing else (the CYDs): name them.
         if o.auto == AutoSource::None && choices.len() == 2 {
-            let names: Vec<(Rotation, String)> =
-                choices.iter().map(|&q| (Rotation::Fixed(q), turn_name(b, q))).collect();
-            let opts: Vec<(Rotation, &str)> = names.iter().map(|(r, n)| (*r, n.as_str())).collect();
+            let names: Vec<(Option<Rotation>, String)> =
+                choices.iter().map(|&q| (Some(Rotation::Fixed(q)), turn_name(b, q))).collect();
+            let opts: Vec<(Option<Rotation>, &str)> = names.iter().map(|(r, n)| (*r, n.as_str())).collect();
             let save = save.clone();
-            let pick = segmented(t, "rotation-pick", &opts, &shown, true, move |r, _, cx| save(r, cx));
+            let pick = segmented(t, "rotation-pick", &opts, &current, true, move |r, _, cx| {
+                if let Some(r) = r {
+                    save(r, cx);
+                }
+            });
             return field(t, "Display orientation", help, control.child(pick));
         }
         let save2 = save.clone();
@@ -623,16 +631,16 @@ impl SettingsView {
         let mut control =
             control.child(div().size(px(30.)).when(fixed_turn.is_some() && choices.len() > 1, |d| d.child(turn)));
         if o.auto != AutoSource::None {
-            let fixed = fixed_turn.is_some();
+            let mode_now = current.map(|r| matches!(r, Rotation::Fixed(_)));
             let first = choices.first().copied().unwrap_or(0);
             let mode = segmented(
                 t,
                 "rotation-mode",
-                &[(false, auto_label), (true, "Fixed")],
-                &fixed,
+                &[(Some(false), auto_label), (Some(true), "Fixed")],
+                &mode_now,
                 true,
                 move |f, _, cx| {
-                    if f != fixed {
+                    if let Some(f) = f.filter(|f| Some(*f) != mode_now) {
                         save(if f { Rotation::Fixed(first) } else { Rotation::Auto }, cx);
                     }
                 },
@@ -2599,6 +2607,18 @@ mod tests {
     use gpui::{Modifiers, TestAppContext, VisualTestContext};
 
     use super::*;
+
+    #[test]
+    fn orientation_names() {
+        let b = |env| boards::board(env).unwrap();
+        assert_eq!(turn_name(b("esp32_2432s028r"), 0), "Portrait");
+        assert_eq!(turn_name(b("esp32_2432s028r"), 1), "Landscape");
+        assert_eq!(turn_name(b("esp32_2432s024c"), 1), "Landscape");
+        let lcd35 = b("waveshare_lcd_35_c");
+        let names: Vec<String> = (0..4).map(|q| turn_name(lcd35, q)).collect();
+        assert_eq!(names, ["Portrait", "Landscape", "Portrait, flipped", "Landscape, flipped"]);
+        assert_eq!(turn_name(b("waveshare_amoled_216"), 3), "Fixed at 270°");
+    }
 
     fn home(tag: &str) -> Paths {
         let root = std::env::temp_dir().join(format!("cm-settings-{tag}-{}", std::process::id()));

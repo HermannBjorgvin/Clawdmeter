@@ -228,6 +228,22 @@ static void test_no_nonsense_sits_still_through_everything_but_taps(void) {
     director_set_liveliness(CLAWD_LIVELINESS_DEFAULT);
 }
 
+// A panel turn (director_relayout) keeps No-nonsense's corner still: no idle
+// acts or lurk trips come back with the rebuilt actors.
+static void test_relayout_keeps_no_nonsense_still(void) {
+    fresh_director();
+    director_set_liveliness(1);
+    run_for(2000);
+    director_relayout();
+    TEST_ASSERT_FALSE_MESSAGE(fake_corner_autonomy(), "relayout turned autonomy back on");
+    run_for(60 * 1000);
+    TEST_ASSERT_TRUE(fake_corner_seated_still());
+    TEST_ASSERT_EQUAL_STRING("home", director_beat_name());
+    director_set_liveliness(CLAWD_LIVELINESS_DEFAULT);
+    director_relayout();
+    TEST_ASSERT_TRUE(fake_corner_autonomy());
+}
+
 // Turning the slider down mid-show ends the show gracefully.
 static void test_no_nonsense_ends_a_running_show(void) {
     fresh_director();
@@ -433,6 +449,7 @@ int main(int, char**) {
     RUN_TEST(test_no_nonsense_sits_still_through_everything_but_taps);
     RUN_TEST(test_no_nonsense_ends_a_running_show);
     RUN_TEST(test_fuzz_one_clawd_at_every_liveliness);
+    RUN_TEST(test_relayout_keeps_no_nonsense_still);
     RUN_TEST(test_boot_dismisses_alert_without_touch);
     RUN_TEST(test_boot_leaves_alert_alone_with_touch);
     RUN_TEST(test_attention_animation_off_with_full_size_sprite);

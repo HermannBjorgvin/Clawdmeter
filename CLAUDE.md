@@ -44,7 +44,7 @@ Nested `CLAUDE.md` files load when you read or edit a file in their folder.
 | `waveshare_amoled_143` | Waveshare ESP32-S3-Touch-AMOLED-1.43 | CO5300/SH8601 466×466 round, two revisions detected at boot, no PWR button |
 | `waveshare_amoled_132` | Waveshare ESP32-S3-Touch-AMOLED-1.32 | CO5300 466×466 round, CST820 touch, BOOT rotates the UI |
 | `waveshare_amoled_175c` | Waveshare ESP32-S3-Touch-AMOLED-1.75C | CO5300 466×466 round, CST9217 touch, AXP2101 |
-| `esp32_2432s024c` | Sunton ESP32-2432S024C | classic ESP32, no PSRAM, ST7789 SPI 240×320, CST820 touch; portrait or landscape live (`ro` 0 / 3) |
+| `esp32_2432s024c` | Sunton ESP32-2432S024C | classic ESP32, no PSRAM, ST7789 SPI 240×320, CST820 touch; portrait or landscape live (`ro` 0 / 1) |
 | `esp32_2432s028r` | Sunton ESP32-2432S028R (CYD) | classic ESP32, no PSRAM, ILI9341 SPI 240×320, resistive XPT2046 touch; portrait or landscape live (`ro` 0 / 1) |
 | `m5sticks3` | M5Stack M5StickS3 | ST7789P3 SPI 135×240, no touch, M5PM1 PMIC, ES8311 chime |
 | `m5stack_fire` | M5Stack FIRE | ESP32 (classic, no S3), ILI9342C SPI 320×240, no touch, 3 buttons, IP5306 |

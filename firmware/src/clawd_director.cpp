@@ -380,7 +380,7 @@ static void reset_actors(bool on) {
     // dismissing tap keep working across the switch.
     beat = attention_on ? B_ATTENTION : B_HOME;
     step = 0;
-    mascot_autonomy(!on && !attention_on);
+    mascot_autonomy(!on && !attention_on && clawd_tuning().idle_acts);
     if (attention_on && attn_anim_running(now_ms())) mascot_attention(true);
 }
 

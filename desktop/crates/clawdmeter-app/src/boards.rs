@@ -472,7 +472,7 @@ pub const BOARDS: [BoardInfo; 31] = [
         summary: "240×320 · capacitive touch · 1 button",
         chip: "ESP32",
         pwr_button: true,
-        orientation: Orientation::fixed(0b1001),
+        orientation: Orientation::fixed(0b0011),
         buttons: &[(Button::Pwr, "BOOT")],
     },
     BoardInfo {
@@ -517,7 +517,9 @@ pub const BOARDS: [BoardInfo; 31] = [
 ];
 
 /// Look up a board by env.
+/// A retired env (a CYD `_landscape` image) finds its board.
 pub fn board(env: &str) -> Option<&'static BoardInfo> {
+    let env = clawdmeter_flash::manifest::current_env(env);
     BOARDS.iter().find(|b| b.env == env)
 }
 
@@ -674,12 +676,15 @@ mod tests {
         assert!(!Orientation::NONE.any());
     }
 
-    /// One image per physical board: no orientation-only envs.
+    /// One image per physical board: no orientation-only envs, and the
+    /// retired ones still find their board.
     #[test]
     fn no_orientation_envs() {
         for b in BOARDS {
             assert!(!b.env.ends_with("_landscape"), "{}", b.env);
         }
+        assert_eq!(board("esp32_2432s028r_landscape").map(|b| b.env), Some("esp32_2432s028r"));
+        assert_eq!(board("esp32_2432s024c_landscape").map(|b| b.env), Some("esp32_2432s024c"));
     }
 
     /// Each button once, named, PWR listed exactly where the firmware reads

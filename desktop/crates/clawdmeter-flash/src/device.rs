@@ -204,6 +204,10 @@ pub fn parse_info_output(text: &str) -> Option<FirmwareInfo> {
             serde_json::from_str::<FirmwareInfo>(&l[start..]).ok()
         })
         .find(|i| !i.env.is_empty())
+        .map(|mut i| {
+            i.env = crate::manifest::current_env(&i.env).to_owned();
+            i
+        })
 }
 
 /// Probe 1: send `info\n` to running firmware and wait for the JSON reply.
@@ -661,6 +665,12 @@ mod tests {
         let v = find_json_with(out, "unpair").unwrap();
         assert_eq!(v["unpair"], true);
         assert!(find_json_with("{\"unpair\":tr", "unpair").is_none(), "partial line ignored");
+    }
+
+    #[test]
+    fn a_retired_landscape_env_reads_as_its_board() {
+        let i = parse_info_output(r#"{"env":"esp32_2432s024c_landscape","ver":"1.9.0"}"#).unwrap();
+        assert_eq!(i.env, "esp32_2432s024c");
     }
 
     #[test]

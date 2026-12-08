@@ -255,6 +255,7 @@ OnScreen fake_on_screen(void) {
 }
 
 bool fake_corner_seated_still(void) { return m_mode == M_SEATED; }
+bool fake_corner_autonomy(void) { return m_autonomy; }
 bool fake_attention_animating(void) { return mascot_in_attention(); }
 
 int fake_clawds(const OnScreen& s) {

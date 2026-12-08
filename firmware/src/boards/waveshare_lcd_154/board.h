@@ -3,7 +3,7 @@
 // Waveshare ESP32-S3-Touch-LCD-1.54 — 1.54" square TFT kit.
 // 240x240 ST7789 (plain 4-wire SPI, not QSPI) + CST816T touch + battery ADC
 // (no PMU — the ETA6098 charger is standalone) + ES8311 codec + speaker.
-// QMI8658 IMU is populated but unused (fixed enclosure orientation).
+// QMI8658 IMU drives Auto orientation (LCD_AUTO_ROTATE, default on).
 //
 // Pin map taken from the BambuHelper project's ws_lcd_154 configuration,
 // which is hardware-tested on this exact kit (display, touch, buttons,

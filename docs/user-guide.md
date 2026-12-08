@@ -286,15 +286,15 @@ Touch follows the picture. On a non-square screen, portrait and landscape
 lay the meters out for that shape. On the LCD 3.5-C, Auto only flips
 between upright and upside down; the fixed sideways turns are new and
 untested on hardware. Until you pick one, the app sends nothing and the
-board keeps the orientation it has. If the board can't show the saved
-choice (after you swap boards, say), it ignores it, shows its own default
-(Auto, or the CYDs' portrait), and the Device page says so.
+board keeps the orientation it has, and the Device page highlights no
+choice. The setting belongs to the app, not the board: after you swap
+boards, the new one takes it if it can, and otherwise ignores it and keeps
+its own orientation, and the Device page says so.
 
 The CYDs used to have separate landscape images (`esp32_2432s028r_landscape`,
 `esp32_2432s024c_landscape`). These no longer exist. After updating a
 landscape CYD, it starts in portrait: pick **Landscape** once on the Device
-page. Without the app, the serial command `rotation 1` (CYD 2.8) or
-`rotation 3` (CYD 2.4) does the same. An older app never sends an
+page. Without the app, the serial command `rotation 1` does the same. An older app never sends an
 orientation, so the board keeps whatever was last set. A web-flasher
 install with **Erase** clears the saved choice.
 

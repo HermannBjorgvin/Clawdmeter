@@ -33,14 +33,15 @@ void display_hal_init(void) {
     }
 }
 
-// Portrait (0) or landscape (3). Adafruit's setRotation sizes its own
-// clipping; the panel uses BGR and needs MY instead of MX in portrait to
-// avoid mirroring, and rotation 3 additionally needs MX and MV. These two
+// Portrait (turn 0) or landscape (turn 1). Adafruit's setRotation sizes its
+// own clipping; the panel uses BGR and needs MY instead of MX in portrait to
+// avoid mirroring, and landscape additionally needs MX and MV. These two
 // MADCTL values are the ones the portrait and _landscape images shipped
 // with; no other orientation is offered (BOARD_ORIENT_TURNS).
-static void apply_rotation(uint8_t r) {
-    display.setRotation(r);
-    uint8_t madctl = r == LCD_ROTATION_LANDSCAPE ? 0xE8 : 0x88;
+static void apply_rotation(uint8_t turn) {
+    const bool landscape = turn == LCD_TURN_LANDSCAPE;
+    display.setRotation(landscape ? LCD_ROTATION_LANDSCAPE : 0);
+    uint8_t madctl = landscape ? 0xE8 : 0x88;
     display.sendCommand(ST77XX_MADCTL, &madctl, 1);
 }
 

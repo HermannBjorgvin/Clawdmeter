@@ -1284,6 +1284,10 @@ void ui_relayout(void) {
     clock_last_min = -1;        // the clock title is written again on the next tick
 
     ui_init();
+    // The new widgets have no size until LVGL lays them out, and show_data
+    // places the pace marker, the Fable strip and the resets pill from
+    // their widths and x: lay out now, as a normal ui_update finds it.
+    lv_obj_update_layout(lv_screen_active());
 
     if (have_last_data) show_data(&last_data, LV_ANIM_OFF);
     apply_title_font();
