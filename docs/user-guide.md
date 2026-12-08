@@ -365,7 +365,7 @@ too:
   down for 2 minutes, lit again when it reconnects. The device doesn't detect
   the computer sleeping: it goes by the link, which drops when the computer
   sleeps, is switched off, turns Bluetooth off or goes out of range. A
-  computer that stays awake keeps the panel lit, even with the app closed.
+  computer that stays awake and connected keeps the panel lit.
 
 Either way a touch or a button lights the panel for 30 seconds. E-paper
 boards keep their picture and ignore the setting.
