@@ -243,6 +243,20 @@ static void check_serial_cmd() {
                 if (cmd_buf[8] == ' ') tap_face_set(atoi(cmd_buf + 9) != 0);
                 Serial.printf("{\"tap_face\":%s}\n", tap_face_get() ? "true" : "false");
             }
+            else if (strcmp(cmd_buf, "display_sleep") == 0 || strncmp(cmd_buf, "display_sleep ", 14) == 0) {
+                // QA: `display_sleep [0-2]` (display_sleep.h; until the app sends its own).
+                if (cmd_buf[13] == ' ') display_sleep_set(display_sleep_mode_clamp(atoi(cmd_buf + 14)));
+                Serial.printf("{\"display_sleep\":%d,\"quiet\":%s}\n", (int)display_sleep_get(),
+                              idle_in_quiet_hours() ? "true" : "false");
+            }
+            else if (strncmp(cmd_buf, "quiet_hours ", 12) == 0) {
+                // QA: `quiet_hours <begin> <end>`, the minutes until they next
+                // begin and end (`qs`/`qe`; until the app sends its own).
+                int begins = 0, ends = 0;
+                sscanf(cmd_buf + 12, "%d %d", &begins, &ends);
+                idle_set_quiet_hours(quiet_hours_clamp(begins, ends));
+                Serial.printf("{\"quiet\":%s}\n", idle_in_quiet_hours() ? "true" : "false");
+            }
             else if (strcmp(cmd_buf, "theme") == 0 || strncmp(cmd_buf, "theme ", 6) == 0) {
                 // QA: `theme [hex]`, the `th` string (theme_palette.h; until the app sends its own).
                 uint32_t p[TH_COUNT];
@@ -568,6 +582,7 @@ void loop() {
     ble_state_t bs = ble_get_state();
     if (bs != last_ble_state) {
         last_ble_state = bs;
+        idle_set_computer_linked(bs == BLE_STATE_CONNECTED);
         ui_update_ble_status(bs, ble_get_device_name(), ble_get_mac_address());
     }
 
@@ -599,16 +614,20 @@ void loop() {
             if (sig.event_fired)
                 Serial.printf("[%lu] hook event '%c' (#%lu)\n", (unsigned long)millis(),
                               sig.event ? sig.event : '?', (unsigned long)sig.event_seq);
+            // Display sleep first: the quiet hours this payload brings also
+            // decide whether its own chimes sound.
+            if (usage.display_sleep >= 0) display_sleep_set((DisplaySleepMode)usage.display_sleep);
+            if (usage.quiet_hours.begins_in_min) idle_set_quiet_hours(usage.quiet_hours);
             // 5-hour session limit refilled → ding so the user knows they can
             // use Claude again (no-op on boards without sound). Gated on the
             // app's opt-in `c` (reset_chime); the `chime` serial cmd ignores it.
-            if (session_reset && usage.chime) {
+            if (session_reset && usage.chime && !idle_in_quiet_hours()) {
                 Serial.println("session reset detected — chime");
                 sound_hal_chime();
             }
             // Claude Code hook fired on the host: the same ding. Not gated on
             // `c`: the app only sets `b` when its alert chime is on.
-            if (usage.beep) {
+            if (usage.beep && !idle_in_quiet_hours()) {
                 Serial.println("attention — chime");
                 sound_hal_chime();
             }
@@ -624,6 +643,7 @@ void loop() {
             // A prompt (or you're back after a gap): you're at the computer,
             // so a dimmed or dark panel wakes before Clawd notices you. A
             // Stop or tool activity doesn't: Claude working alone isn't you.
+            // Display sleep keeps the panel dark through it (display_sleep.h).
             if (sig.event_fired && (sig.event == 'p' || sig.event == 'b'))
                 idle_note_activity();
             if (usage.liveliness > 0) liveliness_set(usage.liveliness);

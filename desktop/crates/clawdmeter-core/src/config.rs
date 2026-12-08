@@ -7,6 +7,7 @@
 //! the file line by line so comments, blank lines, unknown keys and their
 //! order survive a round trip through the GUI.
 
+use std::fmt;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -291,6 +292,114 @@ impl ScreensaverAfter {
             ScreensaverAfter::Min10 => 10,
             ScreensaverAfter::Min30 => 30,
         }
+    }
+}
+
+/// `display_sleep`: when the device's panel goes dark on its own, beyond
+/// its idle timeout on battery.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DisplaySleep {
+    /// Never (default).
+    #[default]
+    Off,
+    /// Through the [`QuietHours`], whatever the computer is doing.
+    QuietHours,
+    /// While the BLE link to the computer is down, as when it is asleep,
+    /// off or out of range. The link is all the device goes by.
+    WithComputer,
+}
+
+impl DisplaySleep {
+    /// Every option, in the order the Device page shows them.
+    pub const ALL: [DisplaySleep; 3] = [DisplaySleep::Off, DisplaySleep::QuietHours, DisplaySleep::WithComputer];
+
+    /// Parse a config value; anything unknown (`on` included) is `Off`.
+    pub fn parse(v: &str) -> Self {
+        match v.trim().to_ascii_lowercase().as_str() {
+            "quiet" => DisplaySleep::QuietHours,
+            "computer" => DisplaySleep::WithComputer,
+            _ => DisplaySleep::Off,
+        }
+    }
+
+    /// The config-file spelling.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            DisplaySleep::Off => "off",
+            DisplaySleep::QuietHours => "quiet",
+            DisplaySleep::WithComputer => "computer",
+        }
+    }
+
+    /// The payload's `ds` (`firmware/src/display_sleep.h`).
+    pub fn code(self) -> u8 {
+        match self {
+            DisplaySleep::Off => 0,
+            DisplaySleep::QuietHours => 1,
+            DisplaySleep::WithComputer => 2,
+        }
+    }
+}
+
+/// A time of day to the minute, 24-hour, spelled `23:00` in the config.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TimeOfDay(u16);
+
+impl TimeOfDay {
+    /// `hour:minute`, or `None` past 23:59.
+    pub const fn new(hour: u16, minute: u16) -> Option<Self> {
+        if hour < 24 && minute < 60 {
+            Some(TimeOfDay(hour * 60 + minute))
+        } else {
+            None
+        }
+    }
+
+    /// Parse `H:MM` or `HH:MM`.
+    pub fn parse(v: &str) -> Option<Self> {
+        let (hour, minute) = v.trim().split_once(':')?;
+        if minute.len() != 2 {
+            return None;
+        }
+        TimeOfDay::new(hour.parse().ok()?, minute.parse().ok()?)
+    }
+
+    /// Minutes after midnight.
+    pub fn minutes(self) -> u16 {
+        self.0
+    }
+
+    /// Its hour, 0..=23.
+    pub fn hour(self) -> u16 {
+        self.0 / 60
+    }
+
+    /// Its minute, 0..=59.
+    pub fn minute(self) -> u16 {
+        self.0 % 60
+    }
+}
+
+impl fmt::Display for TimeOfDay {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{:02}:{:02}", self.hour(), self.minute())
+    }
+}
+
+/// `quiet_from` and `quiet_to`: when [`DisplaySleep::QuietHours`] keeps the
+/// panel dark, every day. They run past midnight when `to` is the earlier
+/// of the two; the same time for both is never.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct QuietHours {
+    /// The first dark minute (default 23:00).
+    pub from: TimeOfDay,
+    /// The first lit minute (default 07:00).
+    pub to: TimeOfDay,
+}
+
+impl Default for QuietHours {
+    fn default() -> Self {
+        QuietHours { from: TimeOfDay(23 * 60), to: TimeOfDay(7 * 60) }
     }
 }
 
@@ -581,6 +690,10 @@ pub struct Settings {
     pub screensaver: ScreensaverAfter,
     /// A tap on the device's meters brings Clawd's face up (`pk`, default on).
     pub tap_face: bool,
+    /// When the device's panel goes dark on its own (`ds`, default off).
+    pub display_sleep: DisplaySleep,
+    /// When [`DisplaySleep::QuietHours`] keeps it dark (`qs`/`qe`).
+    pub quiet_hours: QuietHours,
     /// The main meter's percentage beside the macOS menu bar icon
     /// (`menu_bar_usage`, default off).
     pub menu_bar_usage: bool,
@@ -785,6 +898,14 @@ impl Settings {
             pace_marker: on_off(cfg.get("pace_marker"), false),
             screensaver: cfg.get("screensaver").map(ScreensaverAfter::parse).unwrap_or_default(),
             tap_face: on_off(cfg.get("tap_face"), true),
+            display_sleep: cfg.get("display_sleep").map(DisplaySleep::parse).unwrap_or_default(),
+            quiet_hours: {
+                let default = QuietHours::default();
+                QuietHours {
+                    from: cfg.get("quiet_from").and_then(TimeOfDay::parse).unwrap_or(default.from),
+                    to: cfg.get("quiet_to").and_then(TimeOfDay::parse).unwrap_or(default.to),
+                }
+            },
             menu_bar_usage: on_off(cfg.get("menu_bar_usage"), false),
             keep_awake,
             keep_awake_until: cfg.get("keep_awake_until").and_then(|v| v.trim().parse().ok()),
@@ -955,6 +1076,15 @@ impl Settings {
         }
         if current.screensaver != self.screensaver {
             cfg.set("screensaver", self.screensaver.as_str());
+        }
+        if current.display_sleep != self.display_sleep {
+            cfg.set("display_sleep", self.display_sleep.as_str());
+        }
+        if current.quiet_hours.from != self.quiet_hours.from {
+            cfg.set("quiet_from", &self.quiet_hours.from.to_string());
+        }
+        if current.quiet_hours.to != self.quiet_hours.to {
+            cfg.set("quiet_to", &self.quiet_hours.to.to_string());
         }
         for b in Button::ALL {
             let a = self.buttons[b.index()];
@@ -1503,6 +1633,65 @@ mod tests {
         s.screensaver = ScreensaverAfter::Min5;
         s.apply_to(&mut cfg, &paths());
         assert_eq!(cfg.get("screensaver"), Some("5m"));
+    }
+
+    #[test]
+    fn display_sleep() {
+        assert_eq!(settings("").display_sleep, DisplaySleep::Off);
+        assert_eq!(settings("display_sleep = Quiet\n").display_sleep, DisplaySleep::QuietHours);
+        assert_eq!(settings("display_sleep = computer\n").display_sleep, DisplaySleep::WithComputer);
+        assert_eq!(settings("display_sleep = on\n").display_sleep, DisplaySleep::Off);
+        let codes: Vec<u8> = DisplaySleep::ALL.iter().map(|d| d.code()).collect();
+        assert_eq!(codes, [0, 1, 2]);
+        for d in DisplaySleep::ALL {
+            assert_eq!(DisplaySleep::parse(d.as_str()), d, "round trip");
+        }
+
+        let mut cfg = ConfigFile::parse("");
+        let mut s = Settings::from_config(&cfg, &paths(), None);
+        s.apply_to(&mut cfg, &paths());
+        assert!(cfg.get("display_sleep").is_none(), "the default stays out of the file");
+        s.display_sleep = DisplaySleep::QuietHours;
+        s.apply_to(&mut cfg, &paths());
+        assert_eq!(cfg.get("display_sleep"), Some("quiet"));
+    }
+
+    #[test]
+    fn time_of_day() {
+        let at = |h, m| TimeOfDay::new(h, m).unwrap();
+        assert_eq!(TimeOfDay::parse("23:00"), Some(at(23, 0)));
+        assert_eq!(TimeOfDay::parse(" 7:05 "), Some(at(7, 5)));
+        assert_eq!(TimeOfDay::parse("00:00").map(TimeOfDay::minutes), Some(0));
+        assert_eq!(at(23, 59).minutes(), 1439);
+        for bad in ["", "7", "24:00", "12:60", "7:5", "7:005", "-1:00", "ab:cd", "7.30"] {
+            assert_eq!(TimeOfDay::parse(bad), None, "{bad:?}");
+        }
+        assert_eq!(at(7, 5).to_string(), "07:05");
+        assert_eq!((at(23, 59).hour(), at(23, 59).minute()), (23, 59));
+        assert_eq!(TimeOfDay::parse(&at(23, 30).to_string()), Some(at(23, 30)), "round trip");
+    }
+
+    #[test]
+    fn quiet_hours() {
+        let at = |h, m| TimeOfDay::new(h, m).unwrap();
+        assert_eq!(settings("").quiet_hours, QuietHours { from: at(23, 0), to: at(7, 0) });
+        assert_eq!(
+            settings("quiet_from = 22:30\nquiet_to = 6:15\n").quiet_hours,
+            QuietHours { from: at(22, 30), to: at(6, 15) }
+        );
+        assert_eq!(
+            settings("quiet_from = late\nquiet_to = 08:00\n").quiet_hours,
+            QuietHours { from: at(23, 0), to: at(8, 0) },
+            "an unreadable time is its default"
+        );
+
+        let mut cfg = ConfigFile::parse("");
+        let mut s = Settings::from_config(&cfg, &paths(), None);
+        s.apply_to(&mut cfg, &paths());
+        assert!(cfg.get("quiet_from").is_none() && cfg.get("quiet_to").is_none(), "the defaults stay out of the file");
+        s.quiet_hours.to = at(8, 0);
+        s.apply_to(&mut cfg, &paths());
+        assert_eq!((cfg.get("quiet_from"), cfg.get("quiet_to")), (None, Some("08:00")));
     }
 
     #[test]
