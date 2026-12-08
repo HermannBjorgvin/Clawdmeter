@@ -48,7 +48,6 @@
 
 // ---- Capability flags ----
 #define BOARD_HAS_SECONDARY_BUTTON 1
-#define BOARD_HAS_ROTATION         0    // fixed desk orientation
 #define BOARD_HAS_IMU              0    // MPU6886 populated but unused
 #define BOARD_HAS_BATTERY          1    // via the power chip
 #define BOARD_HAS_IO_EXPANDER      0

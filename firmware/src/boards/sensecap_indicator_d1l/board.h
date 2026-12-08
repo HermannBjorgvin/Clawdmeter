@@ -57,7 +57,6 @@
 
 // Capability flags
 #define BOARD_HAS_SECONDARY_BUTTON 0
-#define BOARD_HAS_ROTATION         0
 #define BOARD_HAS_IMU              0
 #define BOARD_HAS_BATTERY          0
 #define BOARD_HAS_IO_EXPANDER      1

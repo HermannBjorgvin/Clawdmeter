@@ -7,6 +7,9 @@
 // to the director (clawd_director.h); ui only draws the meters.
 
 void ui_init(void);
+// Rebuild the meters, the corner mascot and the performer for a new panel
+// size (display_geometry.h), replaying what they showed. Only between frames.
+void ui_relayout(void);
 void ui_update(const UsageData* data);
 // Pace marker on the Pro/Max usage bars (`pm`, pace.h); redraws the last data.
 void ui_set_pace_marker(bool on);

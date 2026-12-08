@@ -1,5 +1,6 @@
 #pragma once
 #include <stdbool.h>
+#include <stdint.h>
 
 void idle_init(void);
 void idle_tick(void);
@@ -20,3 +21,7 @@ bool idle_consume_wake_press(void);
 // sleeves, etc.). Callers use this to silently drop touch events while the
 // panel is dark.
 bool idle_is_asleep(void);
+// The level idle last gave the panel (the awake level, or a step of a fade).
+// A rotation's blank-and-ramp (rotation_transition.h) returns to this, so it
+// never overrides idle.
+uint8_t idle_panel_brightness(void);

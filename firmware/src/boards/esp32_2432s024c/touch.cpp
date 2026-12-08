@@ -1,5 +1,6 @@
 #include "../../hal/touch_hal.h"
 #include "board.h"
+#include "../../rotation_transition.h"
 
 #include <Arduino.h>
 #include <Wire.h>
@@ -51,12 +52,15 @@ void touch_hal_read(uint16_t* x, uint16_t* y, bool* pressed) {
         (static_cast<uint16_t>(data[2] & 0x0F) << 8) | data[3];
     const uint16_t raw_y =
         (static_cast<uint16_t>(data[4] & 0x0F) << 8) | data[5];
-#ifdef BOARD_LANDSCAPE
-    *x = 319 - min(raw_y, static_cast<uint16_t>(319));
-    *y = 239 - min(raw_x, static_cast<uint16_t>(239));
-#else
-    *x = min(raw_x, static_cast<uint16_t>(239));
-    *y = min(raw_y, static_cast<uint16_t>(319));
-#endif
+    // The two maps the portrait and _landscape images shipped with. This
+    // panel's portrait MADCTL (0x88, MY) isn't Adafruit's, so the shared
+    // orientation.h map doesn't apply; follow the turn the panel shows.
+    if (rotation_transition_shown() == LCD_ROTATION_LANDSCAPE) {
+        *x = 319 - min(raw_y, static_cast<uint16_t>(319));
+        *y = 239 - min(raw_x, static_cast<uint16_t>(239));
+    } else {
+        *x = min(raw_x, static_cast<uint16_t>(239));
+        *y = min(raw_y, static_cast<uint16_t>(319));
+    }
     *pressed = true;
 }

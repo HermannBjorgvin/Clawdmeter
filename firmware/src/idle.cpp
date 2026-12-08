@@ -19,9 +19,14 @@ static uint8_t  fade_from = DISPLAY_DEFAULT_BRIGHTNESS;
 static uint8_t  fade_to   = 0;
 static uint8_t  awake_brightness = DISPLAY_DEFAULT_BRIGHTNESS;  // user-set "full" level (brightness.cpp)
 
+static uint8_t panel_level = DISPLAY_DEFAULT_BRIGHTNESS;   // what idle last set
+
 static void apply_brightness(uint8_t b) {
+    panel_level = b;
     display_hal_set_brightness(b);
 }
+
+uint8_t idle_panel_brightness(void) { return panel_level; }
 
 static void begin_fade(uint8_t to, uint32_t now) {
     fade_from = (to == 0) ? awake_brightness : 0;

@@ -7,7 +7,6 @@ static const BoardCaps caps = {
     .height       = LCD_HEIGHT,
     .round_panel = false,
     .button_count = 0,   // no BOOT/primary key: the GPIO 38 key is the PWR role
-    .has_rotation = (bool)BOARD_HAS_ROTATION,
     .has_battery  = (bool)BOARD_HAS_BATTERY,
     .has_imu      = (bool)BOARD_HAS_IMU,
     .minimal_ui   = false,   // full animated UI

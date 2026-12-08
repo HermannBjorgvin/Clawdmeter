@@ -4,6 +4,7 @@
 #include "splash_geometry.h"
 #include "usage_rate.h"
 #include "hal/board_caps.h"
+#include "display_geometry.h"
 #include <Arduino.h>
 #include <string.h>
 #include <esp_heap_caps.h>
@@ -14,6 +15,7 @@ static uint8_t*       buf = NULL;        // planar RGB565A8, sized for the large
 static lv_image_dsc_t dsc;
 static lv_obj_t*      big_img = NULL;    // lurk + attention Clawd (PSRAM only)
 static uint8_t*       big_buf = NULL;
+static size_t        buf_cap = 0, big_cap = 0;   // bytes held: a relayout reuses them
 static lv_image_dsc_t big_dsc;
 
 static int cell = 3, slot_x = 0, feet_y = 0, screen_w = 480, screen_h = 480;
@@ -228,8 +230,9 @@ static void lurk_start(void) {
 lv_obj_t* mascot_create(lv_obj_t* parent, int sx, int feet, int c) {
     cell = c; slot_x = sx; feet_y = feet;
     const BoardCaps& caps = board_caps();
-    screen_w = caps.width;
-    screen_h = caps.height;
+    const DisplayGeometry g = display_geometry();
+    screen_w = g.width;
+    screen_h = g.height;
     round_panel = caps.round_panel;
     walk_anim = clawd_anim("walking");
     if (!walk_anim) return NULL;
@@ -244,13 +247,13 @@ lv_obj_t* mascot_create(lv_obj_t* parent, int sx, int feet, int c) {
     }
     const size_t bytes = (size_t)(mw * c) * (mh * c) * 3;
 
-    const int mind = caps.width < caps.height ? caps.width : caps.height;
+    const int mind = screen_w < screen_h ? screen_w : screen_h;
     lurk_cell = mind / SPLASH_GRID;
     if (lurk_cell < 1) lurk_cell = 1;
     big_cell = lurk_cell * 3 / 2;
     if (big_cell < 1) big_cell = 1;
-    big_feet_y = caps.height * 7 / 8;
-    big_x0 = (caps.width - walk_anim->w * big_cell) / 2 - walk_anim->ox * big_cell;
+    big_feet_y = screen_h * 7 / 8;
+    big_x0 = (screen_w - walk_anim->w * big_cell) / 2 - walk_anim->ox * big_cell;
     const ClawdAnim* lurk = clawd_anim("lurking");
     if (lurk) lurk_feet_y = ((SPLASH_GRID - CLAWD_ART_H) / 2 + lurk->oy + lurk->h) * lurk_cell;
     size_t big_bytes = 0;
@@ -263,10 +266,21 @@ lv_obj_t* mascot_create(lv_obj_t* parent, int sx, int feet, int c) {
         if (b > big_bytes) big_bytes = b;
     }
 
-    buf = (uint8_t*)heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM);
-    if (!buf) buf = (uint8_t*)heap_caps_malloc(bytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    // A relayout (display_geometry.h) keeps buffers that are big enough, so
+    // turning back and forth never churns the heap (internal RAM on boards
+    // without PSRAM).
+    if (bytes > buf_cap) {
+        heap_caps_free(buf);
+        buf = (uint8_t*)heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM);
+        if (!buf) buf = (uint8_t*)heap_caps_malloc(bytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+        buf_cap = buf ? bytes : 0;
+    }
     if (!buf) return NULL;
-    big_buf = big_bytes ? (uint8_t*)heap_caps_malloc(big_bytes, MALLOC_CAP_SPIRAM) : NULL;
+    if (big_bytes > big_cap) {
+        heap_caps_free(big_buf);
+        big_buf = (uint8_t*)heap_caps_malloc(big_bytes, MALLOC_CAP_SPIRAM);
+        big_cap = big_buf ? big_bytes : 0;
+    }
 
     img = lv_image_create(parent);
     lv_obj_clear_flag(img, LV_OBJ_FLAG_CLICKABLE);
@@ -277,6 +291,19 @@ lv_obj_t* mascot_create(lv_obj_t* parent, int sx, int feet, int c) {
     }
     seat();
     return img;
+}
+
+void mascot_destroy(void) {
+    if (big_img) lv_obj_delete(big_img);
+    if (img) lv_obj_delete(img);
+    img = big_img = NULL;
+    // Back to a seated, attention-free state; mascot_create() seats him.
+    mode = M_SEATED;
+    anim = NULL;
+    attn = false;
+    stay_away = false;
+    hurry = false;
+    act_left = 0;
 }
 
 bool mascot_seated(void)  { return img && mode == M_SEATED; }

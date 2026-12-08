@@ -9,7 +9,8 @@ static const BoardCaps caps = {
     // Zero HID buttons: the one physical button (BOOT) is claimed by the PWR
     // role in power.cpp, so input_hal never reports a press. See board.h.
     .button_count = 0,
-    .has_rotation = (bool)BOARD_HAS_ROTATION,
+    .orient_turns = BOARD_ORIENT_TURNS,   // board.h
+    .orient_auto  = BOARD_ORIENT_AUTO,
     .has_battery  = (bool)BOARD_HAS_BATTERY,
     .has_imu      = (bool)BOARD_HAS_IMU,
     .minimal_ui   = false,   // full animated UI

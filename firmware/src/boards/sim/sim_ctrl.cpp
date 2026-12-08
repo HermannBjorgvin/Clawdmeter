@@ -22,6 +22,7 @@
 #include "sim_platform.h"
 #include "../../hal/board_caps.h"
 #include "../../hal/input_hal.h"
+#include "../../display_geometry.h"
 #include <Arduino.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -114,7 +115,8 @@ static void handle(char* req) {
 
     if (!strcmp(req, "hello")) {
         const BoardCaps& c = board_caps();
-        reply("ok %d %d %d %d %d %d", c.width, c.height, c.round_panel, c.button_count,
+        const DisplayGeometry g = display_geometry();
+        reply("ok %d %d %d %d %d %d", g.width, g.height, c.round_panel, c.button_count,
               c.has_pwr_button, c.minimal_ui);
     } else if (!strcmp(req, "advance")) {
         step_until(millis() + strtoul(arg, NULL, 10));
@@ -126,8 +128,9 @@ static void handle(char* req) {
         uint8_t b;
         uint32_t v;
         const uint16_t* px = sim_display_pixels(&b, &v);
-        const size_t bytes = (size_t)LCD_WIDTH * LCD_HEIGHT * 2;
-        reply("frame %d %d %u %u %zu", LCD_WIDTH, LCD_HEIGHT, b, (unsigned)v, bytes);
+        const DisplayGeometry g = display_geometry();   // the turned size (SIM_TURNS)
+        const size_t bytes = (size_t)g.width * g.height * 2;
+        reply("frame %d %d %u %u %zu", g.width, g.height, b, (unsigned)v, bytes);
         write_all(px, bytes);
     } else if (!strcmp(req, "payload")) {
         sim_ble_push(arg);
@@ -141,8 +144,9 @@ static void handle(char* req) {
     } else if (!strcmp(req, "touch")) {
         int x = 0, y = 0, down = 0;
         sscanf(arg, "%d %d %d", &x, &y, &down);
-        touch_x = (uint16_t)(x < 0 ? 0 : x >= LCD_WIDTH ? LCD_WIDTH - 1 : x);
-        touch_y = (uint16_t)(y < 0 ? 0 : y >= LCD_HEIGHT ? LCD_HEIGHT - 1 : y);
+        const DisplayGeometry g = display_geometry();
+        touch_x = (uint16_t)(x < 0 ? 0 : x >= g.width ? g.width - 1 : x);
+        touch_y = (uint16_t)(y < 0 ? 0 : y >= g.height ? g.height - 1 : y);
         touch_down = down != 0;
         reply("ok");
     } else if (!strcmp(req, "button")) {

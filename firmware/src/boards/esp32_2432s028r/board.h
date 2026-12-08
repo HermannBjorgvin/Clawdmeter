@@ -20,20 +20,14 @@
 #define BOARD_NAME           "ESP32-2432S028R (CYD)"
 
 // ---- Display geometry ----
-// The ILI9341 GRAM is 240x320 portrait; landscape is a controller rotation,
-// not a different panel, so the native size stays 240x320 in both targets.
+// The ILI9341 GRAM is 240x320 portrait (USB/CH340 edge at the bottom). One
+// image covers both orientations: landscape is the driver's setRotation(1)
+// (USB/CH340 edge on the left), chosen from the app (`ro` 1) and applied live,
+// as the separate _landscape image used to be at build time.
 #define LCD_NATIVE_WIDTH     240
 #define LCD_NATIVE_HEIGHT    320
-
-#ifdef BOARD_LANDSCAPE
-#define LCD_WIDTH            320
-#define LCD_HEIGHT           240
-#define LCD_ROTATION         1     // USB/CH340 edge on the left
-#else
-#define LCD_WIDTH            240
-#define LCD_HEIGHT           320
-#define LCD_ROTATION         0     // USB/CH340 edge at the bottom
-#endif
+#define LCD_WIDTH            LCD_NATIVE_WIDTH    // upright (BoardCaps)
+#define LCD_HEIGHT           LCD_NATIVE_HEIGHT
 
 // ---- Display SPI (ILI9341, 4-wire) — the ESP32's native HSPI pins ----
 #define LCD_SCLK             14
@@ -65,18 +59,14 @@
 #define TP_RAW_Y_MIN         240
 #define TP_RAW_Y_MAX         3800
 
-// Touch-to-panel axis alignment. The XPT2046's X axis runs along the panel's
-// *short* edge, so portrait needs no swap and landscape does. Flip these if
-// your unit reads mirrored (see the QA notes in touch.cpp).
-#ifdef BOARD_LANDSCAPE
-#define TP_SWAP_XY           1
-#define TP_INVERT_X          0
-#define TP_INVERT_Y          1
-#else
+// Touch-to-panel axis alignment in the native portrait frame. The XPT2046's
+// X axis runs along the panel's short edge, so portrait needs no swap; the
+// landscape turn is mapped from there (orientation.h, test_orientation checks
+// it against the old landscape image's SWAP 1 / INVERT_Y 1). Flip these if
+// your unit reads mirrored in portrait (see the QA notes in touch.cpp).
 #define TP_SWAP_XY           0
 #define TP_INVERT_X          0
 #define TP_INVERT_Y          0
-#endif
 
 // Pressure gate. The XPT2046 reports a touch resistance; anything below this
 // is noise or a release transient rather than a real finger.
@@ -92,7 +82,9 @@
 
 // ---- Capability flags ----
 #define BOARD_HAS_SECONDARY_BUTTON 0
-#define BOARD_HAS_ROTATION         0   // no IMU on this board
+// Orientation (BoardCaps::orient_turns / orient_auto, `ro`): portrait (0) and the landscape the old _landscape image used (1, ILI9341 setRotation); no sensor.
+#define BOARD_ORIENT_TURNS         0x03
+#define BOARD_ORIENT_AUTO          ORIENT_AUTO_NONE
 #define BOARD_HAS_IMU              0
 #define BOARD_HAS_BATTERY          0   // USB-powered only, no battery circuit
 #define BOARD_HAS_IO_EXPANDER      0

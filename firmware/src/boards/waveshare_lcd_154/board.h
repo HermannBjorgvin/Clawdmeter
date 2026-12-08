@@ -86,7 +86,9 @@
 
 // ---- Capability flags ----
 #define BOARD_HAS_SECONDARY_BUTTON 1
-#define BOARD_HAS_ROTATION         LCD_AUTO_ROTATE
+// Orientation (BoardCaps::orient_turns / orient_auto, `ro`): all four turns (ST7789 setRotation); Auto = the QMI8658.
+#define BOARD_ORIENT_TURNS         (LCD_AUTO_ROTATE ? 0x0F : 0)
+#define BOARD_ORIENT_AUTO          (LCD_AUTO_ROTATE ? ORIENT_AUTO_IMU : ORIENT_AUTO_NONE)
 #define BOARD_HAS_IMU              LCD_AUTO_ROTATE  // QMI8658, used for auto-rotation
 #define BOARD_HAS_BATTERY          1
 #define BOARD_HAS_IO_EXPANDER      0

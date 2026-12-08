@@ -54,7 +54,9 @@
 // ---- Capability flags (compile-time; redundant with BoardCaps but lets
 // the linker dead-strip whole functions on boards that don't need them) ----
 #define BOARD_HAS_SECONDARY_BUTTON 1
-#define BOARD_HAS_ROTATION         1
+// Orientation (BoardCaps::orient_turns / orient_auto, `ro`): all four turns (CPU strip remap, display.cpp); Auto = the QMI8658.
+#define BOARD_ORIENT_TURNS         0x0F
+#define BOARD_ORIENT_AUTO          ORIENT_AUTO_IMU
 #define BOARD_HAS_IMU              1
 #define BOARD_HAS_BATTERY          1
 #define BOARD_HAS_IO_EXPANDER      0

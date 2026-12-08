@@ -40,7 +40,6 @@
 
 // ---- Capability flags ----
 #define BOARD_HAS_SECONDARY_BUTTON 0
-#define BOARD_HAS_ROTATION         0   // watch form factor: fixed orientation
 #define BOARD_HAS_IMU              1   // present + initialized, but rotation off
 #define BOARD_HAS_BATTERY          1
 #define BOARD_HAS_IO_EXPANDER      0

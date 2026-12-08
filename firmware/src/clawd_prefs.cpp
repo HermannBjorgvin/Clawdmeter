@@ -9,10 +9,9 @@
 #include "button_action.h"
 #include "hal/board_caps.h"
 #include "hal/imu_hal.h"
+#include "orientation.h"
 #include <Preferences.h>
 #include <Arduino.h>
-
-static void rotation_load(int8_t ro);
 
 // Per ButtonSlot: its NVS key and default (`k1`..`k3`).
 static const char* const BTN_KEYS[BTN_SLOT_COUNT] = { "btn_k1", "btn_k2", "btn_k3" };
@@ -31,7 +30,6 @@ void clawd_prefs_init(void) {
     const bool pace = prefs.getUChar("pace_mark", 0) != 0;
     const int saver = prefs.getUChar("ss_min", CLAWD_SCREENSAVER_DEFAULT_MIN);
     const bool tap = prefs.getUChar("tap_face", 1) != 0;
-    const int8_t ro = prefs.getChar("rotation", ROTATION_AUTO);
     for (int i = 0; i < BTN_SLOT_COUNT; i++)
         btn_actions[i] = button_action_clamp(prefs.getInt(BTN_KEYS[i], BTN_DEFAULTS[i]), BTN_DEFAULTS[i]);
     prefs.end();
@@ -40,7 +38,6 @@ void clawd_prefs_init(void) {
     pace_marker_set(pace);
     director_set_screensaver(clawd_screensaver_clamp(saver));
     director_set_tap_face(tap);
-    rotation_load(ro);
     Serial.printf("Device prefs init: liveliness %d, attention animation %d s, pace marker %s, screensaver %d min, face on tap %s, "
                   "rotation %d, buttons 0x%lx 0x%lx 0x%lx\n",
                   clawd_liveliness(), clawd_attn_anim(), pace ? "on" : "off", clawd_screensaver(), tap ? "on" : "off",
@@ -126,20 +123,38 @@ void tap_face_set(bool on) {
 bool tap_face_get(void) { return clawd_tap_face(); }
 
 // Volatile: the flush and touch paths read it while the serial and payload
-// paths write it. A single byte, so no tearing.
-static volatile int8_t rotation = ROTATION_AUTO;
+// paths write it. A single byte, so no tearing. Set from NVS by
+// rotation_init(), early in setup(), before the panel or LVGL size is fixed.
+static volatile int8_t rotation = 0;
 
-// Anything but 0..3, or a board that can't turn, is auto.
-static int8_t rotation_clamp(int8_t ro) {
-    return board_caps().has_rotation && ro >= 0 && ro <= 3 ? ro : ROTATION_AUTO;
+static bool rotation_ok(int ro) {
+    const BoardCaps& c = board_caps();
+    return orient_supported(c.orient_turns, c.orient_auto, ro);
 }
 
-// Boot: apply the saved value without writing it back.
-static void rotation_load(int8_t ro) { rotation = rotation_clamp(ro); }
+void rotation_init(void) {
+    const BoardCaps& c = board_caps();
+    if (!c.orient_turns) { rotation = 0; return; }
+    Preferences prefs;
+    prefs.begin("clawdmeter", true);
+    const int stored = prefs.isKey("rotation") ? prefs.getChar("rotation", -2) : -2;
+    prefs.end();
+    // Absent (never set, or erased by a full flash) or something this board
+    // can't show (NVS from other firmware): its default. Not written back, so
+    // the app's next explicit `ro` is what gets saved.
+    rotation = (int8_t)orient_resolve(c.orient_turns, c.orient_auto, stored);
+    if (stored != -2 && stored != rotation)
+        Serial.printf("Rotation: saved %d isn't supported here, using %d\n", stored, (int)rotation);
+}
 
-void rotation_set(int8_t ro) {
-    ro = rotation_clamp(ro);
-    if (ro == rotation) return;
+bool rotation_set(int8_t ro) {
+    if (!rotation_ok(ro)) {
+        // Never clamp to something else: a value meant for another board, or
+        // auto on a board without a sensor, leaves the current one alone.
+        Serial.printf("Rotation: %d not supported on this board, keeping %d\n", (int)ro, (int)rotation);
+        return false;
+    }
+    if (ro == rotation) return true;
     rotation = ro;
     Preferences prefs;
     prefs.begin("clawdmeter", false);
@@ -147,6 +162,7 @@ void rotation_set(int8_t ro) {
     prefs.end();
     if (ro == ROTATION_AUTO) Serial.println("Rotation: auto");
     else Serial.printf("Rotation: fixed %d deg\n", ro * 90);
+    return true;
 }
 
 int8_t rotation_get(void) { return rotation; }
@@ -155,6 +171,12 @@ uint8_t display_rotation_quadrant(void) {
     const int8_t ro = rotation;
     return ro == ROTATION_AUTO ? (uint8_t)(imu_hal_rotation_quadrant() & 3)
                                : (uint8_t)(imu_hal_fixed_quadrant((uint8_t)ro) & 3);
+}
+
+uint8_t display_turn_of_quadrant(uint8_t q) {
+    for (uint8_t t = 0; t < 4; t++)
+        if ((imu_hal_fixed_quadrant(t) & 3) == (q & 3)) return t;
+    return q & 3;
 }
 
 // Boards whose quadrant 0 is upright and whose quadrants count clockwise.
