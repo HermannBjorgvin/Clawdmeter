@@ -243,6 +243,19 @@ static void check_serial_cmd() {
                 if (cmd_buf[8] == ' ') tap_face_set(atoi(cmd_buf + 9) != 0);
                 Serial.printf("{\"tap_face\":%s}\n", tap_face_get() ? "true" : "false");
             }
+            else if (strcmp(cmd_buf, "rotation") == 0 || strncmp(cmd_buf, "rotation ", 9) == 0) {
+                // QA: `rotation [auto|0-3]`, the `ro` setting (until the app sends its own).
+                if (cmd_buf[8] == ' ') {
+                    const char* arg = cmd_buf + 9;
+                    char* end = nullptr;
+                    const long v = strtol(arg, &end, 10);
+                    if (strcasecmp(arg, "auto") == 0) rotation_set(ROTATION_AUTO);
+                    else if (end != arg && *end == '\0' && v >= 0 && v <= 3) rotation_set((int8_t)v);
+                    else Serial.println("usage: rotation [auto|0-3]");
+                }
+                Serial.printf("{\"rotation\":%d,\"quadrant\":%u}\n",
+                              (int)rotation_get(), (unsigned)display_rotation_quadrant());
+            }
             else if (strcmp(cmd_buf, "theme") == 0 || strncmp(cmd_buf, "theme ", 6) == 0) {
                 // QA: `theme [hex]`, the `th` string (theme_palette.h; until the app sends its own).
                 uint32_t p[TH_COUNT];
@@ -324,6 +337,7 @@ void setup() {
     ui_update_battery(power_hal_battery_pct(), power_hal_is_charging(), power_hal_is_vbus_in());
     director_init();    // rooms + beats; boots on the meters (home)
     clawd_prefs_init();  // the saved device settings, before the app says otherwise
+    display_hal_tick();  // apply a saved fixed rotation before the first frame
 
     Serial.printf("Dashboard ready (%s, %dx%d) %lu ms after boot, waiting for data on BLE...\n",
         board_caps().name, W, H, (unsigned long)millis());
@@ -615,6 +629,7 @@ void loop() {
             if (usage.pace_marker >= 0) pace_marker_set(usage.pace_marker != 0);
             if (usage.screensaver >= 0) screensaver_set(usage.screensaver);
             if (usage.tap_face >= 0)    tap_face_set(usage.tap_face != 0);
+            if (usage.rotation >= -1)     rotation_set(usage.rotation);
             if (usage.btn_primary >= 0)   button_action_set(BTN_SLOT_PRIMARY, usage.btn_primary);
             if (usage.btn_secondary >= 0) button_action_set(BTN_SLOT_SECONDARY, usage.btn_secondary);
             if (usage.btn_pwr >= 0)       button_action_set(BTN_SLOT_PWR, usage.btn_pwr);

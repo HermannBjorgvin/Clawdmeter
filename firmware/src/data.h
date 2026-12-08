@@ -51,6 +51,7 @@ struct UsageData {
     int8_t   pace_marker;    // `pm` 1 = pace marker on the usage bars, 0 = off; -1 = absent
     int16_t  screensaver;    // `ss` screensaver after this many quiet minutes, 0-60 (0 = never); -1 = absent
     int8_t   tap_face;       // `pk` 1 = a tap on the meters raises the face, 0 = it doesn't; -1 = absent
+    int8_t   rotation;       // `ro` -1 = auto, 0-3 = fixed quarter turns CW; -2 = absent or invalid
     int32_t  btn_primary;    // `k1` PRIMARY button action (button_action.h); -1 = absent
     int32_t  btn_secondary;  // `k2` the same for SECONDARY; -1 = absent
     int32_t  btn_pwr;        // `k3` the same for a PWR short press; -1 = absent

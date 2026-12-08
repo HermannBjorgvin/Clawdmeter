@@ -3,8 +3,8 @@
 //! Keys match `payload_parse()` in `firmware/src/payload.cpp`, in the order
 //! the old daemons wrote them, plus the Fable weekly % `wf`, the Codex keys
 //! `pv`, `rc`, `rx`, the additive fast-clock fields `a`, `e`, `es`, `n`, `rp`
-//! and the device settings `lv`, `aa`, `pm`, `ss`, `pk`, `k1`–`k3`, `th` and `fc` (old
-//! firmware ignores unknown keys).
+//! and the device settings `lv`, `aa`, `pm`, `ss`, `pk`, `k1`–`k3`, `th`, `fc`
+//! and `ro` (old firmware ignores unknown keys).
 
 use chrono::{DateTime, Datelike, Months, TimeZone, Utc};
 use serde::Serialize;
@@ -140,12 +140,17 @@ pub struct Payload {
     /// device keeps the last value it got.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fc: Option<Rgb>,
+    /// Screen rotation on boards that rotate: -1 = auto, 0-3 = fixed quarter
+    /// turns clockwise ([`crate::config::Rotation::code`]). The device keeps
+    /// the last value it got; other boards ignore it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ro: Option<i8>,
 }
 
 /// Every key [`Payload`] can emit, in serialization order.
 pub const PAYLOAD_KEYS: &[&str] = &[
     "s", "sr", "w", "wr", "wf", "st", "acct", "pv", "rc", "rx", "tp", "pd", "rd", "t", "tf", "c", "ok", "b", "m", "x",
-    "a", "e", "es", "n", "rp", "lv", "aa", "pm", "ss", "pk", "k1", "k2", "k3", "th", "fc",
+    "a", "e", "es", "n", "rp", "lv", "aa", "pm", "ss", "pk", "k1", "k2", "k3", "th", "fc", "ro",
 ];
 
 /// The fast-clock keys added in v0.4 (old firmware ignores them).
@@ -679,6 +684,7 @@ mod tests {
             k2: Some(chord),
             k3: Some(chord),
             th: Some(Palette::default()),
+            ro: Some(-1),
             ..Default::default()
         };
         let claude = Payload { wf: Some(999), fc: Some(Palette::default().fable()), ..common.clone() };
@@ -735,6 +741,7 @@ mod tests {
             k3: Some(6),
             th: Some(Palette::default()),
             fc: Some(Palette::default().fable()),
+            ro: Some(-1),
         };
         let v: serde_json::Map<String, serde_json::Value> = serde_json::from_str(&pl.to_json()).unwrap();
         // serde_json's Map is sorted without preserve_order; check membership.
