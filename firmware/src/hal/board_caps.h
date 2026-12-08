@@ -11,8 +11,11 @@
 struct BoardCaps {
     const char* name;        // human-readable, e.g. "Waveshare AMOLED 2.16"
 
-    int16_t width;           // active display width in pixels
-    int16_t height;          // active display height in pixels
+    int16_t width;           // display width in pixels, upright (turn 0)
+    int16_t height;          // display height in pixels, upright (turn 0).
+                             // The size LVGL draws at right now is
+                             // display_geometry() (display_geometry.h): a
+                             // quarter turn on a non-square panel swaps them.
     bool    round_panel;     // the visible panel is a circle inscribed in
                              // width x height (round AMOLEDs); the meters
                              // keep inside it (layout.h)
@@ -20,7 +23,11 @@ struct BoardCaps {
     uint8_t button_count;    // 0 = no primary/secondary: the PWR-role key is the
                              // only button (or there is none); 1 = primary
                              // (BOOT) only; 2 = primary + secondary
-    bool    has_rotation;    // IMU-driven CPU rotation in the flush callback
+    uint8_t orient_turns;    // ORIENT_TURN_BIT(n) for each fixed orientation
+                             // the board can show: n clockwise quarter turns
+                             // from upright (`ro` n). 0 = it never turns.
+    uint8_t orient_auto;     // what turns it on `ro` -1 (OrientAuto): nothing,
+                             // a motion sensor, or a button
     bool    has_battery;     // AXP2101 battery measurement is meaningful
     bool    has_imu;         // QMI8658 (or compatible) is populated
     bool    minimal_ui;      // minimal mode: meters + a still corner Clawd,
@@ -44,5 +51,14 @@ struct BoardCaps {
                              // Set with minimal_ui.
     bool    pwr_button_is_boot; // PWR-role key is labelled BOOT on the board
 };
+
+// The source behind Auto (`ro` -1), shown by the app so it never implies a
+// sensor a board doesn't have.
+enum OrientAuto : uint8_t {
+    ORIENT_AUTO_NONE   = 0,   // no Auto: fixed orientations only
+    ORIENT_AUTO_IMU    = 1,   // the accelerometer follows the board
+    ORIENT_AUTO_BUTTON = 2,   // a button turns it a quarter turn per press
+};
+#define ORIENT_TURN_BIT(n) ((uint8_t)(1u << ((n) & 3)))
 
 const BoardCaps& board_caps(void);

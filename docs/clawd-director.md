@@ -304,6 +304,19 @@ timing only, never new frames: the scene releases to the idle pose and holds
 a beat (anticipation), then the walk-off ramps from 1.5× to 3× over its first
 400 ms (ease-in) instead of starting at full speed.
 
+## Orientation changes (relayout)
+
+A fixed `ro` that changes the panel's shape (an odd turn on a non-square
+panel) resizes LVGL live (`display_geometry_apply_turn`) while the panel is
+dark, then rebuilds every actor at the new size: `ui_relayout()` deletes the
+mascot and performer (`mascot_destroy`, `performer_destroy`, which also
+deletes their animations), cleans the screen, runs `ui_init()` and replays
+the last data, battery, alert and view state; `director_relayout()` then
+rebuilds the face and puts Clawd back to rest (`reset_actors`), so a beat in
+flight is dropped, never half-drawn. One Clawd still holds:
+`test_director`'s fuzz destroys and relayouts at random ticks. A turn that
+keeps the size (180°, or any turn on a square panel) only redraws.
+
 ## Round panels
 
 With `BoardCaps.round_panel` the glass is the circle inscribed in the

@@ -9,7 +9,6 @@ static const BoardCaps caps = {
     // BtnA (front) is the only shared-code button; BtnB plays the PWR role
     // in power.cpp and is not counted here.
     .button_count = (uint8_t)(1 + BOARD_HAS_SECONDARY_BUTTON),
-    .has_rotation = (bool)BOARD_HAS_ROTATION,
     .has_battery  = (bool)BOARD_HAS_BATTERY,
     .has_imu      = (bool)BOARD_HAS_IMU,
     .minimal_ui   = false,   // full animated UI; true for e-ink / slow panels

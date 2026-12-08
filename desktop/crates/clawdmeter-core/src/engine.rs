@@ -11,7 +11,7 @@ use chrono::{DateTime, TimeZone, Utc};
 use crate::attention::{Alert, AttentionState};
 use crate::backoff::SavedBlock;
 use crate::cadence::{heartbeat_due, AccountClock, Cadence, PollReason, Scheduler};
-use crate::config::{ButtonAction, Palette, Settings};
+use crate::config::{ButtonAction, Palette, Rotation, Settings};
 use crate::events::{Activity, HookEvent, Signal};
 use crate::payload::{clock_fields, Payload};
 use crate::platform::Appearance;
@@ -211,6 +211,8 @@ pub struct Engine {
     sent_k: Option<[u32; 3]>,
     /// Last `th` sent.
     sent_th: Option<Palette>,
+    /// The rotation the device last got (`ro`).
+    sent_ro: Option<i8>,
     /// The OS's light/dark mode, which picks System's or Solarized's palette.
     appearance: Appearance,
     /// The clock's hour format the device last got (`tf`; 0 = no clock).
@@ -277,6 +279,7 @@ impl Engine {
             sent_pk: None,
             sent_k: None,
             sent_th: None,
+            sent_ro: None,
             appearance: Appearance::default(),
             sent_tf: None,
             last_event_ts: None,
@@ -413,6 +416,7 @@ impl Engine {
         self.sent_pk = None;
         self.sent_k = None;
         self.sent_th = None;
+        self.sent_ro = None;
         self.sent_tf = None;
         // A fresh poll still waiting for its write goes out as one.
         let resend = !self.fresh_poll;
@@ -804,6 +808,9 @@ impl Engine {
         let pk = u8::from(self.settings.tap_face);
         let k = self.settings.buttons.map(ButtonAction::code);
         let th = self.colors();
+        // Only a chosen orientation goes out: without one the board keeps its
+        // own (a CYD left in landscape stays there).
+        let ro = self.settings.rotation.map(Rotation::code);
         let clock = clock_fields(self.settings.clock, utc(now), host.utc_offset_secs, host.prefers_12h);
         let tf = clock.as_ref().map_or(0, |cf| cf.hour_format);
         let prefs_changed = self.sent_lv != Some(self.settings.liveliness)
@@ -813,6 +820,7 @@ impl Engine {
             || self.sent_pk != Some(pk)
             || self.sent_k != Some(k)
             || self.sent_th != Some(th)
+            || (ro.is_some() && self.sent_ro != ro)
             || self.sent_tf != Some(tf);
 
         let (mut payload, kind) = if self.logged_out || (self.codex_gone && self.active.is_none()) {
@@ -861,6 +869,7 @@ impl Engine {
             p.pk = Some(pk);
             [p.k1, p.k2, p.k3] = k.map(Some);
             p.th = Some(th);
+            p.ro = ro;
             // The Fable overlay's colour goes with Claude's numbers only; the
             // device keeps the last one, and the Codex screen draws no strip.
             if p.pv.is_none() {
@@ -929,6 +938,9 @@ impl Engine {
         }
         if let Some(th) = w.payload.th {
             self.sent_th = Some(th);
+        }
+        if let Some(ro) = w.payload.ro {
+            self.sent_ro = Some(ro);
         }
         // Every data payload carries the clock (no `tf` means it's off).
         if w.kind != WriteKind::NoData {
@@ -1713,6 +1725,22 @@ mod tests {
         e.on_connected();
         let p = write(&mut e, T0 + 5).unwrap().payload;
         assert_eq!((p.ss, p.pk), (Some(2), Some(0)), "resent on a reconnect");
+    }
+
+    #[test]
+    fn rotation_goes_out_only_once_chosen() {
+        let mut e = Engine::new(settings(""));
+        e.on_poll_results(T0, vec![(PathBuf::from("/h/.claude"), Ok(reading(15)))]);
+        assert_eq!(write(&mut e, T0).unwrap().payload.ro, None, "no choice: the board keeps its own");
+        assert!(write(&mut e, T0 + 1).is_none(), "nothing new");
+        e.update_settings(settings("rotation = 2\n"));
+        let w = write(&mut e, T0 + 2).expect("a new choice is sent right away");
+        assert_eq!((w.kind, w.payload.ro), (WriteKind::Event, Some(2)));
+        assert!(write(&mut e, T0 + 3).is_none());
+        e.on_connected();
+        assert_eq!(write(&mut e, T0 + 4).unwrap().payload.ro, Some(2), "resent on a reconnect");
+        e.update_settings(settings("rotation = auto\n"));
+        assert_eq!(write(&mut e, T0 + 5).unwrap().payload.ro, Some(-1));
     }
 
     #[test]

@@ -127,6 +127,12 @@ bool payload_parse(const char* json, UsageData* out, const char** err) {
     }
     JsonVariant pk = doc["pk"];
     d.tap_face = pk.isNull() ? -1 : (int8_t)((pk | 1) ? 1 : 0);
+    JsonVariant ro = doc["ro"];
+    d.rotation = -2;
+    if (ro.is<int>()) {
+        const int v = ro.as<int>();
+        if (v >= -1 && v <= 3) d.rotation = (int8_t)v;
+    }
     d.btn_primary   = button_field(doc["k1"]);
     d.btn_secondary = button_field(doc["k2"]);
     d.btn_pwr       = button_field(doc["k3"]);

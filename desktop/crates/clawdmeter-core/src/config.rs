@@ -294,6 +294,57 @@ impl ScreensaverAfter {
     }
 }
 
+/// `rotation`: how a board that turns its screen shows it. Sent as `ro`, and
+/// only once chosen: with no `rotation` key the app sends nothing and the
+/// board keeps its own saved orientation (or its default).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rotation {
+    /// The board's own sensor (a motion sensor, or the AMOLED 1.32's BOOT
+    /// button) turns it.
+    Auto,
+    /// Fixed at this many quarter turns clockwise from upright, 0-3. A board
+    /// that can't show it ignores it.
+    Fixed(u8),
+}
+
+impl Rotation {
+    /// Parse a config value: `auto` or 0-3; anything else is no choice.
+    pub fn parse(v: &str) -> Option<Self> {
+        let v = v.trim();
+        if v.eq_ignore_ascii_case("auto") {
+            return Some(Rotation::Auto);
+        }
+        match v.parse::<u8>() {
+            Ok(q) if q <= 3 => Some(Rotation::Fixed(q)),
+            _ => None,
+        }
+    }
+
+    /// The config-file spelling.
+    pub fn as_config(self) -> String {
+        match self {
+            Rotation::Auto => "auto".to_owned(),
+            Rotation::Fixed(q) => q.to_string(),
+        }
+    }
+
+    /// The payload's `ro`: -1 = auto, else the quarter turns.
+    pub fn code(self) -> i8 {
+        match self {
+            Rotation::Auto => -1,
+            Rotation::Fixed(q) => (q & 3) as i8,
+        }
+    }
+
+    /// A quarter turn further clockwise (Auto stays Auto).
+    pub fn turned(self) -> Self {
+        match self {
+            Rotation::Auto => Rotation::Auto,
+            Rotation::Fixed(q) => Rotation::Fixed((q + 1) & 3),
+        }
+    }
+}
+
 /// One of the device's UI colours: the eleven the payload's `th` carries, in
 /// its order (`firmware/src/theme_palette.h`), then the Fable overlay's,
 /// which goes out on its own as `fc` so `th` stays the length older firmware
@@ -581,6 +632,10 @@ pub struct Settings {
     pub screensaver: ScreensaverAfter,
     /// A tap on the device's meters brings Clawd's face up (`pk`, default on).
     pub tap_face: bool,
+    /// Screen orientation on boards that turn (`rotation`, sent as `ro`).
+    /// `None` until chosen: then nothing is sent and the board keeps what it
+    /// has.
+    pub rotation: Option<Rotation>,
     /// The main meter's percentage beside the macOS menu bar icon
     /// (`menu_bar_usage`, default off).
     pub menu_bar_usage: bool,
@@ -785,6 +840,7 @@ impl Settings {
             pace_marker: on_off(cfg.get("pace_marker"), false),
             screensaver: cfg.get("screensaver").map(ScreensaverAfter::parse).unwrap_or_default(),
             tap_face: on_off(cfg.get("tap_face"), true),
+            rotation: cfg.get("rotation").and_then(Rotation::parse),
             menu_bar_usage: on_off(cfg.get("menu_bar_usage"), false),
             keep_awake,
             keep_awake_until: cfg.get("keep_awake_until").and_then(|v| v.trim().parse().ok()),
@@ -955,6 +1011,9 @@ impl Settings {
         }
         if current.screensaver != self.screensaver {
             cfg.set("screensaver", self.screensaver.as_str());
+        }
+        if let Some(r) = self.rotation.filter(|r| current.rotation != Some(*r)) {
+            cfg.set("rotation", &r.as_config());
         }
         for b in Button::ALL {
             let a = self.buttons[b.index()];
@@ -1517,6 +1576,31 @@ mod tests {
         s.tap_face = false;
         s.apply_to(&mut cfg, &paths());
         assert_eq!(cfg.get("tap_face"), Some("off"));
+    }
+
+    #[test]
+    fn rotation() {
+        assert_eq!(settings("").rotation, None, "nothing chosen by default: nothing is sent");
+        assert_eq!(settings("rotation = 2\n").rotation, Some(Rotation::Fixed(2)));
+        assert_eq!(settings("rotation = auto\n").rotation, Some(Rotation::Auto));
+        assert_eq!(settings("rotation = AUTO\n").rotation, Some(Rotation::Auto));
+        assert_eq!(settings("rotation = 4\n").rotation, None, "out of range is no choice");
+        assert_eq!(settings("rotation = sideways\n").rotation, None);
+        assert_eq!(Rotation::Auto.code(), -1);
+        assert_eq!(Rotation::Fixed(3).code(), 3);
+        assert_eq!(Rotation::Fixed(3).turned(), Rotation::Fixed(0));
+        assert_eq!(Rotation::Auto.turned(), Rotation::Auto);
+
+        let mut cfg = ConfigFile::parse("");
+        let mut s = Settings::from_config(&cfg, &paths(), None);
+        s.apply_to(&mut cfg, &paths());
+        assert!(cfg.get("rotation").is_none(), "no choice stays out of the file");
+        s.rotation = Some(Rotation::Fixed(1));
+        s.apply_to(&mut cfg, &paths());
+        assert_eq!(cfg.get("rotation"), Some("1"));
+        s.rotation = Some(Rotation::Auto);
+        s.apply_to(&mut cfg, &paths());
+        assert_eq!(cfg.get("rotation"), Some("auto"));
     }
 
     #[test]

@@ -69,7 +69,9 @@
 
 // ---- Capability flags ----
 #define BOARD_HAS_SECONDARY_BUTTON 1
-#define BOARD_HAS_ROTATION         1    // via CO5300 MADCTL (panel-side), no rotation strip needed
+// Orientation (BoardCaps::orient_turns / orient_auto, `ro`): all four turns (CO5300 MADCTL flips, display.cpp); Auto = the QMI8658.
+#define BOARD_ORIENT_TURNS         0x0F
+#define BOARD_ORIENT_AUTO          ORIENT_AUTO_IMU
 #define BOARD_HAS_IMU              1    // QMI8658 drives auto-rotation
 #define BOARD_HAS_BATTERY          1
 #define BOARD_HAS_IO_EXPANDER      0

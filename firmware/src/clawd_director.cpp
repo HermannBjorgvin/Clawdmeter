@@ -366,7 +366,9 @@ void director_on_payload(const UsageData* d, const SignalsUpdate* sig) {
 }
 
 // ─── Minimal mode ────────────────────────────────────────────────────────────
-static void apply_minimal(bool on) {
+// Every actor back to rest: the face down, the performer off stage, the
+// corner Clawd in his seat (or holding an alert that's still up).
+static void reset_actors(bool on) {
     minimal = on;
     react_anim = NULL;                        // a queued corner reaction is moot now
     resume_screensaver = false;
@@ -378,9 +380,24 @@ static void apply_minimal(bool on) {
     // dismissing tap keep working across the switch.
     beat = attention_on ? B_ATTENTION : B_HOME;
     step = 0;
-    mascot_autonomy(!on && !attention_on);
+    mascot_autonomy(!on && !attention_on && clawd_tuning().idle_acts);
     if (attention_on && attn_anim_running(now_ms())) mascot_attention(true);
+}
+
+static void apply_minimal(bool on) {
+    reset_actors(on);
     Serial.printf("director: minimal %s\n", on ? "on" : "off");
+}
+
+// The panel turned to a new size (display_geometry.h). ui_relayout() has
+// rebuilt the meters, the corner mascot and the performer; the face is
+// rebuilt here, and every beat in flight ends the way a minimal-mode switch
+// ends it: one Clawd, in his seat, an alert kept in its beat.
+void director_relayout(void) {
+    face_destroy();
+    face_init();
+    reset_actors(minimal);
+    Serial.println("director: relayout");
 }
 
 // ─── Init ────────────────────────────────────────────────────────────────────

@@ -100,7 +100,6 @@
 
 // ---- Capability flags ----
 #define BOARD_HAS_SECONDARY_BUTTON 0
-#define BOARD_HAS_ROTATION         0
 #define BOARD_HAS_IMU              0
 // Off by default: with no cell fitted the ETA6098 charger holds VBAT near
 // 4.2 V (the ADC divider sits on its output), so a missing battery reads as

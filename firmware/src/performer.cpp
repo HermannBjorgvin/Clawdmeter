@@ -8,6 +8,7 @@
 #include <Arduino.h>
 #include <string.h>
 #include <esp_heap_caps.h>
+#include "display_geometry.h"
 
 // ─── Geometry ────────────────────────────────────────────────────────────────
 // 60-row grid; cell = min(W,H)/60 (8 px on 480, 6 on 368, 4 on 240). It is
@@ -290,8 +291,25 @@ static void scene_start(const ClawdAnim* a, uint32_t hold) {
 }
 
 // ─── Init ────────────────────────────────────────────────────────────────────
+void performer_destroy(void) {
+    if (img) lv_obj_delete(img);
+    img = NULL;
+    heap_caps_free(buf); heap_caps_free(stage_cells); heap_caps_free(drawn_cells);
+    buf = stage_cells = drawn_cells = NULL;
+    shown = false;
+    pst = P_OFF;
+    cur = NULL;
+    in_loop = false;
+    loop_release = false;
+    leg_active = false;
+    cells_any = false;
+    drawn_palette = NULL;
+}
+
 void performer_init(lv_obj_t* parent, int feet_y) {
-    const BoardCaps& c = board_caps();
+    const BoardCaps& caps = board_caps();
+    const DisplayGeometry g = display_geometry();   // the size right now, turned or not
+    struct { int16_t width, height; bool round_panel; } c = { g.width, g.height, caps.round_panel };
     stand_anim = clawd_anim("walking");
     if (!stand_anim) return;
     const SplashGeometry geo = splash_compute_geometry(c.width, c.height, true);

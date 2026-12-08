@@ -132,7 +132,7 @@ static void fuzz(uint32_t seed, uint32_t total_ms, bool has_big) {
         t += gap;
         UsageData d = live_payload();
         SignalsUpdate sig = no_signal();
-        switch (fz_next() % 17) {
+        switch (fz_next() % 18) {
         case 0: case 1:  world.activity = (int)fz_range(0, 3); break;
         case 2:          world.activity = 3; break;
         case 3: case 4:  sig.event_fired = true; sig.event = "psb"[fz_next() % 3]; sig.event_seq = ++es; break;
@@ -156,6 +156,14 @@ static void fuzz(uint32_t seed, uint32_t total_ms, bool has_big) {
             } else {
                 director_set_tap_face(fz_next() % 3 != 0);
             }
+            continue;
+        case 16:
+            // The panel turned portrait <-> landscape mid-beat: ui_relayout()
+            // rebuilds the corner mascot and the performer, then the director.
+            mascot_destroy();
+            performer_destroy();
+            director_relayout();
+            check_one_clawd();
             continue;
         default:         break;                   // a quiet stretch
         }
@@ -218,6 +226,22 @@ static void test_no_nonsense_sits_still_through_everything_but_taps(void) {
     run_for(3000);
     TEST_ASSERT_EQUAL_STRING("peek", director_beat_name());
     director_set_liveliness(CLAWD_LIVELINESS_DEFAULT);
+}
+
+// A panel turn (director_relayout) keeps No-nonsense's corner still: no idle
+// acts or lurk trips come back with the rebuilt actors.
+static void test_relayout_keeps_no_nonsense_still(void) {
+    fresh_director();
+    director_set_liveliness(1);
+    run_for(2000);
+    director_relayout();
+    TEST_ASSERT_FALSE_MESSAGE(fake_corner_autonomy(), "relayout turned autonomy back on");
+    run_for(60 * 1000);
+    TEST_ASSERT_TRUE(fake_corner_seated_still());
+    TEST_ASSERT_EQUAL_STRING("home", director_beat_name());
+    director_set_liveliness(CLAWD_LIVELINESS_DEFAULT);
+    director_relayout();
+    TEST_ASSERT_TRUE(fake_corner_autonomy());
 }
 
 // Turning the slider down mid-show ends the show gracefully.
@@ -425,6 +449,7 @@ int main(int, char**) {
     RUN_TEST(test_no_nonsense_sits_still_through_everything_but_taps);
     RUN_TEST(test_no_nonsense_ends_a_running_show);
     RUN_TEST(test_fuzz_one_clawd_at_every_liveliness);
+    RUN_TEST(test_relayout_keeps_no_nonsense_still);
     RUN_TEST(test_boot_dismisses_alert_without_touch);
     RUN_TEST(test_boot_leaves_alert_alone_with_touch);
     RUN_TEST(test_attention_animation_off_with_full_size_sprite);

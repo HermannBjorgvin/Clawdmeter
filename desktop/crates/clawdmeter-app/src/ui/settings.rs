@@ -16,24 +16,25 @@ use clawdmeter_core::autostart::{self, LaunchMode};
 use clawdmeter_core::buttons::{KeyChord, LabelStyle, MediaKey, Unmappable, MOD_ALT, MOD_CTRL, MOD_GUI, MOD_SHIFT};
 use clawdmeter_core::config::{
     parse_rgb, AlertOn, AttentionAnim, Button, ButtonAction, ClockMode, ColorToken, ConfigFile, DeviceTheme, Palette,
-    ScreensaverAfter, LIVELINESS_MAX,
+    Rotation, ScreensaverAfter, LIVELINESS_MAX,
 };
 use clawdmeter_core::platform::{Appearance, AppearanceWatch};
 use clawdmeter_core::themes::{FollowTheme, FOLLOWING, PRESETS};
 use clawdmeter_core::{Paths, Settings};
 use clawdmeter_flash::device::{self, FirmwareInfo};
 use gpui::{
-    canvas, div, img, point, prelude::*, px, relative, rgb, Bounds, Context, Entity, EventEmitter, FocusHandle,
+    canvas, div, img, point, prelude::*, px, relative, rgb, App, Bounds, Context, Entity, EventEmitter, FocusHandle,
     KeyDownEvent, Modifiers, ModifiersChangedEvent, PathBuilder, PathPromptOptions, Pixels, SharedString, Window,
 };
 
 use super::theme::{Theme, FONT_DISPLAY, FONT_MONO, R_ITEM, R_M, R_S};
 use super::update::UpdateView;
 use super::widgets::{
-    button, caption, card, checkbox, field, field_stacked, heading, icon, notice, para, pill, segmented,
+    button, caption, card, checkbox, field, field_stacked, heading, icon, icon_button, notice, para, pill, segmented,
     stepped_slider, subheading, toggle, update_pill, ButtonKind, Dots, Tone,
 };
 use super::{command, live_status, not_running_text, run_blocking, Navigate, REFRESH};
+use crate::boards::AutoSource;
 use crate::boards::{self, BoardInfo};
 use crate::diff::{line_diff, with_context, DiffLine};
 use crate::errors;
@@ -557,6 +558,100 @@ impl SettingsView {
 
     // ---------------------------------------------------------------- panes
 
+    /// Display orientation, on boards whose firmware turns the picture
+    /// (`BoardInfo::orientation`): only what that board supports. Auto
+    /// follows its motion sensor (or, on the AMOLED 1.32, its BOOT button,
+    /// named as such); a fixed choice applies at once, portrait or landscape
+    /// alike, with no restart. Nothing is sent until a choice is made, and
+    /// until then nothing shows as chosen.
+    fn rotation_field(&mut self, t: &Theme, b: &'static boards::BoardInfo, cx: &mut Context<Self>) -> impl IntoElement {
+        let o = b.orientation;
+        let chosen = self.settings.rotation;
+        let unsupported = chosen.is_some_and(|r| !o.supports(r));
+        // Only a choice this board takes is current. With none (never set,
+        // or one it can't show) the board keeps what it has, which the app
+        // doesn't know: nothing is highlighted and every option is a click.
+        let current = chosen.filter(|r| o.supports(*r));
+        let auto_label = match o.auto {
+            AutoSource::Button => "BOOT button",
+            _ => "Auto",
+        };
+        let mut help = match current {
+            Some(Rotation::Auto) => match o.auto {
+                AutoSource::Button => "Each press of BOOT turns it a quarter turn.".to_owned(),
+                _ => "Turns with the board, using its motion sensor.".to_owned(),
+            },
+            Some(Rotation::Fixed(q)) => format!("{}. Applies right away.", turn_name(b, q)),
+            None => "Not set here: the board keeps its own. A choice applies right away.".to_owned(),
+        };
+        if unsupported {
+            help = "The saved orientation isn't available on this board, so it keeps its own. \
+                    A choice applies right away."
+                .to_owned();
+        }
+        let fixed_turn = match current {
+            Some(Rotation::Fixed(q)) => Some(q),
+            _ => None,
+        };
+        let choices: Vec<u8> = o.turns_cw().collect();
+        let me = cx.entity().downgrade();
+        let save = move |r: Rotation, cx: &mut App| {
+            let _ = me.update(cx, |v, cx| {
+                v.save(|s, _| s.rotation = Some(r));
+                cx.notify();
+            });
+        };
+        let control = div().flex().items_center().gap(px(10.));
+        // Two fixed orientations and nothing else (the CYDs): name them.
+        if o.auto == AutoSource::None && choices.len() == 2 {
+            let names: Vec<(Option<Rotation>, String)> =
+                choices.iter().map(|&q| (Some(Rotation::Fixed(q)), turn_name(b, q))).collect();
+            let opts: Vec<(Option<Rotation>, &str)> = names.iter().map(|(r, n)| (*r, n.as_str())).collect();
+            let save = save.clone();
+            let pick = segmented(t, "rotation-pick", &opts, &current, true, move |r, _, cx| {
+                if let Some(r) = r {
+                    save(r, cx);
+                }
+            });
+            return field(t, "Display orientation", help, control.child(pick));
+        }
+        let save2 = save.clone();
+        let next = fixed_turn.map(|q| o.next_turn(q));
+        let turn = icon_button(
+            t,
+            "rotation-turn",
+            "rotate-cw",
+            "Turn a quarter turn",
+            next.is_some(),
+            false,
+            move |_, _, cx| {
+                if let Some(n) = next {
+                    save2(Rotation::Fixed(n), cx);
+                }
+            },
+        );
+        let mut control =
+            control.child(div().size(px(30.)).when(fixed_turn.is_some() && choices.len() > 1, |d| d.child(turn)));
+        if o.auto != AutoSource::None {
+            let mode_now = current.map(|r| matches!(r, Rotation::Fixed(_)));
+            let first = choices.first().copied().unwrap_or(0);
+            let mode = segmented(
+                t,
+                "rotation-mode",
+                &[(Some(false), auto_label), (Some(true), "Fixed")],
+                &mode_now,
+                true,
+                move |f, _, cx| {
+                    if let Some(f) = f.filter(|f| Some(*f) != mode_now) {
+                        save(if f { Rotation::Fixed(first) } else { Rotation::Auto }, cx);
+                    }
+                },
+            );
+            control = control.child(mode);
+        }
+        field(t, "Display orientation", help, control)
+    }
+
     fn device_pane(&mut self, t: &Theme, cx: &mut Context<Self>) -> gpui::Div {
         let snap = self.snap.clone();
         let rec = ipc::load_firmware_record(&self.paths);
@@ -773,6 +868,9 @@ impl SettingsView {
                 });
             }),
         ));
+        if let Some(b) = board.filter(|b| b.orientation.any()) {
+            pane = pane.child(self.rotation_field(t, b, cx));
+        }
         if let Some(buttons) = self.buttons_field(t, board, cx) {
             pane = pane.child(buttons);
         }
@@ -2490,11 +2588,39 @@ fn attention_anim_label(a: AttentionAnim) -> &'static str {
     }
 }
 
+/// A fixed orientation's name on this board: degrees on a square panel,
+/// else portrait or landscape by the shape it gives, "flipped" for the
+/// second of a kind.
+fn turn_name(b: &boards::BoardInfo, q: u8) -> String {
+    if b.width == b.height {
+        return format!("Fixed at {}°", u32::from(q) * 90);
+    }
+    let portrait = q.is_multiple_of(2) == (b.height > b.width);
+    let name = if portrait { "Portrait" } else { "Landscape" };
+    if q >= 2 && b.orientation.turns & (1 << (q - 2)) != 0 {
+        format!("{name}, flipped")
+    } else {
+        name.to_owned()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use gpui::{Modifiers, TestAppContext, VisualTestContext};
 
     use super::*;
+
+    #[test]
+    fn orientation_names() {
+        let b = |env| boards::board(env).unwrap();
+        assert_eq!(turn_name(b("esp32_2432s028r"), 0), "Portrait");
+        assert_eq!(turn_name(b("esp32_2432s028r"), 1), "Landscape");
+        assert_eq!(turn_name(b("esp32_2432s024c"), 1), "Landscape");
+        let lcd35 = b("waveshare_lcd_35_c");
+        let names: Vec<String> = (0..4).map(|q| turn_name(lcd35, q)).collect();
+        assert_eq!(names, ["Portrait", "Landscape", "Portrait, flipped", "Landscape, flipped"]);
+        assert_eq!(turn_name(b("waveshare_amoled_216"), 3), "Fixed at 270°");
+    }
 
     fn home(tag: &str) -> Paths {
         let root = std::env::temp_dir().join(format!("cm-settings-{tag}-{}", std::process::id()));

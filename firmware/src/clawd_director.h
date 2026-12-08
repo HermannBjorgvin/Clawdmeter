@@ -26,6 +26,7 @@
 enum DirectorRoom { ROOM_METERS, ROOM_FACE };
 
 void director_init(void);          // after ui_init()
+void director_relayout(void);      // after ui_relayout(): face rebuilt, beats back home
 void director_tick(void);
 
 // Per parsed payload, after signals_ingest().

@@ -12,6 +12,7 @@
 #include "clawd_still.h"
 #include "icons.h"
 #include "hal/board_caps.h"
+#include "display_geometry.h"
 #include "layout.h"
 #include "ui_text.h"
 #include "pace.h"
@@ -695,7 +696,8 @@ static const char* still_shown = nullptr;   // minimal mode: status word on scre
 
 void ui_init(void) {
     const BoardCaps& caps = board_caps();
-    L = layout_compute({ caps.width, caps.height, caps.round_panel });
+    const DisplayGeometry g = display_geometry();   // the size right now, turned or not
+    L = layout_compute({ g.width, g.height, caps.round_panel });
 
     lv_obj_t* scr = lv_screen_active();
     themed_bg(scr, TH_BG);
@@ -964,6 +966,8 @@ void ui_apply_theme(void) {
     }
 }
 
+static void show_data(const UsageData* data, lv_anim_enable_t anim);
+
 void ui_update(const UsageData* data) {
     if (!data->valid) return;
     data_ok = data->ok;
@@ -972,7 +976,12 @@ void ui_update(const UsageData* data) {
     have_last_data = true;
     last_data_ms = lv_tick_get();   // a real usage update just landed
     data_received = true;
+    show_data(data, LV_ANIM_ON);
+}
 
+// Draws `data` onto the meters. Touches no freshness state, so ui_relayout()
+// can replay the last numbers onto freshly built widgets.
+static void show_data(const UsageData* data, lv_anim_enable_t anim) {
     if (data->clock_epoch > 0) {    // daemon supplied wall-clock time → drive the title clock
         if (clock_fmt != data->clock_fmt) clock_last_min = -1;
         clock_base_epoch = data->clock_epoch;
@@ -1034,13 +1043,13 @@ void ui_update(const UsageData* data) {
         lv_label_set_text(lbl_session_reset, buf);
     }
 
-    lv_bar_set_value(bar_session, s_pct, LV_ANIM_ON);
+    lv_bar_set_value(bar_session, s_pct, anim);
 
     if (data->enterprise) {
         // Period box: time % + dynamic pace color + "Resets <date>" label
         lv_label_set_text(lbl_weekly_label, L.pills[3]);
         lv_label_set_text_fmt(lbl_weekly_pct, "%d%%", data->time_pct);
-        lv_bar_set_value(bar_weekly, data->time_pct, LV_ANIM_ON);
+        lv_bar_set_value(bar_weekly, data->time_pct, anim);
         lv_obj_set_style_text_font(lbl_weekly_reset, L.period_font, 0);
         apply_period_colors(data);
     } else if (resets_card) {
@@ -1049,7 +1058,7 @@ void ui_update(const UsageData* data) {
         int w_pct = (int)(data->weekly_pct + 0.5f);
         lv_label_set_text(lbl_weekly_label, L.pills[1]);
         lv_label_set_text_fmt(lbl_weekly_pct, "%d%%", w_pct);
-        lv_bar_set_value(bar_weekly, w_pct, LV_ANIM_ON);
+        lv_bar_set_value(bar_weekly, w_pct, anim);
         format_reset_time(data->weekly_reset_mins, buf, sizeof(buf), "---");
         lv_obj_set_style_text_font(lbl_weekly_reset, L.reset_font, 0);
         lv_label_set_text(lbl_weekly_reset, buf);
@@ -1195,7 +1204,11 @@ void ui_update_ble_status(ble_state_t state, const char* name, const char* mac) 
     update_view_state();
 }
 
+// The last battery reading, replayed by ui_relayout().
+static struct { int percent; bool charging, usb; bool set; } last_battery = { -1, false, false, false };
+
 void ui_update_battery(int percent, bool charging, bool usb_power) {
+    last_battery = { percent, charging, usb_power, true };
     if (!battery_img) return;
     int idx;
     if (percent < 0 && usb_power) {
@@ -1217,9 +1230,13 @@ void ui_update_battery(int percent, bool charging, bool usb_power) {
     apply_battery_visibility();
 }
 
+// The alert on the status line, kept so ui_relayout() can put it back.
+static char alert_text[160] = "";
+
 void ui_set_alert_text(const char* message) {
     if (message && message[0]) {
         alert_active = true;
+        if (message != alert_text) snprintf(alert_text, sizeof(alert_text), "%s", message);
         // Minimal mode: nothing moves, so a long message is cut, not scrolled.
         lv_label_set_long_mode(lbl_anim, minimal_mode() ? LV_LABEL_LONG_DOT
                                                         : LV_LABEL_LONG_SCROLL_CIRCULAR);
@@ -1230,9 +1247,54 @@ void ui_set_alert_text(const char* message) {
     }
     if (!alert_active) return;
     alert_active = false;
+    alert_text[0] = '\0';
     lv_label_set_long_mode(lbl_anim, LV_LABEL_LONG_WRAP);
     lv_obj_set_size(lbl_anim, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
     anim_last_ms = 0;          // whimsical line redraws on the next tick
     still_shown = nullptr;
     frozen_shown = nullptr;
+}
+
+// ======== Live relayout (display_geometry.h) ========
+// The panel turned between portrait and landscape: every widget here was
+// placed for the old size, so they are all deleted and built again from a
+// fresh layout_compute(), and what they showed is put back. The corner
+// mascot and the performer are rebuilt with them (ui_init creates both);
+// the director resets its beats and rebuilds the face around this call.
+// Nothing here touches BLE, the data's freshness or the saved settings.
+void ui_relayout(void) {
+    mascot_destroy();
+    performer_destroy();
+    lv_obj_t* scr = lv_screen_active();
+    lv_obj_clean(scr);          // deletes every widget (and their animations)
+    n_themed = 0;
+    // Built only on some paths: null them so nothing reaches a deleted widget.
+    battery_img = nullptr;
+    logo_img = nullptr;
+    panel_session = panel_weekly = nullptr;
+    lbl_session_pct_sym = lbl_spending_desc = lbl_spending_status = nullptr;
+    tick_session = tick_weekly = nullptr;
+    resets_group = nullptr;
+    fable_session = fable_weekly = FableOverlay{};
+    for (lv_obj_t*& l : pair_lines) l = nullptr;
+    usage_group = pair_group = nullptr;
+    view_state = -1;
+    still_shown = nullptr;
+    frozen_shown = nullptr;
+    clock_last_min = -1;        // the clock title is written again on the next tick
+
+    ui_init();
+    // The new widgets have no size until LVGL lays them out, and show_data
+    // places the pace marker, the Fable strip and the resets pill from
+    // their widths and x: lay out now, as a normal ui_update finds it.
+    lv_obj_update_layout(lv_screen_active());
+
+    if (have_last_data) show_data(&last_data, LV_ANIM_OFF);
+    apply_title_font();
+    if (last_battery.set) ui_update_battery(last_battery.percent, last_battery.charging, last_battery.usb);
+    if (alert_active) {
+        alert_active = false;
+        ui_set_alert_text(alert_text);
+    }
+    update_view_state();
 }

@@ -271,6 +271,33 @@ the line, amber when it's ahead, and red at the limit. Off (the default),
 the bars go amber at 50% and red at 80%. A bar with no reset time yet keeps
 those colours, and spend-capped accounts are unchanged.
 
+**Display orientation** shows on boards whose firmware can turn the
+picture, and offers only what that board can do. The change applies within
+a moment, with no restart, and the board remembers it.
+
+| Board | Choices |
+|---|---|
+| AMOLED 2.16, AMOLED 2.16 C6, LCD 1.54, LCD 3.5-C | **Auto** (the motion sensor turns it) or **Fixed**, with an arrow that turns it a quarter turn |
+| AMOLED 1.32 | **BOOT button** (each press turns it a quarter turn; there's no motion sensor) or **Fixed** |
+| CYD 2.8 (ESP32-2432S028R) | **Portrait** or **Landscape** |
+| CYD 2.4 (ESP32-2432S024C) | **Portrait** or **Landscape** |
+
+Touch follows the picture. On a non-square screen, portrait and landscape
+lay the meters out for that shape. On the LCD 3.5-C, Auto only flips
+between upright and upside down; the fixed sideways turns are new and
+untested on hardware. Until you pick one, the app sends nothing and the
+board keeps the orientation it has, and the Device page highlights no
+choice. The setting belongs to the app, not the board: after you swap
+boards, the new one takes it if it can, and otherwise ignores it and keeps
+its own orientation, and the Device page says so.
+
+The CYDs used to have separate landscape images (`esp32_2432s028r_landscape`,
+`esp32_2432s024c_landscape`). These no longer exist. After updating a
+landscape CYD, it starts in portrait: pick **Landscape** once on the Device
+page. Without the app, the serial command `rotation 1` does the same. An older app never sends an
+orientation, so the board keeps whatever was last set. A web-flasher
+install with **Erase** clears the saved choice.
+
 **Colors** sets the board's palette. **System theme**, the default, follows
 this computer's light or dark mode: the board shows **Dark** (its own
 palette) or **Light** and switches within a couple of seconds when the mode
@@ -454,6 +481,7 @@ seconds and preserves comments and unknown keys when saving.
 | `pace_marker` | `off` | `on` marks the elapsed share of each usage window on the device's bars and colours them by pace. Set with **Pace marker** on the Device page. |
 | `screensaver` | `10m` | How long the device sits quiet before Clawd's face covers the meters: `2m`, `5m`, `10m`, `30m`, or `off` for never. Set with **Screensaver** on the Device page. |
 | `tap_face` | `on` | `off` stops a tap on the meters from bringing Clawd's face up. Set with **Face on tap** on the Device page. |
+| `rotation` | unset | `auto` turns the picture with the board (its motion sensor; on the AMOLED 1.32, its BOOT button); `0`–`3` fixes it at that many quarter turns clockwise from upright. Unset: nothing is sent and the board keeps its own. A board that can't show the value ignores it. Set with **Display orientation** on the Device page. |
 | `menu_bar_usage` | `off` | macOS: `on` shows the higher of the session and weekly percentages beside the menu bar icon (spend, on a spend-capped account), so the limit closest to stopping you. Set with **Show usage in the menu bar** on the Settings page. |
 | `theme` | `system` | The device's colours, Clawd's included: `system` (Dark or Light, following this computer's light or dark mode, and switching when it does; `clawd`, the old default, means the same), `dark` (the board's own palette), `light`, `catppuccin_mocha`, `dracula`, `gruvbox`, `monokai`, `nord`, `one_dark`, `solarized` (Solarized Dark or Light, following the mode like `system`), `solarized_dark`, `solarized_light`, `tokyo_night`, or `custom` for the `color_*` keys below. Set with **Colors** on the Device page. |
 | `color_<name>` | the default palette | The custom theme's colours as `rrggbb` (no `#`, which starts a comment): `color_bg`, `color_panel`, `color_text`, `color_dim`, `color_accent`, `color_green`, `color_amber`, `color_red`, `color_bar_bg`, `color_clawd`, `color_eye`, `color_fable` (the Fable strip in the weekly bar). Used only with `theme = custom` and kept while a preset is chosen. Set with **Custom +** under **Colors** on the Device page (a swatch or a typed hex code). The first time, Custom starts from the theme you're on and writes all twelve keys; from then on it keeps its own colours. A custom theme saved before `color_fable` existed starts it at the Dark theme's violet. |

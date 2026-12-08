@@ -1,21 +1,22 @@
 #include "../../hal/display_hal.h"
-#include "../../hal/imu_hal.h"
-#include "../../brightness.h"
+#include "../../clawd_prefs.h"
+#include "../../rotation_transition.h"
 #include "board.h"
 #include <Arduino.h>
 #include <Arduino_GFX_Library.h>
 #include <lvgl.h>
 
 // Waveshare LCD-3.5-C: ST7796 IPS panel over 4-wire SPI, 320x480 portrait.
-// The 180-degree flip is done by the panel's MADCTL register, so the frame
-// stays 320x480 and no software rotation or PSRAM buffer is needed.
+// Every turn is the driver's own Arduino_ST7796::setRotation (MADCTL row /
+// column exchange in hardware), so there is no software rotation or PSRAM
+// buffer. Turns 1 and 3 are landscape: Arduino_GFX takes 480x320, and
+// display_geometry.h resizes LVGL and rebuilds the meters live.
 
 #define BL_PWM_FREQ   5000
 #define BL_PWM_BITS   8
 
-// MADCTL rotation: 0 = upright, 2 = upside down (MX|MY|BGR).
+// setRotation 0 = upright (portrait), 1..3 = clockwise quarter turns.
 #define ROT_UPRIGHT   0
-#define ROT_FLIPPED   2
 
 static Arduino_DataBus* bus = nullptr;
 static Arduino_GFX*     gfx = nullptr;
@@ -26,6 +27,7 @@ void display_hal_init(void) {
     gfx = new Arduino_ST7796(
         bus, LCD_RST, ROT_UPRIGHT, true /*IPS*/,
         LCD_WIDTH, LCD_HEIGHT, 0, 0, 0, 0);
+    rotation_transition_begin(ROT_UPRIGHT);
 }
 
 void display_hal_begin(void) {
@@ -48,35 +50,14 @@ void display_hal_draw_bitmap(int32_t x, int32_t y, int32_t w, int32_t h,
     if (gfx) gfx->draw16bitRGBBitmap(x, y, (uint16_t*)pixels, w, h);
 }
 
-// On rotation change, blank the panel, flip MADCTL, force a full LVGL redraw,
-// then ramp brightness back up over ~125ms.
+// Auto: the IMU's 0/180 flip (imu.cpp). Fixed `ro` n: setRotation(n). The
+// shared transition blanks, switches, relays out a size change and ramps back
+// (rotation_transition.h); it runs from loop(), never inside a flush.
+static void apply_rotation(uint8_t r) { static_cast<Arduino_ST7796*>(gfx)->setRotation(r); }
+
 void display_hal_tick(void) {
-    static uint8_t  last_rotation = 0;
-    static uint8_t  ramp_step = 0;     // 0=idle, 1..4=ramping
-    static uint32_t ramp_last = 0;
-
-    uint8_t rot = imu_hal_rotation_quadrant();
-    if (rot != last_rotation) {
-        display_hal_set_brightness(0);
-        last_rotation = rot;
-        static_cast<Arduino_ST7796*>(gfx)->setRotation(rot == 2 ? ROT_FLIPPED : ROT_UPRIGHT);
-        lv_obj_invalidate(lv_screen_active());
-        ramp_step = 1;
-        return;
-    }
-
-    if (ramp_step == 0) return;
-    uint32_t now = millis();
-    if (now - ramp_last < 25) return;
-    ramp_last = now;
-
-    // Ramp to the user's chosen brightness, not a fixed level, so a physical
-    // flip doesn't reset what they set with a PWR short press.
-    static const uint8_t pct[] = {30, 60, 85, 100};
-    uint8_t target = brightness_get();
-    display_hal_set_brightness((uint8_t)(((uint16_t)target * pct[ramp_step - 1]) / 100));
-    if (ramp_step >= 4) ramp_step = 0;
-    else                ramp_step++;
+    if (!gfx) return;
+    rotation_transition_tick(display_rotation_quadrant(), apply_rotation);
 }
 
 void display_hal_round_area(int32_t* x1, int32_t* y1, int32_t* x2, int32_t* y2) {

@@ -8,7 +8,8 @@ static const BoardCaps caps = {
     // BOOT (primary) + GPIO5 (secondary). The PWR-role button on GPIO4 is
     // handled in power.cpp and not counted here.
     .button_count = (uint8_t)(1 + BOARD_HAS_SECONDARY_BUTTON),
-    .has_rotation = (bool)BOARD_HAS_ROTATION,
+    .orient_turns = BOARD_ORIENT_TURNS,   // board.h
+    .orient_auto  = BOARD_ORIENT_AUTO,
     .has_battery  = (bool)BOARD_HAS_BATTERY,
     .has_imu      = (bool)BOARD_HAS_IMU,
     .minimal_ui   = false,   // full animated UI; true for e-ink / slow panels

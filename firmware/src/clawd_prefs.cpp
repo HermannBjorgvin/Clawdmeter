@@ -8,6 +8,8 @@
 #include "performer.h"
 #include "button_action.h"
 #include "hal/board_caps.h"
+#include "hal/imu_hal.h"
+#include "orientation.h"
 #include <Preferences.h>
 #include <Arduino.h>
 
@@ -37,8 +39,9 @@ void clawd_prefs_init(void) {
     director_set_screensaver(clawd_screensaver_clamp(saver));
     director_set_tap_face(tap);
     Serial.printf("Device prefs init: liveliness %d, attention animation %d s, pace marker %s, screensaver %d min, face on tap %s, "
-                  "buttons 0x%lx 0x%lx 0x%lx\n",
+                  "rotation %d, buttons 0x%lx 0x%lx 0x%lx\n",
                   clawd_liveliness(), clawd_attn_anim(), pace ? "on" : "off", clawd_screensaver(), tap ? "on" : "off",
+                  (int)rotation_get(),
                   (unsigned long)btn_actions[0], (unsigned long)btn_actions[1], (unsigned long)btn_actions[2]);
 }
 
@@ -118,6 +121,70 @@ void tap_face_set(bool on) {
 }
 
 bool tap_face_get(void) { return clawd_tap_face(); }
+
+// Volatile: the flush and touch paths read it while the serial and payload
+// paths write it. A single byte, so no tearing. Set from NVS by
+// rotation_init(), early in setup(), before the panel or LVGL size is fixed.
+static volatile int8_t rotation = 0;
+
+static bool rotation_ok(int ro) {
+    const BoardCaps& c = board_caps();
+    return orient_supported(c.orient_turns, c.orient_auto, ro);
+}
+
+void rotation_init(void) {
+    const BoardCaps& c = board_caps();
+    if (!c.orient_turns) { rotation = 0; return; }
+    Preferences prefs;
+    prefs.begin("clawdmeter", true);
+    const int stored = prefs.isKey("rotation") ? prefs.getChar("rotation", -2) : -2;
+    prefs.end();
+    // Absent (never set, or erased by a full flash) or something this board
+    // can't show (NVS from other firmware): its default. Not written back, so
+    // the app's next explicit `ro` is what gets saved.
+    rotation = (int8_t)orient_resolve(c.orient_turns, c.orient_auto, stored);
+    if (stored != -2 && stored != rotation)
+        Serial.printf("Rotation: saved %d isn't supported here, using %d\n", stored, (int)rotation);
+}
+
+bool rotation_set(int8_t ro) {
+    if (!rotation_ok(ro)) {
+        // Never clamp to something else: a value meant for another board, or
+        // auto on a board without a sensor, leaves the current one alone.
+        // `ro` rides on every payload once the app has a choice: say it once.
+        static int last_refused = -99;
+        if (ro != last_refused)
+            Serial.printf("Rotation: %d not supported on this board, keeping %d\n", (int)ro, (int)rotation);
+        last_refused = ro;
+        return false;
+    }
+    if (ro == rotation) return true;
+    rotation = ro;
+    Preferences prefs;
+    prefs.begin("clawdmeter", false);
+    prefs.putChar("rotation", ro);
+    prefs.end();
+    if (ro == ROTATION_AUTO) Serial.println("Rotation: auto");
+    else Serial.printf("Rotation: fixed %d deg\n", ro * 90);
+    return true;
+}
+
+int8_t rotation_get(void) { return rotation; }
+
+uint8_t display_rotation_quadrant(void) {
+    const int8_t ro = rotation;
+    return ro == ROTATION_AUTO ? (uint8_t)(imu_hal_rotation_quadrant() & 3)
+                               : (uint8_t)(imu_hal_fixed_quadrant((uint8_t)ro) & 3);
+}
+
+uint8_t display_turn_of_quadrant(uint8_t q) {
+    for (uint8_t t = 0; t < 4; t++)
+        if ((imu_hal_fixed_quadrant(t) & 3) == (q & 3)) return t;
+    return q & 3;
+}
+
+// Boards whose quadrant 0 is upright and whose quadrants count clockwise.
+__attribute__((weak)) uint8_t imu_hal_fixed_quadrant(uint8_t turns_cw) { return turns_cw; }
 
 void button_action_set(ButtonSlot slot, int32_t action) {
     if (slot < 0 || slot >= BTN_SLOT_COUNT) return;

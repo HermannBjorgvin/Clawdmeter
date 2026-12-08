@@ -22,6 +22,7 @@
 #include "clawd_prefs.h"
 #include "perf.h"
 #include "pair_hold.h"
+#include "display_geometry.h"
 
 #include "hal/board_caps.h"
 #include "hal/display_hal.h"
@@ -146,8 +147,9 @@ static void send_screenshot() {
     Serial.println("SCREENSHOT_UNSUPPORTED");
     return;
 #else
-    const uint32_t w = board_caps().width;
-    const uint32_t h = board_caps().height;
+    const DisplayGeometry g = display_geometry();
+    const uint32_t w = g.width;
+    const uint32_t h = g.height;
     const uint32_t row_bytes = w * 2;
     const uint32_t buf_size = row_bytes * h;
     uint8_t* sbuf = (uint8_t*)heap_caps_malloc(buf_size, MALLOC_CAP_SPIRAM);
@@ -179,9 +181,13 @@ static void send_screenshot() {
 
 // One JSON line identifying this build, for the desktop flasher's first
 // detection probe. Keys are fixed: env, ver, rev, link.
+// `ro` (the orientation shown, -1 = auto) only on boards that turn; older
+// apps ignore it.
 static void send_info() {
-    Serial.printf("{\"env\":\"%s\",\"ver\":\"%s\",\"rev\":\"%s\",\"link\":\"ble\"}\n",
-                  CLAWD_ENV, CLAWD_VERSION, board_hal_rev());
+    char ro[16] = "";
+    if (board_caps().orient_turns) snprintf(ro, sizeof(ro), ",\"ro\":%d", (int)rotation_get());
+    Serial.printf("{\"env\":\"%s\",\"ver\":\"%s\",\"rev\":\"%s\",\"link\":\"ble\"%s}\n",
+                  CLAWD_ENV, CLAWD_VERSION, board_hal_rev(), ro);
 }
 
 static void check_serial_cmd() {
@@ -243,6 +249,26 @@ static void check_serial_cmd() {
                 if (cmd_buf[8] == ' ') tap_face_set(atoi(cmd_buf + 9) != 0);
                 Serial.printf("{\"tap_face\":%s}\n", tap_face_get() ? "true" : "false");
             }
+            else if (strcmp(cmd_buf, "rotation") == 0 || strncmp(cmd_buf, "rotation ", 9) == 0) {
+                // QA: `rotation [auto|0-3]`, the `ro` setting (until the app sends its own).
+                if (cmd_buf[8] == ' ') {
+                    const char* arg = cmd_buf + 9;
+                    char* end = nullptr;
+                    const long v = strtol(arg, &end, 10);
+                    if (strcasecmp(arg, "auto") == 0) rotation_set(ROTATION_AUTO);
+                    else if (end != arg && *end == '\0' && v >= 0 && v <= 3) rotation_set((int8_t)v);
+                    else Serial.println("usage: rotation [auto|0-3]");
+                }
+                // Applied on the next loop (display_hal_tick); `size` and
+                // `relayouts` are what the panel showed when this was read.
+                const DisplayGeometry g = display_geometry();
+                Serial.printf("{\"rotation\":%d,\"quadrant\":%u,\"turns\":%u,\"auto\":%u,"
+                              "\"size\":\"%dx%d\",\"relayouts\":%lu,\"internal_free\":%lu}\n",
+                              (int)rotation_get(), (unsigned)display_rotation_quadrant(),
+                              (unsigned)board_caps().orient_turns, (unsigned)board_caps().orient_auto,
+                              g.width, g.height, (unsigned long)display_geometry_relayouts(),
+                              (unsigned long)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+            }
             else if (strcmp(cmd_buf, "theme") == 0 || strncmp(cmd_buf, "theme ", 6) == 0) {
                 // QA: `theme [hex]`, the `th` string (theme_palette.h; until the app sends its own).
                 uint32_t p[TH_COUNT];
@@ -261,6 +287,15 @@ static void check_serial_cmd() {
             cmd_buf[cmd_pos++] = c;
         }
     }
+}
+
+// The panel turned between portrait and landscape (display_geometry.h):
+// rebuild everything laid out from the size, in place. BLE, the data and the
+// settings are untouched.
+static void relayout(void) {
+    ui_relayout();          // meters, corner mascot, performer
+    director_relayout();    // face, and every beat back to rest
+    ui_update_ble_status(ble_get_state(), ble_get_device_name(), ble_get_mac_address());
 }
 
 // Each board provides this. Must bring up the shared I2C bus (Wire.begin
@@ -293,20 +328,31 @@ void setup() {
     sound_hal_init();
     touch_hal_init();
 
+    // The saved orientation, before anything is sized: a board left in
+    // landscape boots straight into it (the panel switches here, and LVGL
+    // and the meters are built at the turned size).
+    display_geometry_init();
+    rotation_init();
+    display_hal_tick();
+
     // ---- LVGL ----
-    const int W = board_caps().width;
-    const int H = board_caps().height;
+    const DisplayGeometry geo = display_geometry();
+    const int W = geo.width;
+    const int H = geo.height;
+    // Strips wide enough for any orientation the board supports, so a turn
+    // never reallocates them (display_geometry.h).
+    const int BUF_W = display_geometry_max_width();
 
     lv_init();
     lv_tick_set_cb(my_tick);
 
-    buf1 = (uint16_t*)heap_caps_malloc(W * BUF_LINES * 2, LV_BUF_CAPS);
-    buf2 = (uint16_t*)heap_caps_malloc(W * BUF_LINES * 2, LV_BUF_CAPS);
+    buf1 = (uint16_t*)heap_caps_malloc(BUF_W * BUF_LINES * 2, LV_BUF_CAPS);
+    buf2 = (uint16_t*)heap_caps_malloc(BUF_W * BUF_LINES * 2, LV_BUF_CAPS);
 
     lv_display_t* disp = lv_display_create(W, H);
     lv_display_set_color_format(disp, LV_COLOR_FORMAT_RGB565);
     lv_display_set_flush_cb(disp, my_flush_cb);
-    lv_display_set_buffers(disp, buf1, buf2, W * BUF_LINES * 2,
+    lv_display_set_buffers(disp, buf1, buf2, BUF_W * BUF_LINES * 2,
                            LV_DISPLAY_RENDER_MODE_PARTIAL);
     lv_display_add_event_cb(disp, rounder_cb, LV_EVENT_INVALIDATE_AREA, NULL);
     perf_attach(disp, LV_DEF_REFR_PERIOD);
@@ -324,6 +370,7 @@ void setup() {
     ui_update_battery(power_hal_battery_pct(), power_hal_is_charging(), power_hal_is_vbus_in());
     director_init();    // rooms + beats; boots on the meters (home)
     clawd_prefs_init();  // the saved device settings, before the app says otherwise
+    display_geometry_attach(disp, relayout);   // from here a turn resizes live
 
     Serial.printf("Dashboard ready (%s, %dx%d) %lu ms after boot, waiting for data on BLE...\n",
         board_caps().name, W, H, (unsigned long)millis());
@@ -615,6 +662,7 @@ void loop() {
             if (usage.pace_marker >= 0) pace_marker_set(usage.pace_marker != 0);
             if (usage.screensaver >= 0) screensaver_set(usage.screensaver);
             if (usage.tap_face >= 0)    tap_face_set(usage.tap_face != 0);
+            if (usage.rotation >= -1)     rotation_set(usage.rotation);
             if (usage.btn_primary >= 0)   button_action_set(BTN_SLOT_PRIMARY, usage.btn_primary);
             if (usage.btn_secondary >= 0) button_action_set(BTN_SLOT_SECONDARY, usage.btn_secondary);
             if (usage.btn_pwr >= 0)       button_action_set(BTN_SLOT_PWR, usage.btn_pwr);
