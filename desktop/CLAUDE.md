@@ -203,8 +203,11 @@ is faked behind `FlashHardware`.
   seconds), `pace_marker` (default off, sent as `pm`), `screensaver`
   (`off`/`2m`/`5m`/`10m`/`30m`, default `10m`, sent as `ss` minutes) and
   `tap_face` (default on, sent as `pk`), both on the Device page, `rotation` (`auto` or
-  `0`–`3`, default `auto`, sent as `ro` = -1 or the quarter turns; the Device
-  page shows it only for `BoardInfo::rotation` boards), `menu_bar_usage`
+  `0`–`3`, unset by default, sent as `ro` = -1 or the quarter turns only once set,
+  so an unset app never overrides the board; the Device page offers exactly the
+  board's `BoardInfo::orientation` (turns mask + Auto source, checked against
+  `board.h` by `orientation_matches_the_firmware`) and says when the saved value
+  isn't one of them), `menu_bar_usage`
   (default off; macOS only: the higher of the session and weekly
   percentages as the status item's title, `tray::menu_bar_title`), `button_primary`
   (default `space`), `button_secondary` (default `shift-tab`) and
