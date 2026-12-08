@@ -9,8 +9,11 @@
 #include "button_action.h"
 #include "idle.h"
 #include "hal/board_caps.h"
+#include "hal/imu_hal.h"
 #include <Preferences.h>
 #include <Arduino.h>
+
+static void rotation_load(int8_t ro);
 
 // Per ButtonSlot: its NVS key and default (`k1`..`k3`).
 static const char* const BTN_KEYS[BTN_SLOT_COUNT] = { "btn_k1", "btn_k2", "btn_k3" };
@@ -41,6 +44,8 @@ void clawd_prefs_init(void) {
     const int saver = prefs.getUChar("ss_min", CLAWD_SCREENSAVER_DEFAULT_MIN);
     const bool tap = prefs.getUChar("tap_face", 1) != 0;
     const DisplaySleepMode sleep = display_sleep_mode_clamp(prefs.getUChar("disp_sleep", DISPLAY_SLEEP_OFF));
+
+    const int8_t ro = prefs.getChar("rotation", ROTATION_AUTO);
     for (int i = 0; i < BTN_SLOT_COUNT; i++)
         btn_actions[i] = button_action_clamp(prefs.getInt(BTN_KEYS[i], BTN_DEFAULTS[i]), BTN_DEFAULTS[i]);
     prefs.end();
@@ -52,10 +57,11 @@ void clawd_prefs_init(void) {
     director_set_screensaver(clawd_screensaver_clamp(saver));
     director_set_tap_face(tap);
     display_sleep_apply(sleep);
+    rotation_load(ro);
     Serial.printf("Device prefs init: liveliness %d, attention animation %d s, pace marker %s, reset time %d, screensaver %d min, "
-                  "face on tap %s, display sleep %d, buttons 0x%lx 0x%lx 0x%lx\n",
+                  "face on tap %s, display sleep %d, rotation %d, buttons 0x%lx 0x%lx 0x%lx\n",
                   clawd_liveliness(), clawd_attn_anim(), pace ? "on" : "off", (int)reset, clawd_screensaver(), tap ? "on" : "off",
-                  (int)display_sleep_get(),
+                  (int)display_sleep_get(), (int)rotation_get(),
                   (unsigned long)btn_actions[0], (unsigned long)btn_actions[1], (unsigned long)btn_actions[2]);
 }
 
@@ -154,6 +160,41 @@ void display_sleep_set(DisplaySleepMode mode) {
 }
 
 DisplaySleepMode display_sleep_get(void) { return display_sleep; }
+
+// Volatile: the flush and touch paths read it while the serial and payload
+// paths write it. A single byte, so no tearing.
+static volatile int8_t rotation = ROTATION_AUTO;
+
+// Anything but 0..3, or a board that can't turn, is auto.
+static int8_t rotation_clamp(int8_t ro) {
+    return board_caps().has_rotation && ro >= 0 && ro <= 3 ? ro : ROTATION_AUTO;
+}
+
+// Boot: apply the saved value without writing it back.
+static void rotation_load(int8_t ro) { rotation = rotation_clamp(ro); }
+
+void rotation_set(int8_t ro) {
+    ro = rotation_clamp(ro);
+    if (ro == rotation) return;
+    rotation = ro;
+    Preferences prefs;
+    prefs.begin("clawdmeter", false);
+    prefs.putChar("rotation", ro);
+    prefs.end();
+    if (ro == ROTATION_AUTO) Serial.println("Rotation: auto");
+    else Serial.printf("Rotation: fixed %d deg\n", ro * 90);
+}
+
+int8_t rotation_get(void) { return rotation; }
+
+uint8_t display_rotation_quadrant(void) {
+    const int8_t ro = rotation;
+    return ro == ROTATION_AUTO ? (uint8_t)(imu_hal_rotation_quadrant() & 3)
+                               : (uint8_t)(imu_hal_fixed_quadrant((uint8_t)ro) & 3);
+}
+
+// Boards whose quadrant 0 is upright and whose quadrants count clockwise.
+__attribute__((weak)) uint8_t imu_hal_fixed_quadrant(uint8_t turns_cw) { return turns_cw; }
 
 void button_action_set(ButtonSlot slot, int32_t action) {
     if (slot < 0 || slot >= BTN_SLOT_COUNT) return;

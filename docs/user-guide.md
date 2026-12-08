@@ -319,6 +319,12 @@ It follows the **Clock**'s 12 or 24 hours, or this computer's while the
 clock is off. On a board whose cards are too narrow for a line with both, it
 shows the time alone, and the countdown where even the time doesn't fit.
 
+**Display rotation** shows on boards that turn their screen (AMOLED 1.32,
+AMOLED 2.16, AMOLED 2.16 C6, LCD 1.54). On **Auto** (the default), the
+picture turns with the board (on the AMOLED 1.32, with its BOOT button). On
+**Fixed**, it stays in one orientation: the arrow beside the choice turns it
+a quarter turn clockwise each time. Touch follows the picture.
+
 **Colors** sets the board's palette. **System theme**, the default, follows
 this computer's light or dark mode: the board shows **Dark** (its own
 palette) or **Light** and switches within a couple of seconds when the mode
@@ -535,6 +541,7 @@ seconds and preserves comments and unknown keys when saving.
 | `tap_face` | `on` | `off` stops a tap on the meters from bringing Clawd's face up. Set with **Face on tap** on the Device page. |
 | `display_sleep` | `off` | When the device's panel goes dark on its own while plugged in: `quiet` through the quiet hours, `computer` while the Bluetooth link to the computer is down (it is asleep, off or out of range). Set with **Display sleep** on the Device page. |
 | `quiet_from`, `quiet_to` | `23:00`, `07:00` | The quiet hours of `display_sleep = quiet`, 24-hour `HH:MM` in this computer's time; they run past midnight when `quiet_to` is the earlier, and the same time for both means never. Set with the hour and minute fields under **Display sleep** on the Device page. |
+| `rotation` | `auto` | `auto` turns the picture with the board (on the AMOLED 1.32, with its BOOT button); `0`–`3` fixes it at that many quarter turns clockwise. Only boards that rotate use it. Set with **Display rotation** on the Device page. |
 | `menu_bar_usage` | `off` | macOS: `on` shows the higher of the session and weekly percentages beside the menu bar icon (spend, on a spend-capped account), so the limit closest to stopping you. Set with **Show usage in the menu bar** on the Settings page. |
 | `theme` | `system` | The device's colours, Clawd's included: `system` (Dark or Light, following this computer's light or dark mode, and switching when it does; `clawd`, the old default, means the same), `dark` (the board's own palette), `light`, `catppuccin_mocha`, `dracula`, `gruvbox`, `monokai`, `nord`, `one_dark`, `solarized` (Solarized Dark or Light, following the mode like `system`), `solarized_dark`, `solarized_light`, `tokyo_night`, or `custom` for the `color_*` keys below. Set with **Colors** on the Device page. |
 | `color_<name>` | the default palette | The custom theme's colours as `rrggbb` (no `#`, which starts a comment): `color_bg`, `color_panel`, `color_text`, `color_dim`, `color_accent`, `color_green`, `color_amber`, `color_red`, `color_bar_bg`, `color_clawd`, `color_eye`, `color_fable` (the Fable strip in the weekly bar). Used only with `theme = custom` and kept while a preset is chosen. Set with **Custom +** under **Colors** on the Device page (a swatch or a typed hex code). The first time, Custom starts from the theme you're on and writes all twelve keys; from then on it keeps its own colours. A custom theme saved before `color_fable` existed starts it at the Dark theme's violet. |

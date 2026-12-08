@@ -129,7 +129,9 @@ The app writes one complete JSON object per write to RX
   (screensaver quiet minutes, 0 = never), `pk` (face on tap), `ds` (display
   sleep: 0 never, 1 through the quiet hours, 2 with the computer; with 1,
   `qs`/`qe`, the minutes until the quiet hours next begin and end, which the
-  device counts down and never stores, `display_sleep.h`), `th`
+  device counts down and never stores, `display_sleep.h`), `ro` (display
+  rotation: -1 auto via the IMU (the AMOLED 1.32: its BOOT button), 0–3 fixed quarter turns, on boards with
+  `has_rotation`; `display_rotation_quadrant()` feeds flush and touch), `th`
   (the palette, 11 hex colours run together, `theme_palette.h`; never any
   other length, or older firmware drops it) and `fc` (the Fable overlay's
   colour, 6 hex digits, `fable.h`). The device keeps them in NVS

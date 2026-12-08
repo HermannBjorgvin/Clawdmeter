@@ -30,6 +30,8 @@
 //       values read as off), -1 absent
 //   qs  minutes until the quiet hours next begin, qe until they next end,
 //       each 1-1440; zeroes when either is absent or out of range
+//   ro  display rotation: -1 auto, 0-3 fixed quarter turns CW; -2 absent or
+//       anything else (keep the saved setting)
 //   k1  PRIMARY button action, k2 SECONDARY, k3 PWR short press
 //       (button_action.h), -1 absent or unknown
 //   th  the palette: TH_COUNT 6-digit hex colours run together (theme_palette.h);
