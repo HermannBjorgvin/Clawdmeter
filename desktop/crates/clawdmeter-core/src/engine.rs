@@ -11,7 +11,7 @@ use chrono::{DateTime, TimeZone, Utc};
 use crate::attention::{Alert, AttentionState};
 use crate::backoff::SavedBlock;
 use crate::cadence::{heartbeat_due, AccountClock, Cadence, PollReason, Scheduler};
-use crate::config::{ButtonAction, ClockMode, DisplaySleep, Palette, QuietHours, ResetTime, Settings};
+use crate::config::{ButtonAction, ClockMode, DisplaySleep, Palette, QuietHours, ResetTime, Rotation, Settings};
 use crate::events::{Activity, HookEvent, Signal};
 use crate::payload::{clock_fields, quiet_countdown, Payload};
 use crate::platform::Appearance;
@@ -920,7 +920,9 @@ impl Engine {
         let quiet = self.quiet_hours();
         let k = self.settings.buttons.map(ButtonAction::code);
         let th = self.colors();
-        let ro = self.settings.rotation.code();
+        // Only a chosen orientation goes out: without one the board keeps its
+        // own (a CYD left in landscape stays there).
+        let ro = self.settings.rotation.map(Rotation::code);
         let clock = clock_fields(self.settings.clock, utc(now), host.utc_offset_secs, host.prefers_12h);
         // With the title clock off, the reset lines still need the time to
         // say when a reset falls: `lt`, in this computer's hour format.
@@ -939,7 +941,7 @@ impl Engine {
             || self.sent_quiet != quiet
             || self.sent_k != Some(k)
             || self.sent_th != Some(th)
-            || self.sent_ro != Some(ro)
+            || (ro.is_some() && self.sent_ro != ro)
             || self.sent_tf != Some(tf)
             || self.sent_clock_on != Some(clock.is_some());
 
@@ -1012,7 +1014,7 @@ impl Engine {
             }
             [p.k1, p.k2, p.k3] = k.map(Some);
             p.th = Some(th);
-            p.ro = Some(ro);
+            p.ro = ro;
             // The Fable overlay's colour goes with Claude's numbers only; the
             // device keeps the last one, and the Codex screen draws no strip.
             if p.pv.is_none() {
@@ -1226,7 +1228,7 @@ mod tests {
         assert_eq!(w.kind, WriteKind::Poll);
         assert_eq!(
             w.payload.to_json(),
-            r#"{"s":15,"sr":60,"w":10,"wr":1440,"st":"allowed","acct":"pro","ok":true,"lv":3,"aa":120,"pm":0,"rt":0,"ss":10,"pk":1,"ds":0,"k1":1,"k2":2,"k3":6,"th":"0000001f1f1efaf9f5b0aea5d97757788c5dd97757c0392b2a2a28d97757141413","fc":"9775c7","ro":-1}"#
+            r#"{"s":15,"sr":60,"w":10,"wr":1440,"st":"allowed","acct":"pro","ok":true,"lv":3,"aa":120,"pm":0,"rt":0,"ss":10,"pk":1,"ds":0,"k1":1,"k2":2,"k3":6,"th":"0000001f1f1efaf9f5b0aea5d97757788c5dd97757c0392b2a2a28d97757141413","fc":"9775c7"}"#
         );
         assert!(write(&mut e, T0 + 1).is_none());
     }
@@ -1248,7 +1250,7 @@ mod tests {
         let w = write(&mut e, T0).unwrap();
         assert_eq!(
             w.payload.to_json(),
-            r#"{"s":0,"sr":-1,"w":48,"wr":1440,"st":"allowed","acct":"week","ok":true,"lv":3,"aa":120,"pm":0,"rt":0,"ss":10,"pk":1,"ds":0,"k1":1,"k2":2,"k3":6,"th":"0000001f1f1efaf9f5b0aea5d97757788c5dd97757c0392b2a2a28d97757141413","fc":"9775c7","ro":-1}"#
+            r#"{"s":0,"sr":-1,"w":48,"wr":1440,"st":"allowed","acct":"week","ok":true,"lv":3,"aa":120,"pm":0,"rt":0,"ss":10,"pk":1,"ds":0,"k1":1,"k2":2,"k3":6,"th":"0000001f1f1efaf9f5b0aea5d97757788c5dd97757c0392b2a2a28d97757141413","fc":"9775c7"}"#
         );
         // An account with the limit still wakes at its session reset.
         e.on_poll_results(T0 + 200, vec![(dir.clone(), Ok(reading(5)))]);
@@ -1267,7 +1269,7 @@ mod tests {
         assert_eq!(hb.kind, WriteKind::Heartbeat);
         assert_eq!(
             hb.payload.to_json(),
-            r#"{"s":15,"sr":55,"w":10,"wr":1435,"st":"allowed","acct":"pro","c":1,"ok":true,"rp":1,"lv":3,"aa":120,"pm":0,"rt":0,"ss":10,"pk":1,"ds":0,"k1":1,"k2":2,"k3":6,"th":"0000001f1f1efaf9f5b0aea5d97757788c5dd97757c0392b2a2a28d97757141413","fc":"9775c7","ro":-1}"#
+            r#"{"s":15,"sr":55,"w":10,"wr":1435,"st":"allowed","acct":"pro","c":1,"ok":true,"rp":1,"lv":3,"aa":120,"pm":0,"rt":0,"ss":10,"pk":1,"ds":0,"k1":1,"k2":2,"k3":6,"th":"0000001f1f1efaf9f5b0aea5d97757788c5dd97757c0392b2a2a28d97757141413","fc":"9775c7"}"#
         );
         // Three misses: stale, heartbeats stop so the device's freshness lapses.
         for i in 1..=3 {
@@ -1962,20 +1964,19 @@ mod tests {
     }
 
     #[test]
-    fn rotation_goes_out_with_the_data_and_when_it_changes() {
+    fn rotation_goes_out_only_once_chosen() {
         let mut e = Engine::new(settings(""));
         e.on_poll_results(T0, vec![(PathBuf::from("/h/.claude"), Ok(reading(15)))]);
-        assert_eq!(write(&mut e, T0).unwrap().payload.ro, Some(-1), "auto on every data payload");
+        assert_eq!(write(&mut e, T0).unwrap().payload.ro, None, "no choice: the board keeps its own");
         assert!(write(&mut e, T0 + 1).is_none(), "nothing new");
-        e.update_settings(settings(
-            "rotation = 2
-",
-        ));
-        let w = write(&mut e, T0 + 2).expect("a new setting is sent right away");
+        e.update_settings(settings("rotation = 2\n"));
+        let w = write(&mut e, T0 + 2).expect("a new choice is sent right away");
         assert_eq!((w.kind, w.payload.ro), (WriteKind::Event, Some(2)));
         assert!(write(&mut e, T0 + 3).is_none());
         e.on_connected();
         assert_eq!(write(&mut e, T0 + 4).unwrap().payload.ro, Some(2), "resent on a reconnect");
+        e.update_settings(settings("rotation = auto\n"));
+        assert_eq!(write(&mut e, T0 + 5).unwrap().payload.ro, Some(-1));
     }
 
     #[test]

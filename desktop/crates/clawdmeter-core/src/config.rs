@@ -447,24 +447,29 @@ impl Default for QuietHours {
     }
 }
 
-/// `rotation`: how a board that rotates its screen
-/// (`BoardCaps::has_rotation`) turns it. Sent as `ro`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// `rotation`: how a board that turns its screen shows it. Sent as `ro`, and
+/// only once chosen: with no `rotation` key the app sends nothing and the
+/// board keeps its own saved orientation (or its default).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Rotation {
-    /// The board's own sensor (the IMU, or the AMOLED 1.32's button) turns
-    /// it (default).
-    #[default]
+    /// The board's own sensor (a motion sensor, or the AMOLED 1.32's BOOT
+    /// button) turns it.
     Auto,
-    /// Fixed at this many quarter turns clockwise, 0-3.
+    /// Fixed at this many quarter turns clockwise from upright, 0-3. A board
+    /// that can't show it ignores it.
     Fixed(u8),
 }
 
 impl Rotation {
-    /// Parse a config value: `auto` or 0-3; anything else is the default.
-    pub fn parse(v: &str) -> Self {
-        match v.trim().parse::<u8>() {
-            Ok(q) if q <= 3 => Rotation::Fixed(q),
-            _ => Rotation::Auto,
+    /// Parse a config value: `auto` or 0-3; anything else is no choice.
+    pub fn parse(v: &str) -> Option<Self> {
+        let v = v.trim();
+        if v.eq_ignore_ascii_case("auto") {
+            return Some(Rotation::Auto);
+        }
+        match v.parse::<u8>() {
+            Ok(q) if q <= 3 => Some(Rotation::Fixed(q)),
+            _ => None,
         }
     }
 
@@ -787,9 +792,10 @@ pub struct Settings {
     pub display_sleep: DisplaySleep,
     /// When [`DisplaySleep::QuietHours`] keeps it dark (`qs`/`qe`).
     pub quiet_hours: QuietHours,
-    /// Screen rotation on boards that rotate (`rotation`, sent as `ro`,
-    /// default auto).
-    pub rotation: Rotation,
+    /// Screen orientation on boards that turn (`rotation`, sent as `ro`).
+    /// `None` until chosen: then nothing is sent and the board keeps what it
+    /// has.
+    pub rotation: Option<Rotation>,
     /// The main meter's percentage beside the macOS menu bar icon
     /// (`menu_bar_usage`, default off).
     pub menu_bar_usage: bool,
@@ -1003,7 +1009,7 @@ impl Settings {
                     to: cfg.get("quiet_to").and_then(TimeOfDay::parse).unwrap_or(default.to),
                 }
             },
-            rotation: cfg.get("rotation").map(Rotation::parse).unwrap_or_default(),
+            rotation: cfg.get("rotation").and_then(Rotation::parse),
             menu_bar_usage: on_off(cfg.get("menu_bar_usage"), false),
             keep_awake,
             keep_awake_until: cfg.get("keep_awake_until").and_then(|v| v.trim().parse().ok()),
@@ -1187,8 +1193,8 @@ impl Settings {
         if current.quiet_hours.to != self.quiet_hours.to {
             cfg.set("quiet_to", &self.quiet_hours.to.to_string());
         }
-        if current.rotation != self.rotation {
-            cfg.set("rotation", &self.rotation.as_config());
+        if let Some(r) = self.rotation.filter(|r| current.rotation != Some(*r)) {
+            cfg.set("rotation", &r.as_config());
         }
         for b in Button::ALL {
             let a = self.buttons[b.index()];
@@ -1835,32 +1841,12 @@ mod tests {
 
     #[test]
     fn rotation() {
-        assert_eq!(settings("").rotation, Rotation::Auto, "auto by default");
-        assert_eq!(
-            settings(
-                "rotation = 2
-"
-            )
-            .rotation,
-            Rotation::Fixed(2)
-        );
-        assert_eq!(
-            settings(
-                "rotation = auto
-"
-            )
-            .rotation,
-            Rotation::Auto
-        );
-        assert_eq!(
-            settings(
-                "rotation = 4
-"
-            )
-            .rotation,
-            Rotation::Auto,
-            "out of range"
-        );
+        assert_eq!(settings("").rotation, None, "nothing chosen by default: nothing is sent");
+        assert_eq!(settings("rotation = 2\n").rotation, Some(Rotation::Fixed(2)));
+        assert_eq!(settings("rotation = auto\n").rotation, Some(Rotation::Auto));
+        assert_eq!(settings("rotation = AUTO\n").rotation, Some(Rotation::Auto));
+        assert_eq!(settings("rotation = 4\n").rotation, None, "out of range is no choice");
+        assert_eq!(settings("rotation = sideways\n").rotation, None);
         assert_eq!(Rotation::Auto.code(), -1);
         assert_eq!(Rotation::Fixed(3).code(), 3);
         assert_eq!(Rotation::Fixed(3).turned(), Rotation::Fixed(0));
@@ -1869,11 +1855,11 @@ mod tests {
         let mut cfg = ConfigFile::parse("");
         let mut s = Settings::from_config(&cfg, &paths(), None);
         s.apply_to(&mut cfg, &paths());
-        assert!(cfg.get("rotation").is_none(), "the default stays out of the file");
-        s.rotation = Rotation::Fixed(1);
+        assert!(cfg.get("rotation").is_none(), "no choice stays out of the file");
+        s.rotation = Some(Rotation::Fixed(1));
         s.apply_to(&mut cfg, &paths());
         assert_eq!(cfg.get("rotation"), Some("1"));
-        s.rotation = Rotation::Auto;
+        s.rotation = Some(Rotation::Auto);
         s.apply_to(&mut cfg, &paths());
         assert_eq!(cfg.get("rotation"), Some("auto"));
     }
