@@ -8,8 +8,10 @@
 //   off            only the battery idle timeout (idle_cfg.h), as before
 //   quiet hours    dark between two times of day, whatever the computer and
 //                  its sessions are doing; the chimes stay silent too
-//   with computer  dark once the computer has been gone for a while (asleep,
-//                  off or out of range), awake again when it is back
+//   with computer  dark once the BLE link to the computer has been down for
+//                  a while, as when it is asleep, off or out of range, and
+//                  awake again when the link is back. The link is all the
+//                  device goes by: it can't see the computer sleeping
 //
 // While either keeps the panel dark, a touch or a button lights it for a
 // moment (SLEEP_PEEK_MS).
@@ -48,7 +50,7 @@ struct DisplaySleepInputs {
     uint32_t input_idle_ms;         // since a touch or a press on the device itself
     bool     quiet_hours;           // the quiet hours are running
     bool     computer_linked;       // the computer holds the BLE link
-    uint32_t computer_gone_ms;      // how long it hasn't; unused while linked
+    uint32_t computer_gone_ms;      // how long the link has been down; unused while linked
 };
 
 // Whether the panel should be dark.

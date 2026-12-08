@@ -304,7 +304,8 @@ pub enum DisplaySleep {
     Off,
     /// Through the [`QuietHours`], whatever the computer is doing.
     QuietHours,
-    /// While the computer is asleep, off or out of range.
+    /// While the BLE link to the computer is down, as when it is asleep,
+    /// off or out of range. The link is all the device goes by.
     WithComputer,
 }
 

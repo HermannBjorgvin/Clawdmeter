@@ -773,7 +773,8 @@ impl SettingsView {
         pane = pane.child(field(
             t,
             "Display sleep",
-            "When the panel goes dark on its own while plugged in. A touch or a button lights it for a moment.",
+            "Darkens the panel while plugged in: through quiet hours, or while the Bluetooth link to the computer \
+             is down. A touch or a button lights it for a moment.",
             segmented(
                 t,
                 "display-sleep",
