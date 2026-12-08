@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <lvgl.h>
 
+#include "display_geometry.h"
 #include "hal/board_caps.h"
 #include "layout.h"
 #include "minimal_mode.h"
@@ -39,10 +40,11 @@ static lv_obj_t* make_label(lv_obj_t* parent, const lv_font_t* font, lv_color_t 
 // top layer) and costs nothing on a board that never updates.
 static void build(void) {
     const BoardCaps& caps = board_caps();
-    const Layout L = layout_compute({ caps.width, caps.height, caps.round_panel });
+    const DisplayGeometry g = display_geometry();
+    const Layout L = layout_compute({ g.width, g.height, caps.round_panel });
     panel = lv_obj_create(lv_layer_top());
     lv_obj_remove_style_all(panel);
-    lv_obj_set_size(panel, caps.width, caps.height);
+    lv_obj_set_size(panel, g.width, g.height);
     lv_obj_set_style_bg_color(panel, THEME_BG, 0);
     lv_obj_set_style_bg_opa(panel, LV_OPA_COVER, 0);
     // Taps land here, not on the meters underneath; on the confirmation they
@@ -71,7 +73,7 @@ static void build(void) {
     note = make_label(panel, L.pair_font[3], THEME_DIM, w);
 
     bar_w = (int16_t)(w * 4 / 5);
-    bar_h = (int16_t)(caps.height >= 300 ? 10 : caps.mono_panel ? 8 : 6);
+    bar_h = (int16_t)(g.height >= 300 ? 10 : caps.mono_panel ? 8 : 6);
     bar = lv_bar_create(panel);
     lv_obj_remove_style_all(bar);
     lv_obj_set_size(bar, bar_w, bar_h);
@@ -90,14 +92,14 @@ static void build(void) {
 
 // Stack the four parts in the middle of the panel.
 static void place(void) {
-    const BoardCaps& caps = board_caps();
+    const DisplayGeometry g = display_geometry();
     lv_obj_update_layout(panel);
-    const int16_t gap = (int16_t)(caps.height / 24);
+    const int16_t gap = (int16_t)(g.height / 24);
     const int16_t th = (int16_t)lv_obj_get_height(title);
     const int16_t ph = (int16_t)lv_obj_get_height(pct_label);
     const int16_t nh = (int16_t)lv_obj_get_height(note);
     const int16_t total = th + gap + ph + gap + bar_h + gap + nh;
-    int16_t y = (int16_t)((caps.height - total) / 2);
+    int16_t y = (int16_t)((g.height - total) / 2);
     lv_obj_align(title, LV_ALIGN_TOP_MID, 0, y);
     y += th + gap;
     lv_obj_align(pct_label, LV_ALIGN_TOP_MID, 0, y);
@@ -177,6 +179,18 @@ void ota_ui_hide(void) {
 
 bool ota_ui_visible(void) {
     return panel && !lv_obj_has_flag(panel, LV_OBJ_FLAG_HIDDEN);
+}
+
+// A hidden overlay is rebuilt on demand. A visible one keeps its phase
+// and progress while the panel changes size.
+void ota_ui_relayout(void) {
+    if (!panel) return;
+    const bool visible = ota_ui_visible();
+    const OtaUiPhase phase = (OtaUiPhase)shown_phase;
+    lv_obj_delete(panel);
+    panel = nullptr;
+    shown_phase = -1;
+    if (visible) ota_ui_show(phase, shown_pct);
 }
 
 void ota_ui_tick(void) {

@@ -7,7 +7,6 @@ static const BoardCaps caps = {
     .height = LCD_HEIGHT,
     .round_panel = false,
     .button_count = 1,
-    .has_rotation = false,
     .has_battery = true,
     .has_imu = false,
     .minimal_ui = true,        // e-paper: meters + a still corner Clawd, no animation

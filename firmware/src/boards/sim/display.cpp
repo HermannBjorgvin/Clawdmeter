@@ -9,6 +9,9 @@
 #include "../../clawd_director.h"
 #include "../../hal/board_caps.h"
 #include "../../hal/mono_panel.h"
+#include "../../clawd_prefs.h"
+#include "../../display_geometry.h"
+#include "../../rotation_transition.h"
 
 static SDL_Window*   win = NULL;
 static SDL_Renderer* ren = NULL;
@@ -17,6 +20,13 @@ static uint16_t*     shadow = NULL;   // full-frame RGB565 — what the panel "s
 static uint8_t       brightness = 200;
 static bool          dirty = false;
 static uint32_t      frame_version = 0;   // moves with every flush and brightness change
+static int           tex_w = 0, tex_h = 0; // the window's size: the picture as turned
+
+// The frame as the board shows it: the upright LCD_WIDTH x LCD_HEIGHT, or
+// swapped after a quarter turn (SIM_TURNS). The window shows what a viewer
+// sees, so it takes the turned size; the panel's own MADCTL isn't simulated.
+static int fw(void) { return display_geometry().width; }
+static int fh(void) { return display_geometry().height; }
 
 // A 1-bit panel (SIM_MONO=1) is e-paper: no backlight, so no dimming.
 static uint8_t shown_brightness(void) { return board_caps().mono_panel ? 255 : brightness; }
@@ -39,15 +49,16 @@ static void edge_watch(void) {
     char cur[512];
     int n = 0;
     n += snprintf(cur + n, sizeof(cur) - n, "rows");
-    for (int r = LCD_HEIGHT - EDGE_ROWS; r < LCD_HEIGHT; r++) {
+    const int W = fw(), H = fh();
+    for (int r = H - EDGE_ROWS; r < H; r++) {
         int c = 0;
-        for (int x = 0; x < LCD_WIDTH; x++) c += shadow[r * LCD_WIDTH + x] != 0;
+        for (int x = 0; x < W; x++) c += shadow[r * W + x] != 0;
         n += snprintf(cur + n, sizeof(cur) - n, " %d", c);
     }
     n += snprintf(cur + n, sizeof(cur) - n, " | cols");
-    for (int x = LCD_WIDTH - EDGE_ROWS; x < LCD_WIDTH; x++) {
+    for (int x = W - EDGE_ROWS; x < W; x++) {
         int c = 0;
-        for (int y = 0; y < LCD_HEIGHT; y++) c += shadow[y * LCD_WIDTH + x] != 0;
+        for (int y = 0; y < H; y++) c += shadow[y * W + x] != 0;
         n += snprintf(cur + n, sizeof(cur) - n, " %d", c);
     }
     if (strcmp(cur, last) == 0) return;
@@ -58,7 +69,14 @@ static void edge_watch(void) {
 static void present(void) {
     if (sim_ctrl_active()) { dirty = false; return; }   // the host reads sim_display_pixels()
     edge_watch();
-    SDL_UpdateTexture(tex, NULL, shadow, LCD_WIDTH * 2);
+    if (fw() != tex_w || fh() != tex_h) {
+        // Turned to a new size: the window and its texture follow.
+        tex_w = fw(); tex_h = fh();
+        SDL_DestroyTexture(tex);
+        tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_RGB565, SDL_TEXTUREACCESS_STREAMING, tex_w, tex_h);
+        SDL_SetWindowSize(win, tex_w, tex_h);
+    }
+    SDL_UpdateTexture(tex, NULL, shadow, tex_w * 2);
     // AMOLED brightness → linear dim of the whole frame.
     const uint8_t b = shown_brightness();
     SDL_SetTextureColorMod(tex, b, b, b);
@@ -84,6 +102,8 @@ void display_hal_init(void) {
     }
     tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_RGB565,
                             SDL_TEXTUREACCESS_STREAMING, LCD_WIDTH, LCD_HEIGHT);
+    tex_w = LCD_WIDTH; tex_h = LCD_HEIGHT;
+    // Same pixel count in either orientation.
     shadow = (uint16_t*)calloc((size_t)LCD_WIDTH * LCD_HEIGHT, 2);
 }
 
@@ -106,8 +126,9 @@ static bool off_glass(int32_t px, int32_t py) {
     static int round = -1;
     if (round < 0) round = board_caps().round_panel;
     if (!round) return false;
-    const int32_t d = LCD_WIDTH < LCD_HEIGHT ? LCD_WIDTH : LCD_HEIGHT;
-    const int32_t dx = 2 * px + 1 - LCD_WIDTH, dy = 2 * py + 1 - LCD_HEIGHT;
+    const int32_t W = fw(), H = fh();
+    const int32_t d = W < H ? W : H;
+    const int32_t dx = 2 * px + 1 - W, dy = 2 * py + 1 - H;
     return dx * dx + dy * dy > d * d;
 }
 
@@ -119,17 +140,18 @@ static uint16_t printed(uint16_t p) { return mono_ink565(p) ? 0x0000 : 0xFFFF; }
 void display_hal_draw_bitmap(int32_t x, int32_t y, int32_t w, int32_t h,
                              const uint16_t* pixels) {
     const bool mono = board_caps().mono_panel;
+    const int32_t W = fw(), H = fh();
     for (int32_t row = 0; row < h; row++) {
         int32_t dy = y + row;
-        if (dy < 0 || dy >= LCD_HEIGHT) continue;
+        if (dy < 0 || dy >= H) continue;
         int32_t sx = x < 0 ? -x : 0;
         int32_t cw = w - sx;
-        if (x + sx + cw > LCD_WIDTH) cw = LCD_WIDTH - (x + sx);
+        if (x + sx + cw > W) cw = W - (x + sx);
         if (cw <= 0) continue;
-        memcpy(&shadow[dy * LCD_WIDTH + x + sx], &pixels[(size_t)row * w + sx],
+        memcpy(&shadow[dy * W + x + sx], &pixels[(size_t)row * w + sx],
                (size_t)cw * 2);
         for (int32_t px = x + sx; px < x + sx + cw; px++) {
-            uint16_t* out = &shadow[dy * LCD_WIDTH + px];
+            uint16_t* out = &shadow[dy * W + px];
             if (mono) *out = printed(*out);
             if (off_glass(px, dy)) *out = BEZEL;
         }
@@ -138,7 +160,12 @@ void display_hal_draw_bitmap(int32_t x, int32_t y, int32_t w, int32_t h,
     frame_version++;
 }
 
+// SIM_TURNS: the same blank, switch, relayout and ramp as a real board;
+// "switching" the sim's panel is only the window following the new size.
+static void apply_turn(uint8_t) {}
+
 void display_hal_tick(void) {
+    if (board_caps().orient_turns) rotation_transition_tick(display_rotation_quadrant(), apply_turn);
     if (dirty) present();
 }
 
@@ -167,7 +194,7 @@ void sim_display_screenshot(const char* path) {
         path = buf;
     }
     SDL_Surface* s = SDL_CreateRGBSurfaceWithFormatFrom(
-        shadow, LCD_WIDTH, LCD_HEIGHT, 16, LCD_WIDTH * 2, SDL_PIXELFORMAT_RGB565);
+        shadow, fw(), fh(), 16, fw() * 2, SDL_PIXELFORMAT_RGB565);
     if (s && SDL_SaveBMP(s, path) == 0) printf("screenshot: %s\n", path);
     else printf("screenshot failed: %s\n", SDL_GetError());
     if (s) SDL_FreeSurface(s);

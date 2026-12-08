@@ -132,7 +132,7 @@ static void fuzz(uint32_t seed, uint32_t total_ms, bool has_big) {
         t += gap;
         UsageData d = live_payload();
         SignalsUpdate sig = no_signal();
-        switch (fz_next() % 17) {
+        switch (fz_next() % 18) {
         case 0: case 1:  world.activity = (int)fz_range(0, 3); break;
         case 2:          world.activity = 3; break;
         case 3: case 4:  sig.event_fired = true; sig.event = "psb"[fz_next() % 3]; sig.event_seq = ++es; break;
@@ -156,6 +156,14 @@ static void fuzz(uint32_t seed, uint32_t total_ms, bool has_big) {
             } else {
                 director_set_tap_face(fz_next() % 3 != 0);
             }
+            continue;
+        case 16:
+            // The panel turned portrait <-> landscape mid-beat: ui_relayout()
+            // rebuilds the corner mascot and the performer, then the director.
+            mascot_destroy();
+            performer_destroy();
+            director_relayout();
+            check_one_clawd();
             continue;
         default:         break;                   // a quiet stretch
         }

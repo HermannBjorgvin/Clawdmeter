@@ -47,7 +47,9 @@
 #define SND_VOLUME           70    // ES8311 0..100
 
 #define BOARD_HAS_SECONDARY_BUTTON 0
-#define BOARD_HAS_ROTATION         1
+// Orientation (BoardCaps::orient_turns / orient_auto, `ro`): all four turns (ST7796 setRotation; 1 and 3 are landscape 480x320, relaid out live); Auto = the QMI8658, which flips 0/180 only.
+#define BOARD_ORIENT_TURNS         0x0F
+#define BOARD_ORIENT_AUTO          ORIENT_AUTO_IMU
 #define BOARD_HAS_IMU              1
 #define BOARD_HAS_BATTERY          1
 #define BOARD_HAS_IO_EXPANDER      1

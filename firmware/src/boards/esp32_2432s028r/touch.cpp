@@ -1,5 +1,7 @@
 #include "../../hal/touch_hal.h"
 #include "board.h"
+#include "../../orientation.h"
+#include "../../rotation_transition.h"
 #include <Arduino.h>
 #include <SPI.h>
 
@@ -119,8 +121,14 @@ void touch_hal_read(uint16_t* x, uint16_t* y, bool* pressed) {
     b = 4095u - b;
 #endif
 
-    *x = (uint16_t)((a * (LCD_WIDTH - 1)) / 4095u);
-    *y = (uint16_t)((b * (LCD_HEIGHT - 1)) / 4095u);
+    // Calibrated in the native portrait frame, then turned to what the panel
+    // shows (never the requested turn, so touch can't run ahead of it).
+    const int px = (int)((a * (LCD_NATIVE_WIDTH - 1)) / 4095u);
+    const int py = (int)((b * (LCD_NATIVE_HEIGHT - 1)) / 4095u);
+    int tx, ty;
+    orient_map_touch(rotation_transition_shown(), LCD_NATIVE_WIDTH, LCD_NATIVE_HEIGHT, px, py, &tx, &ty);
+    *x = (uint16_t)tx;
+    *y = (uint16_t)ty;
     *pressed = true;
 
 #ifdef TOUCH_DEBUG

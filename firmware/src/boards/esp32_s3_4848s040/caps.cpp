@@ -7,7 +7,6 @@ static const BoardCaps caps = {
     .height       = LCD_HEIGHT,
     .round_panel = false,
     .button_count = 0,
-    .has_rotation = false,
     .has_battery  = false,
     .has_imu      = false,
     .minimal_ui   = false,   // full animated UI; true for e-ink / slow panels

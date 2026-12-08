@@ -18,6 +18,5 @@
 #define LCD_RST 21
 #define LCD_BL 22
 #define BTN_PWR_GPIO 9
-#define BOARD_HAS_ROTATION 0
 #define BOARD_HAS_BATTERY 0
 #define BOARD_HAS_IMU 0

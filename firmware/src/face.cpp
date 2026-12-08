@@ -5,6 +5,7 @@
 #include "field.h"
 #include "face_motion.h"
 #include "hal/board_caps.h"
+#include "display_geometry.h"
 #include <lvgl.h>
 #include <Arduino.h>
 
@@ -200,8 +201,8 @@ static FacePose gone_pose(void) {
 }
 
 void face_init(void) {
-    const BoardCaps& c = board_caps();
-    W = c.width; H = c.height;
+    const DisplayGeometry g = display_geometry();   // the size right now, turned or not
+    W = g.width; H = g.height;
     mind = W < H ? W : H;
     eye_cx[0] = W / 2 - S(80);
     eye_cx[1] = W / 2 + S(80);
@@ -350,6 +351,18 @@ void face_hide_now(void) {
     blink_phase = 0; glance_phase = 0; glance_cur = 0; interest_g = 0;
     set_squint(false);
     rest_hidden();
+}
+
+void face_destroy(void) {
+    if (!root) return;
+    face_hide_now();                       // stops both animations, ends any perf window
+    lv_obj_delete(root);                   // the field and the eyes on it
+    root = NULL;
+    field.obj = NULL;
+    visible = false;
+    moving = false;
+    resting = false;
+    settling = false;
 }
 
 bool face_visible(void) { return visible; }

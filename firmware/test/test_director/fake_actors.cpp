@@ -113,6 +113,7 @@ bool mascot_hurry_home(void) {
 
 void mascot_place_away(void) { m_stay_away = false; m_mode = M_AWAY; }
 void mascot_reset(void) { m_attn = false; m_stay_away = false; m_seat(); }
+void mascot_destroy(void) { m_attn = false; m_stay_away = false; m_seat(); }
 void mascot_set_minimal(bool on) { m_minimal = on; mascot_reset(); }
 
 void mascot_attention(bool on, bool to_seat) {
@@ -186,6 +187,7 @@ static PState   p_state = P_OFF;
 static uint32_t p_until = 0;
 
 void performer_init(lv_obj_t*, int) {}
+void performer_destroy(void) { p_state = P_OFF; }
 bool performer_available(void) { return world.has_big; }
 void performer_place_offstage(int) { p_state = P_OFF; }
 void performer_walk_home(uint16_t spd) {
@@ -211,6 +213,7 @@ static FState   f_state = F_HIDDEN;
 static uint32_t f_until = 0, f_busy_until = 0;
 
 void face_init(void) {}
+void face_destroy(void) { f_state = F_HIDDEN; }
 void face_tick(void) {
     if (!done(f_until)) return;
     if (f_state == F_RISING) f_state = F_UP;

@@ -3,6 +3,8 @@
 #define BOARD_NAME "Waveshare AMOLED 1.75"
 #define LCD_WIDTH 466
 #define LCD_HEIGHT 466
+#define BOARD_ORIENT_TURNS         0x0F
+#define BOARD_ORIENT_AUTO          ORIENT_AUTO_IMU
 #define LCD_CS 12
 #define LCD_SCLK 38
 #define LCD_SDIO0 4

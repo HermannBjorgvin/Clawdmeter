@@ -17,6 +17,9 @@
 // lurk trip is skipped and attention is a wave and point from his seat.
 
 lv_obj_t* mascot_create(lv_obj_t *parent, int slot_x, int feet_y, int cell);
+// Delete his widgets before a relayout (ui_relayout); the buffers are kept
+// for the next mascot_create().
+void mascot_destroy(void);
 void mascot_tick(void);
 
 bool mascot_seated(void);            // in his seat, between acts

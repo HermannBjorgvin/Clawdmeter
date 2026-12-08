@@ -10,7 +10,6 @@ static const BoardCaps caps = {
     // board with no primary button (the HID Space / Shift+Tab paths simply
     // never fire).
     .button_count = 0,
-    .has_rotation = (bool)BOARD_HAS_ROTATION,
     .has_battery  = (bool)BOARD_HAS_BATTERY,
     .has_imu      = (bool)BOARD_HAS_IMU,
     .minimal_ui   = false,   // full animated UI

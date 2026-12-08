@@ -4,7 +4,7 @@
 #include <Wire.h>
 #include <ImuDrv.hpp>
 
-// QMI8658 is populated but rotation is disabled (BOARD_HAS_ROTATION=0, and
+// QMI8658 is populated but rotation is disabled (no BOARD_ORIENT_TURNS, and
 // the C6 has no PSRAM headroom for the rotation strip). We still initialize
 // it to keep the shared I2C bus healthy. Always reports quadrant 0.
 

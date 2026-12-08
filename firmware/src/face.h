@@ -16,6 +16,9 @@
 // director.
 
 void face_init(void);
+// Delete the face before a relayout (the director builds it again at the
+// new size with face_init).
+void face_destroy(void);
 void face_tick(void);
 
 void face_rise(void);          // up from the bottom bezel, overshoot, settle

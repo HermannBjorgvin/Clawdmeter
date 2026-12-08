@@ -7,7 +7,6 @@ static BoardCaps caps = {
     .width = LCD_WIDTH,
     .height = LCD_HEIGHT,
     .button_count = (uint8_t)(1 + BOARD_HAS_SECONDARY_BUTTON),
-    .has_rotation = (bool)BOARD_HAS_ROTATION,
     .has_battery  = false,   // set below once the expander is known
     .has_imu      = (bool)BOARD_HAS_IMU,
     .minimal_ui   = false,   // full animated UI; true for e-ink / slow panels

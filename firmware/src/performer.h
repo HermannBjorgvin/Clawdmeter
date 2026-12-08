@@ -23,6 +23,9 @@
 
 // feet_y: the screen row his feet stand on at home (the floor he performs on).
 void performer_init(lv_obj_t *parent, int feet_y);
+// Delete the full-size sprite and free its buffers before a relayout
+// (ui_relayout builds a new one for the new size).
+void performer_destroy(void);
 void performer_tick(void);
 bool performer_available(void);
 

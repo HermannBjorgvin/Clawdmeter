@@ -2,7 +2,7 @@
 
 Hardware notes for this board. Shared firmware rules are in `firmware/CLAUDE.md`.
 
-This folder also builds the Waveshare ESP32-S3-Touch-LCD-2.8C: env `waveshare_lcd_28c` `extends` `waveshare_lcd_21` and adds `-DBOARD_LCD28C` (the `esp32_2432s024c_landscape` pattern). Its differences are under `#ifdef BOARD_LCD28C`; see "LCD-2.8C variant" below. With the flag off the image is the 2.1's (checked: byte-identical apart from the build timestamp and image hashes).
+This folder also builds the Waveshare ESP32-S3-Touch-LCD-2.8C: env `waveshare_lcd_28c` `extends` `waveshare_lcd_21` and adds `-DBOARD_LCD28C`. Its differences are under `#ifdef BOARD_LCD28C`; see "LCD-2.8C variant" below. With the flag off the image is the 2.1's (checked: byte-identical apart from the build timestamp and image hashes).
 
 Waveshare ESP32-S3-Touch-LCD-2.1 (ST7701S RGB parallel, 480×480 **round**, CST820 touch). The 2.1B is the same board with 2.5D curved cover glass; one env serves both. Build env: `waveshare_lcd_21`. **RGB-panel port** on the LCD-4 scheme: Arduino_ESP32RGBPanel + bounce buffers, PSRAM frame buffer. Module is ESP32-S3R8 (8 MB OPI PSRAM) with 16 MB flash. Pins are from Waveshare's schematic and ESP-IDF demo; they agree.
 
@@ -18,7 +18,7 @@ Waveshare ESP32-S3-Touch-LCD-2.1 (ST7701S RGB parallel, 480×480 **round**, CST8
 - Battery: ETA6098 standalone charger (no I2C). BAT_ADC on GPIO 4 behind a 200k/100k divider (×3). Charging is unknowable. VBUS is always reported present (like the LCD-4) so USB desk use never idle-sleeps; on battery the display doesn't idle-sleep either.
 - Buttons: BOOT (GPIO 0) only. RESET is EN; SW1 is the battery power slide switch. No PWR role (`has_pwr_button = false`): re-pairing is the 5 s touch hold on the pairing hint, or the `unpair` serial command.
 - Buzzer: active, on/off via EXIO8. It can't play the ding, so `sound.cpp` plays three short beeps through the shared `buzzer` (alerts, session resets, the `chime`/`buzz` serial command), and one at boot where the speaker boards ding. `io_expander_set()` returns false on a failed write, so a failed "off" is retried every 200 ms; with no expander it reports success (nothing to drive). The shadow latch changes only when a write lands, so a failed "on" can't be replayed by a later write for another pin, and a run of failed writes logs once, then once more when writes work again. `chime <gain> [volume]` beeps like `chime` (nothing to tune). `io_expander_init()` writes the latch with the buzzer off, so a reset mid-beep comes back silent as long as the expander answers after the bus recovery; if it doesn't (logged as not found), nothing can switch the buzzer off until power is removed.
-- QMI8658 is populated but unused: no CPU-rotation path for the RGB panel yet (`BOARD_HAS_ROTATION 0`).
+- QMI8658 is populated but unused: no CPU-rotation path for the RGB panel yet (no `BOARD_ORIENT_TURNS`).
 
 ## Hardware status
 
