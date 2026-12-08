@@ -20,14 +20,14 @@ sync with the compile-time `BOARD_HAS_*` flags in `board.h`.
 | `display_hal_begin`         | `gfx->begin()`, clear screen, set default brightness. Allocate any rotation buffers needed by `display_hal_draw_bitmap`. |
 | `display_hal_set_brightness`| Pass-through to the driver. Driver-defined scale (typically 0..255). |
 | `display_hal_draw_bitmap`   | Push a w×h RGB565 strip at (x, y). If the panel can't rotate natively, apply CPU rotation here before pushing, by `rotation_transition_shown()` (`rotation_transition.h`): the orientation the panel shows, which only `display_hal_tick` changes. Read it here and in touch, never the IMU directly, or `ro` is ignored and strips can land in a half-switched frame. **Must complete inside LVGL's render budget** (a few ms at typical strip sizes). |
-| `display_hal_tick`          | Per-loop housekeeping. Rotating boards call `rotation_transition_tick(display_rotation_quadrant(), apply)` here: it blanks, switches (`apply`, or nullptr for CPU rotation), redraws and ramps the brightness back. `display_rotation_quadrant()` (`clawd_prefs.h`) is the IMU's quadrant on auto, else the app's fixed `ro`. No-op on boards without rotation. |
+| `display_hal_tick`          | Per-loop housekeeping. Rotating boards call `rotation_transition_tick(display_rotation_quadrant(), apply)` here: it blanks, switches (`apply`, or nullptr for CPU rotation), redraws and ramps the brightness back. `display_rotation_quadrant()` (`clawd_prefs.h`) is the IMU's quadrant on auto, else the app's fixed `ro`. No-op on boards without rotation. When the turn's size differs (an odd turn on a non-square panel), the transition calls `display_geometry_apply_turn()`: LVGL's resolution changes and the UI, face, mascot and performer are rebuilt at the new size while the panel is dark (`ui_relayout`, `director_relayout`). The driver's own rotation (`setRotation`) must therefore change its addressable width and height too; never reboot to apply one. |
 | `display_hal_round_area`    | LVGL invalidate-area hook. Most QSPI AMOLED drivers expect even-aligned flush regions; apply `& ~1` / `| 1` to coordinates. |
 
 ## `touch_hal.h`
 
 | Function          | Responsibility |
 |-------------------|----------------|
-| `touch_hal_init`  | Initialize the controller and configure interrupts or polling. Configure axis swap / mirror so coordinates returned in `touch_hal_read` match the panel's pixel coordinates after any rotation. |
+| `touch_hal_init`  | Initialize the controller and configure interrupts or polling. Configure axis swap / mirror so coordinates returned in `touch_hal_read` match the panel's pixel coordinates after any rotation. Boards that turn map native coordinates with `orient_map_touch(rotation_transition_shown(), …)` (`orientation.h`), so touch and picture always agree. |
 | `touch_hal_read`  | Return the latest sample. **Hard requirement: complete in well under 5 ms** — LVGL polls this every screen refresh and any I2C burst longer than a screen tick will visibly stutter. |
 
 Follow the project dependency policy when choosing a driver. The
