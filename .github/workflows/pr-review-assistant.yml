@@ -107,6 +107,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
+      actions: read
     steps:
       - uses: actions/checkout@v4
         with:
@@ -117,6 +118,12 @@ jobs:
           node-version: '24'
       - working-directory: tools/pr-review
         run: npm ci --ignore-scripts --no-audit
+      - name: Read failure diagnostic if available
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: review-failure-${{ needs.select.outputs.pr }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/review-failure
       - working-directory: tools/pr-review
         env:
           GH_TOKEN: ${{ github.token }}

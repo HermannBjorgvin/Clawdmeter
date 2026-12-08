@@ -1,5 +1,7 @@
 # PR review assistant
 
+Model failures are classified by `failure.ts` from the action's documented `execution_file` output. `capture-failure.ts` consumes that file after each model step, including successful steps, so a later startup failure cannot reuse stale diagnostic data. The failed action still fails the job. Only an allowlisted category, stage, HTTP status and optional structured reset timestamp are saved in a one-day artifact scoped to the PR and run attempt; raw conversations and error prose are never uploaded. The notification job reads that artifact when available and mentions the owner with the cause and retry instructions. Missing or malformed diagnostics use a generic failure message. HTTP 429 means rate limiting, not necessarily an exhausted subscription. Reset times require a rejected SDK limit event and an errored result; text-only reset hints are not parsed. No automatic retry is scheduled.
+
 Run from this directory with Node 24 or newer.
 
 ```sh

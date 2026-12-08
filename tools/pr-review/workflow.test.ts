@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, writeFile, rm } from "node:fs/promises"
+import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
@@ -413,6 +413,34 @@ test("review lifecycle against simulated GitHub, without models or external writ
     add("Keep together.", owner)
     await cycle({ trigger: "comment", answers: () => ({ ...request, split: "keep" }) })
     assert.equal(reviews.at(-1)?.state, "APPROVED")
+  })
+  await t.test("failure notification uses diagnostics, deduplicates, and survives missing or malformed artifacts", async () => {
+    reset()
+    process.env.PR_NUMBER = "307"
+    process.env.RUNNER_TEMP = scratch
+    const directory = join(scratch, "review-failure")
+    await mkdir(directory)
+    const path = join(directory, "failure.json")
+    for (const diagnostic of [
+      JSON.stringify({ version: 1, stage: "intake", category: "rate_limit", status: 429 }),
+      "private-content", "",
+    ]) {
+      process.env.GITHUB_RUN_ID = String(++attempt)
+      if (diagnostic) await writeFile(path, diagnostic)
+      else await rm(path, { force: true })
+      await import(`./notify-run.ts?${++attempt}`)
+      const posted = comments.at(-1)!
+      assert.match(posted.body, /@HermannBjorgvin/)
+      assert.match(posted.body, /Well, this is embarrassing/)
+      assert.match(posted.body, /Please review again/)
+      assert.match(posted.body, /Workflow run/)
+      assert.doesNotMatch(posted.body, /private-content/)
+      assert.match(posted.body, diagnostic.startsWith("{") ? /Claude reported a rate limit/ : /no specific cause could be confirmed/)
+      const count = comments.length
+      await import(`./notify-run.ts?${++attempt}`)
+      assert.equal(comments.length, count)
+    }
+    assert.equal(reviews.length, 0)
   })
 })
 

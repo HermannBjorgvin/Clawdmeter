@@ -57,6 +57,14 @@ jobs:
             --model haiku --effort low --max-turns 4 --tools "Read,StructuredOutput"
             --allowedTools "Read(./tools/pr-review/.review/replies.json),Read(./tools/pr-review/reply-prompt.md),StructuredOutput"
             --json-schema '${{ steps.plan.outputs.replySchema }}'
+      - name: Capture conversation failure
+        if: "!cancelled() && (steps.triage.outcome == 'success' || steps.triage.outcome == 'failure')"
+        working-directory: tools/pr-review
+        env:
+          MODEL_STAGE: triage
+          MODEL_OUTCOME: ${{ steps.triage.outcome }}
+          EXECUTION_FILE: ${{ steps.triage.outputs.execution_file }}
+        run: node capture-failure.ts
       - id: normalize
         if: steps.plan.outputs.usable == 'true'
         working-directory: tools/pr-review
@@ -76,6 +84,14 @@ jobs:
             --model sonnet --effort low --max-turns 10 --tools "Read,Glob,Grep,StructuredOutput"
             --allowedTools "Read(./tools/pr-review/.review/**),Read(./tools/pr-review/intake-prompt.md),Glob,Grep,StructuredOutput"
             --json-schema '${{ steps.plan.outputs.intakeSchema }}'
+      - name: Capture intake failure
+        if: "!cancelled() && (steps.intake.outcome == 'success' || steps.intake.outcome == 'failure')"
+        working-directory: tools/pr-review
+        env:
+          MODEL_STAGE: intake
+          MODEL_OUTCOME: ${{ steps.intake.outcome }}
+          EXECUTION_FILE: ${{ steps.intake.outputs.execution_file }}
+        run: node capture-failure.ts
       - id: gate
         if: steps.normalize.outputs.review == 'true'
         working-directory: tools/pr-review
@@ -96,6 +112,14 @@ jobs:
             --tools "Read,Glob,Grep,StructuredOutput"
             --allowedTools "Read(./tools/pr-review/.review/**),Read(./tools/pr-review/review-prompt.md),Read(./.github/pull_request_template.md),Read(./CLAUDE.md),Glob,Grep,StructuredOutput"
             --json-schema '${{ steps.plan.outputs.schema }}'
+      - name: Capture code review failure
+        if: "!cancelled() && (steps.claude.outcome == 'success' || steps.claude.outcome == 'failure')"
+        working-directory: tools/pr-review
+        env:
+          MODEL_STAGE: claude
+          MODEL_OUTCOME: ${{ steps.claude.outcome }}
+          EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
+        run: node capture-failure.ts
       - id: validate
         if: steps.plan.outputs.active == 'true'
         working-directory: tools/pr-review
@@ -116,6 +140,14 @@ jobs:
             --model haiku --effort low --max-turns 4 --tools "Read,StructuredOutput"
             --allowedTools "Read(./tools/pr-review/.review/late-replies.json),Read(./tools/pr-review/reply-prompt.md),StructuredOutput"
             --json-schema '${{ steps.validate.outputs.replySchema }}'
+      - name: Capture late-reply failure
+        if: "!cancelled() && (steps.late.outcome == 'success' || steps.late.outcome == 'failure')"
+        working-directory: tools/pr-review
+        env:
+          MODEL_STAGE: late
+          MODEL_OUTCOME: ${{ steps.late.outcome }}
+          EXECUTION_FILE: ${{ steps.late.outputs.execution_file }}
+        run: node capture-failure.ts
       - name: Seal review handoff
         if: steps.plan.outputs.active == 'true'
         working-directory: tools/pr-review
@@ -133,6 +165,14 @@ jobs:
           path: tools/pr-review/.review/handoff.json
           include-hidden-files: true
           if-no-files-found: error
+          retention-days: 1
+      - name: Preserve failure diagnostic
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: review-failure-${{ inputs.pr }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/review-failure/failure.json
+          if-no-files-found: ignore
           retention-days: 1
   finish:
     needs: analyze

@@ -11,5 +11,5 @@ export async function notify(number: number, reason: string) {
   if (comments.some(c => c.user?.login === "github-actions[bot]" && c.body?.endsWith(marker))) return
   const link = process.env.GITHUB_RUN_ID ? ` [Workflow run](https://github.com/${target.owner}/${target.repo}/actions/runs/${run}).` : ""
   await api.rest.issues.createComment({ ...target, issue_number: number,
-    body: `@${target.owner} — the review needs attention.\n\n${reason}\n\nReply in the PR conversation with **“Please review again”**, or manually run **PR review assistant** for #${number} in **publish** mode.${link}\n\n${marker}` })
+    body: `@${target.owner} — the review needs attention.\n\n${reason}\n\nTo retry, reply in the PR conversation with **“Please review again”**, or manually run **PR review assistant** for this pull request in **publish** mode.${link}\n\n${marker}` })
 }
