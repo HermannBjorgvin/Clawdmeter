@@ -17,7 +17,7 @@ static BoardCaps make_caps(void) {
     .height = LCD_HEIGHT,
     .round_panel = false,    // SIM_CIRCLE=1 below
     .button_count = 2,      // B and N keys stand in for BOOT + GPIO18
-    .orient_turns = 0,       // SIM_ROTATE=1 below
+    .orient_turns = 0,       // SIM_TURNS=<mask> below
     .orient_auto  = ORIENT_AUTO_NONE,
     .has_battery = true,    // fake battery, adjustable with -/=
     .has_imu = false,

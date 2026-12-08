@@ -9,7 +9,7 @@ void tearDown(void) {}
 
 static const uint8_t ALL = 0x0F;
 static const uint8_t CYD_28R = 0x03;   // portrait + its landscape (turn 1)
-static const uint8_t CYD_24C = 0x09;   // portrait + its landscape (turn 3)
+static const uint8_t CYD_24C = 0x03;   // portrait + its landscape (turn 1, MADCTL 0x88 -> 0xE8)
 
 static void test_supported(void) {
     // A square IMU board: auto and all four.
@@ -18,8 +18,8 @@ static void test_supported(void) {
     TEST_ASSERT_FALSE(orient_supported(CYD_28R, 0, -1));
     TEST_ASSERT_TRUE(orient_supported(CYD_28R, 0, 1));
     TEST_ASSERT_FALSE(orient_supported(CYD_28R, 0, 3));
-    TEST_ASSERT_TRUE(orient_supported(CYD_24C, 0, 3));
-    TEST_ASSERT_FALSE(orient_supported(CYD_24C, 0, 1));
+    TEST_ASSERT_TRUE(orient_supported(CYD_24C, 0, 1));
+    TEST_ASSERT_FALSE(orient_supported(CYD_24C, 0, 3));
     // Out of range, and a board that never turns.
     TEST_ASSERT_FALSE(orient_supported(ALL, 1, 4));
     TEST_ASSERT_FALSE(orient_supported(ALL, 1, -2));
@@ -33,8 +33,8 @@ static void test_default_and_resolve(void) {
     TEST_ASSERT_EQUAL_INT(-2, orient_default(0, 0));      // never turns
     // A stored value this board can't show falls back; one it can is kept.
     TEST_ASSERT_EQUAL_INT(0, orient_resolve(CYD_28R, 0, -1));
-    TEST_ASSERT_EQUAL_INT(0, orient_resolve(CYD_24C, 0, 1));
-    TEST_ASSERT_EQUAL_INT(3, orient_resolve(CYD_24C, 0, 3));
+    TEST_ASSERT_EQUAL_INT(0, orient_resolve(CYD_24C, 0, 3));   // a stale pre-release 3
+    TEST_ASSERT_EQUAL_INT(1, orient_resolve(CYD_24C, 0, 1));
     TEST_ASSERT_EQUAL_INT(2, orient_resolve(ALL, 1, 2));
     TEST_ASSERT_EQUAL_INT(-1, orient_resolve(ALL, 1, 7));
 }
@@ -86,8 +86,8 @@ static void test_touch_turns_compose(void) {
 }
 
 // Corners of the native frame land where setRotation draws them: native
-// top-left is the turned frame's top-right at turn 1, bottom-right at 2,
-// bottom-left at 3.
+// top-left is the turned frame's bottom-left at turn 1, bottom-right at 2,
+// top-right at 3.
 static void test_touch_corners(void) {
     int x, y;
     orient_map_touch(1, 320, 480, 0, 0, &x, &y);   TEST_ASSERT_EQUAL_INT(0, x);   TEST_ASSERT_EQUAL_INT(319, y);

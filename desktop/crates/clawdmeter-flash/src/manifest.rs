@@ -81,6 +81,17 @@ impl BoardImage {
     }
 }
 
+/// The env that now builds a board an older image or record named: the CYD
+/// `_landscape` envs were retired when the CYDs learned to turn live, so a
+/// board or firmware record still naming one is the same board's one image.
+pub fn current_env(env: &str) -> &str {
+    match env {
+        "esp32_2432s028r_landscape" => "esp32_2432s028r",
+        "esp32_2432s024c_landscape" => "esp32_2432s024c",
+        env => env,
+    }
+}
+
 impl Manifest {
     /// Parse manifest JSON.
     pub fn parse(json: &str) -> Result<Self, serde_json::Error> {
