@@ -664,12 +664,12 @@ mod tests {
 
     #[test]
     fn orientation_rules() {
-        let cyd = Orientation::fixed(0b1001);
-        assert!(!cyd.supports(Rotation::Auto), "no sensor: no Auto");
-        assert!(cyd.supports(Rotation::Fixed(3)) && !cyd.supports(Rotation::Fixed(1)));
-        assert_eq!(cyd.default_rotation(), Some(Rotation::Fixed(0)));
-        assert_eq!(cyd.next_turn(0), 3);
-        assert_eq!(cyd.next_turn(3), 0);
+        let fixed = Orientation::fixed(0b1001);
+        assert!(!fixed.supports(Rotation::Auto), "no sensor: no Auto");
+        assert!(fixed.supports(Rotation::Fixed(3)) && !fixed.supports(Rotation::Fixed(1)));
+        assert_eq!(fixed.default_rotation(), Some(Rotation::Fixed(0)));
+        assert_eq!(fixed.next_turn(0), 3);
+        assert_eq!(fixed.next_turn(3), 0);
         assert_eq!(Orientation::MOTION_ALL.default_rotation(), Some(Rotation::Auto));
         assert_eq!(Orientation::MOTION_ALL.next_turn(3), 0);
         assert_eq!(Orientation::NONE.default_rotation(), None);

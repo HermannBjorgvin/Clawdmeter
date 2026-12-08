@@ -585,7 +585,9 @@ impl SettingsView {
             None => "Not set here: the board keeps its own. A choice applies right away.".to_owned(),
         };
         if unsupported {
-            help = format!("The saved orientation isn't available on this board. {help}");
+            help = "The saved orientation isn't available on this board, so it keeps its own. \
+                    A choice applies right away."
+                .to_owned();
         }
         let fixed_turn = match current {
             Some(Rotation::Fixed(q)) => Some(q),
