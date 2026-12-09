@@ -224,7 +224,8 @@ is faked behind `FlashHardware`.
   `{"next":true}` on TX, `DeviceEvent::NextAccount`; the daemon reads the
   config, saves `Engine::next_device_account` (the next of the drop-down's
   choices, most recent first, passing over an unreadable account and one
-  the device would show the same, `an` and `al`) through `write_settings`
+  the device would show the same, `an` and `al`, or only `an` while stale)
+  through `write_settings`
   and reloads at once, so it works headless too), a media key (`play-pause`,
   `previous-track`, `next-track`, `volume-down`, `volume-up`, `mute`) or a
   shortcut, modifiers and a key joined by `+` with an optional `hold`

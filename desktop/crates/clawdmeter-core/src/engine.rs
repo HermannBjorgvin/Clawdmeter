@@ -852,8 +852,11 @@ impl Engine {
     /// [`Settings::accounts`] order, round again. A choice the device would
     /// show just as it shows now (the same account, picked the same way:
     /// `al`) is passed over, and so is an account that can't be read, so
-    /// every press shows a change. `None` when none would.
-    pub fn next_device_account(&self) -> Option<Option<PathBuf>> {
+    /// every press shows a change. While the shown numbers are stale `al`
+    /// doesn't count: a change of it alone waits for the next poll
+    /// ([`Engine::next_write`]), so the press goes on to another account.
+    /// `None` when none would.
+    pub fn next_device_account(&self, now: i64) -> Option<Option<PathBuf>> {
         let accounts: Vec<&PathBuf> = self.settings.accounts().map(|(d, _)| d).collect();
         if accounts.len() < 2 {
             return None;
@@ -861,11 +864,12 @@ impl Engine {
         let choices: Vec<Option<&PathBuf>> = std::iter::once(None).chain(accounts.into_iter().map(Some)).collect();
         let current = self.settings.chosen_account();
         let start = choices.iter().position(|c| *c == current).unwrap_or(0);
-        let looks = |c: Option<&PathBuf>| (self.shows(c), self.shows_auto(c));
-        let now = looks(current);
+        let stale = self.stale(now);
+        let looks = |c: Option<&PathBuf>| (self.shows(c), !stale && self.shows_auto(c));
+        let shown = looks(current);
         (1..choices.len())
             .map(|i| choices[(start + i) % choices.len()])
-            .find(|&c| c.is_none_or(|d| self.readable(d)) && looks(c) != now)
+            .find(|&c| c.is_none_or(|d| self.readable(d)) && looks(c) != shown)
             .map(|c| c.cloned())
     }
 
@@ -2364,7 +2368,7 @@ mod tests {
         }
         assert!(e.stale(T0 + 10));
         assert!(write(&mut e, T0 + 10).is_none());
-        assert_eq!(e.next_device_account(), None, "the button does nothing");
+        assert_eq!(e.next_device_account(T0), None, "the button does nothing");
     }
 
     // Choosing the account the selector already shows changes only `al`:
@@ -2414,11 +2418,15 @@ mod tests {
         let (claude, cx) = (PathBuf::from("/h/.claude"), PathBuf::from("/h/.codex"));
         let mut e = Engine::new(settings("codex_dirs = ~/.codex\n"));
         e.on_poll_results(T0, vec![(claude.clone(), Ok(reading(10)))]);
-        e.on_codex_results(T0, vec![(cx, codex_ok(30))]);
+        e.on_codex_results(T0, vec![(cx.clone(), codex_ok(30))]);
         assert_eq!(write(&mut e, T0).unwrap().payload.al, Some(1));
+        assert_eq!(e.next_device_account(T0), Some(Some(claude.clone())), "live: dropping \"Auto:\" counts");
         e.on_poll_results(T0 + 60, vec![(claude.clone(), Err(UsageError::Timeout))]);
         let late = T0 + crate::usage::STALE_AFTER_SECS + 1;
         assert!(e.stale(late));
+        // The board's button, now: `al` alone wouldn't reach the device, so
+        // a press goes on to the other account.
+        assert_eq!(e.next_device_account(late), Some(Some(cx.clone())), "stale: another account");
         e.update_settings(settings("codex_dirs = ~/.codex\ndevice_account = ~/.claude\n"));
         assert_eq!(e.status(late).active_account, Some(claude.clone()), "still readable, so chosen");
         assert!(write(&mut e, late).is_none(), "nothing while stale");
@@ -2439,25 +2447,25 @@ mod tests {
         e.on_poll_results(T0, vec![(claude.clone(), Ok(reading(10)))]);
         e.on_codex_results(T0, vec![(cx.clone(), codex_ok(30))]);
         assert_eq!(e.status(T0).active_account, Some(claude.clone()), "Claude first, Codex hasn't risen");
-        assert_eq!(e.next_device_account(), Some(Some(claude.clone())), "Auto: ~/.claude -> ~/.claude");
+        assert_eq!(e.next_device_account(T0), Some(Some(claude.clone())), "Auto: ~/.claude -> ~/.claude");
         e.update_settings(settings("codex_dirs = ~/.codex\ndevice_account = ~/.claude\n"));
-        assert_eq!(e.next_device_account(), Some(Some(cx.clone())));
+        assert_eq!(e.next_device_account(T0), Some(Some(cx.clone())));
         e.update_settings(settings("codex_dirs = ~/.codex\ndevice_account = ~/.codex\n"));
-        assert_eq!(e.next_device_account(), Some(None), "round to the most recent account");
+        assert_eq!(e.next_device_account(T0), Some(None), "round to the most recent account");
         // Codex signed out: Auto and ~/.claude alternate.
         e.update_settings(settings("codex_dirs = ~/.codex\ndevice_account = ~/.claude\n"));
         e.on_codex_results(T0 + 300, vec![(cx, Err::<UsageReading, _>(UsageError::TokenExpired).into())]);
-        assert_eq!(e.next_device_account(), Some(None), "~/.codex passed over");
+        assert_eq!(e.next_device_account(T0), Some(None), "~/.codex passed over");
         // ~/.claude can't be read either: nothing else to show.
         for i in 1..=3 {
             e.on_poll_results(T0 + 300 + i, vec![(claude.clone(), Err(UsageError::Timeout))]);
         }
         e.update_settings(settings(auto));
-        assert_eq!(e.next_device_account(), None);
+        assert_eq!(e.next_device_account(T0), None);
         // One account: nothing to choose.
         let mut e = Engine::new(settings(""));
         e.on_poll_results(T0, vec![(claude, Ok(reading(10)))]);
-        assert_eq!(e.next_device_account(), None);
+        assert_eq!(e.next_device_account(T0), None);
     }
 
     // Another Claude account's numbers start the mood over, as on the

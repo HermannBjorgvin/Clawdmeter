@@ -34,9 +34,10 @@ It sends `{"next":true}` on TX when a button set to Next account (`k1`–`k3`
 value `7`) is pressed: the app saves the next choice, in the order its
 drop-down lists them (the most recent account, then each account, round
 again), passing over an account that can't be read and any choice the device
-would show just as it does now (the same `an` and `al`), and sends its
-numbers at once. Both are sent only while a host is connected; nothing is
-queued.
+would show just as it does now (the same `an` and `al`; while the numbers
+are stale, the same `an`, as a change of `al` alone waits for the next
+poll), and sends its numbers at once. Both are sent only while a host is
+connected; nothing is queued.
 
 ```json
 {"s":45,"sr":120,"w":28,"wr":7200,"st":"allowed","acct":"pro","ok":true,"a":2,"e":"p","es":14,"n":1}

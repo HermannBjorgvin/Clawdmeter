@@ -147,9 +147,9 @@ fn note_missing_folders(paths: &Paths, engine: &mut Engine) {
 /// in the window or the tray is the one stepped from. This works headless
 /// too; with a tray, `write_settings` also tells it, and the Overview reads
 /// the file twice a second.
-fn next_device_account(paths: &Paths, engine: &mut Engine, claude: &mut Option<PathBuf>) {
+fn next_device_account(paths: &Paths, engine: &mut Engine, claude: &mut Option<PathBuf>, now: i64) {
     reload_settings(paths, engine, claude);
-    let Some(next) = engine.next_device_account() else {
+    let Some(next) = engine.next_device_account(now) else {
         log::info!("next account asked for by the device, with no other account to show");
         return;
     };
@@ -335,7 +335,7 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
                         log::info!("attention alert dismissed on the device");
                         engine.on_device_dismissed();
                     }
-                    DeviceEvent::NextAccount => next_device_account(&paths, &mut engine, &mut claude),
+                    DeviceEvent::NextAccount => next_device_account(&paths, &mut engine, &mut claude, now),
                 }
             }
         }
@@ -656,13 +656,13 @@ mod tests {
         assert_eq!(engine.status(now).active_account, Some(a.clone()), "the highest, before any rise");
         let mut claude = None;
         let chosen = |e: &Engine| e.settings().device_account.clone();
-        next_device_account(&paths, &mut engine, &mut claude);
+        next_device_account(&paths, &mut engine, &mut claude, now);
         assert_eq!(chosen(&engine), Some(a.clone()), "a, chosen: the same numbers, shown without \"Auto:\"");
         assert_eq!(Settings::load(&paths).unwrap().device_account, Some(a.clone()), "saved");
-        next_device_account(&paths, &mut engine, &mut claude);
+        next_device_account(&paths, &mut engine, &mut claude, now);
         assert_eq!(chosen(&engine), Some(b.clone()));
         assert_eq!(engine.status(now).active_account, Some(b.clone()), "taken at once");
-        next_device_account(&paths, &mut engine, &mut claude);
+        next_device_account(&paths, &mut engine, &mut claude, now);
         assert_eq!(chosen(&engine), None, "round to the most recent account (a)");
         assert!(!std::fs::read_to_string(&paths.config_file).unwrap().contains("device_account"));
         assert_eq!(engine.status(now).active_account, Some(a.clone()));
@@ -670,7 +670,7 @@ mod tests {
         std::fs::write(&paths.config_file, format!("config_dirs = {}\ncodex_dirs =\n", a.display())).unwrap();
         let mut engine = Engine::new(Settings::load(&paths).unwrap());
         engine.on_poll_results(now, vec![(a, Ok(reading(10)))]);
-        next_device_account(&paths, &mut engine, &mut claude);
+        next_device_account(&paths, &mut engine, &mut claude, now);
         assert!(!std::fs::read_to_string(&paths.config_file).unwrap().contains("device_account"), "one account");
         let _ = std::fs::remove_dir_all(&root);
     }
