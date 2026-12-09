@@ -21,7 +21,7 @@
 //! be allowed until 6 s, then sending; `--flash-to` walks it); `same`, the
 //! same with the board already on the release (a reinstall, which ends
 //! `reinstall`); `newer`, a board on a prerelease newer than the release
-//! (its button installs the older release); `usb-only`, a
+//! (no Bluetooth button: it says to go back over USB); `usb-only`, a
 //! 4 MB board with one app slot; `old`, firmware from before Bluetooth
 //! updates.
 //!

@@ -501,8 +501,9 @@ runs or shows (bar the Accounts page's trial note).
   says it takes updates (`StatusSnapshot::device_ota`) and an image for its
   env, the Connect step leads with "Update over Bluetooth" ("Update your
   board", USB second; Page mode only).
-  Its button offers an update, a reinstall or, for a board running something
-  newer than the release, "Install <release> (older)" (`release_offer`).
+  Its button offers an update or a reinstall (`release_offer`); a board
+  running something newer than the release gets no button, only a line to
+  go back over USB (an older release may predate Bluetooth updates).
   It goes to Firmware with `Via::Bluetooth`; Install writes the app image to
   `<cache>/firmware-update/` (emptied first: one image at a time), leaves
   `firmware-update.json` (with an `id`) and

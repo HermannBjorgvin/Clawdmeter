@@ -1038,26 +1038,26 @@ impl FlasherView {
         let latest = self.source.as_ref().and_then(|s| s.as_ref().ok()).map(Source::version).unwrap_or_default();
         let info = boards::board(&env);
         let name = info.map(|b| b.name.to_owned()).unwrap_or_else(|| env.clone());
-        let (text, label, kind) = match release_offer(&latest, &have) {
+        // No Bluetooth downgrade: an older release may predate Bluetooth
+        // updates, and the board would come back without INFO (USB only, and
+        // a restart check that can't tell it went fine).
+        let (text, action) = match release_offer(&latest, &have) {
             Offer::Update => (
                 format!(
                     "{name} is connected over Bluetooth and runs {have}. {latest} can be installed without a cable."
                 ),
-                format!("Update to {latest}"),
-                ButtonKind::Primary,
+                Some((format!("Update to {latest}"), ButtonKind::Primary)),
             ),
             Offer::Reinstall => (
                 format!("{name} is connected over Bluetooth and already runs {have}."),
-                format!("Reinstall {latest}"),
-                ButtonKind::Small,
+                Some((format!("Reinstall {latest}"), ButtonKind::Small)),
             ),
             Offer::Older => (
                 format!(
                     "{name} is connected over Bluetooth and runs {have}, which is newer than the latest release, \
-                     {latest}."
+                     {latest}. To go back to {latest}, install it over USB."
                 ),
-                format!("Install {latest} (older)"),
-                ButtonKind::Small,
+                None,
             ),
         };
         let me = cx.entity().downgrade();
@@ -1081,16 +1081,18 @@ impl FlasherView {
                         .gap(px(8.))
                         .child(div().font_family(FONT_DISPLAY).text_size(px(17.)).child("Update over Bluetooth"))
                         .child(para(t, text))
-                        .child(div().flex().child(button(
-                            t,
-                            "bluetooth-update",
-                            label,
-                            kind,
-                            true,
-                            move |_, _, cx| {
-                                let _ = me.update(cx, |v, cx| v.update_over_bluetooth(cx));
-                            },
-                        ))),
+                        .when_some(action, |d, (label, kind)| {
+                            d.child(div().flex().child(button(
+                                t,
+                                "bluetooth-update",
+                                label,
+                                kind,
+                                true,
+                                move |_, _, cx| {
+                                    let _ = me.update(cx, |v, cx| v.update_over_bluetooth(cx));
+                                },
+                            )))
+                        }),
                 )
                 .into_any_element(),
         )
@@ -1586,7 +1588,8 @@ enum Offer {
     Update,
     /// The board runs the release already (or the two can't be ordered).
     Reinstall,
-    /// The board runs something newer than the release (an rc, a local build).
+    /// The board runs something newer than the release (an rc, a local
+    /// build): no Bluetooth install offered.
     Older,
 }
 
