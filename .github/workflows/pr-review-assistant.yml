@@ -32,13 +32,13 @@ jobs:
       contents: write
       pull-requests: write
       issues: read
-    uses: HermannBjorgvin/swamped/.github/workflows/intake.yml@a2a6ef79be5096831d0b362a69cef8ab725a1b72
+      checks: read
+      statuses: read
+    uses: HermannBjorgvin/swamped/.github/workflows/intake.yml@2fc1042b4d498ffd1b31b8d214b16a67aaff5d26
     with:
       auto_review: ${{ vars.CLAWDMETER_AUTO_REVIEW == 'true' }}
       pilot_prs: ${{ vars.CLAWDMETER_PILOT_PRS }}
       excluded_prs: "136,191,242"
       legacy_claude_threads: true
-      ci_rules: >-
-        {"Desktop": "^(desktop/|\\.github/(workflows/desktop\\.yml$|actions/linux-desktop-deps/))", "Firmware": "^(firmware/|tools/(ci|packaging)/|\\.github/(workflows/firmware\\.yml$|actions/setup-pio/))"}
     secrets:
       claude_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
