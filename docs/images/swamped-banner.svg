@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="330" viewBox="0 0 1200 330" role="img" aria-labelledby="title desc">
+<title id="title">Swamped</title><desc id="desc">A pull request arrives, a maintainer decides its scope, and a code review follows. A GitHub Action for open source maintainers.</desc>
+<rect width="1200" height="330" fill="#efe9ff"/>
+<path fill="#272042" d="M0 0h775l-58 330H0z"/>
+<g font-family="DejaVu Sans, sans-serif">
+<g fill="#c4aeff" font-size="17" font-weight="bold" letter-spacing="3"><text x="48" y="55">GITHUB ACTION</text></g>
+<text x="40" y="186" fill="#fff8e9" font-weight="bold" font-size="118" letter-spacing="-7">Swamped</text>
+<text x="49" y="252" fill="#e4d9ff" font-size="28">Too many pull requests?</text>
+<text x="50" y="292" fill="#beb0dc" font-size="19">PR triage for solo open source maintainers</text>
+<g transform="translate(826 63) rotate(-5 145 95)">
+<rect x="-15" y="15" width="295" height="188" fill="#846bc0" stroke="#272042" stroke-width="3"/>
+<rect width="295" height="188" fill="#fff8e9" stroke="#272042" stroke-width="3"/>
+<path d="M0 48h295" stroke="#272042" stroke-width="2" stroke-dasharray="5 5"/>
+<text x="20" y="30" font-size="15" font-weight="bold" letter-spacing="2.6" fill="#52446a">PULL REQUEST</text>
+<g fill="#272042" font-weight="bold" font-size="23"><text x="58" y="91">Scope agreed</text><text x="58" y="149">Code review</text></g>
+<path d="M31 81v57" stroke="#846bc0" stroke-width="4"/><circle cx="31" cy="83" r="12" fill="#a9de96" stroke="#272042" stroke-width="2"/><path d="m25 83 4 4 8-9" stroke="#272042" stroke-width="2.5" fill="none"/>
+<circle cx="31" cy="140" r="12" fill="#e1d4ff" stroke="#272042" stroke-width="2"/><path d="m29 135 5 5-5 5" stroke="#272042" stroke-width="2.5" fill="none"/>
+</g></g></svg>

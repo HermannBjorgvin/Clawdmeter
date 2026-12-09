@@ -8,7 +8,7 @@ on:
 permissions: {}
 jobs:
   signal:
-    if: github.event.sender.type != 'Bot' && (vars.CLAWDMETER_AUTO_REVIEW == 'true' || vars.CLAWDMETER_PILOT_PRS != '')
+    if: github.event.sender.type != 'Bot'
     runs-on: ubuntu-latest
     steps:
       - run: echo 'Review conversation updated'
