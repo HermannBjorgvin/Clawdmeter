@@ -32,7 +32,7 @@ jobs:
       contents: write
       pull-requests: write
       issues: read
-    uses: HermannBjorgvin/pr-intake/.github/workflows/intake.yml@758d8fc3f9b35e79bc231e5ec3ed9050ddfd279c
+    uses: HermannBjorgvin/swamped/.github/workflows/intake.yml@b6894fda274a912b51485977a08ea6bbcca1585f
     with:
       auto_review: ${{ vars.CLAWDMETER_AUTO_REVIEW == 'true' }}
       pilot_prs: ${{ vars.CLAWDMETER_PILOT_PRS }}
