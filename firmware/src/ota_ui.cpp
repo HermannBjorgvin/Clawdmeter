@@ -45,8 +45,9 @@ static void build(void) {
     lv_obj_set_size(panel, caps.width, caps.height);
     lv_obj_set_style_bg_color(panel, THEME_BG, 0);
     lv_obj_set_style_bg_opa(panel, LV_OPA_COVER, 0);
-    // Taps land here, not on the meters or Clawd underneath; on the
-    // confirmation they allow the update.
+    // Taps land here, not on the meters underneath; on the confirmation they
+    // allow the update. Clawd's director listens on the touch input itself,
+    // so it skips taps while this is up (clawd_director.cpp, indev_cb).
     lv_obj_add_flag(panel, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(panel, on_click, LV_EVENT_CLICKED, nullptr);
     lv_obj_clear_flag(panel, LV_OBJ_FLAG_SCROLLABLE);
@@ -176,4 +177,10 @@ void ota_ui_hide(void) {
 
 bool ota_ui_visible(void) {
     return panel && !lv_obj_has_flag(panel, LV_OBJ_FLAG_HIDDEN);
+}
+
+void ota_ui_tick(void) {
+    if (!ota_ui_visible()) return;
+    lv_obj_t* top = lv_obj_get_parent(panel);
+    if (lv_obj_get_index(panel) != (int32_t)lv_obj_get_child_count(top) - 1) lv_obj_move_foreground(panel);
 }

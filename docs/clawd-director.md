@@ -30,7 +30,12 @@ what you want (see "A tap on the meters" below).
 fades back in before he notices you; an alert already did. A Stop or tool
 activity does not wake the panel: Claude working alone isn't you. Taps come straight
 from LVGL: an indev `LV_EVENT_PRESSED` callback, so the reaction starts on the
-next frame, not on release.
+next frame, not on release. While the firmware-update screen is up
+(`ota_ui_visible()`, over everything on `lv_layer_top`) the callback ignores
+taps: they belong to that screen's question, so none brings the face up or
+ends an alert, and whatever he was doing carries on out of sight. The screen
+moves back in front of the face if a screensaver beat raises it
+(`ota_ui_tick`).
 
 ## Rooms
 

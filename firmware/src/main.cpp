@@ -422,7 +422,8 @@ static void touch_pair_tick(void) {
     if (board_caps().has_pwr_button) return;
     // Taps on the hint don't make Clawd peek (the face would cover it).
     director_set_pairing_touch(ui_pair_hint_visible());
-    const bool enabled = ui_pair_hint_visible() && director_room() == ROOM_METERS && !idle_is_asleep();
+    const bool enabled = ui_pair_hint_visible() && director_room() == ROOM_METERS && !idle_is_asleep() &&
+                         !ota_ui_visible();   // the update screen covers the hint
     switch (pair_hold_step(&touch_hold, enabled, touch_down, millis())) {
     case PAIR_HOLD_HOLDING:
         Serial.println("Pair: touch hold, keep holding to clear the pairing");
@@ -510,6 +511,7 @@ static void button_run_release(ButtonSlot slot, ButtonRun* r) {
 
 void loop() {
     idle_tick();
+    ota_ui_tick();   // before drawing: back over anything raised since (the screensaver face)
     lv_timer_handler();
     ui_tick_anim();
     ble_tick();

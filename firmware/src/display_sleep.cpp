@@ -33,6 +33,7 @@ bool quiet_hours_running(QuietHours q, uint32_t elapsed_min) {
 }
 
 bool display_sleep_wanted(const DisplaySleepInputs* in) {
+    if (in->update_on_screen) return false;
     const bool peeking = in->input_idle_ms < SLEEP_PEEK_MS;
     if (in->mode == DISPLAY_SLEEP_QUIET_HOURS && in->quiet_hours) return !peeking;
     if (in->mode == DISPLAY_SLEEP_WITH_COMPUTER && !in->computer_linked &&
