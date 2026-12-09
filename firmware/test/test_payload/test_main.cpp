@@ -142,6 +142,45 @@ static void test_pace_marker(void) {
     TEST_ASSERT_EQUAL_INT(1, d.pace_marker);
 }
 
+static void test_screensaver(void) {
+    UsageData d;
+    TEST_ASSERT_TRUE(payload_parse("{\"ok\":true}", &d, nullptr));
+    TEST_ASSERT_EQUAL_INT(-1, d.screensaver);      // absent: keep the saved setting
+    TEST_ASSERT_EQUAL_INT(-1, d.tap_face);
+    TEST_ASSERT_TRUE(payload_parse("{\"ss\":0}", &d, nullptr));
+    TEST_ASSERT_EQUAL_INT(0, d.screensaver);       // never
+    TEST_ASSERT_TRUE(payload_parse("{\"ss\":30}", &d, nullptr));
+    TEST_ASSERT_EQUAL_INT(30, d.screensaver);
+    TEST_ASSERT_TRUE(payload_parse("{\"ss\":999}", &d, nullptr));
+    TEST_ASSERT_EQUAL_INT(60, d.screensaver);
+    TEST_ASSERT_TRUE(payload_parse("{\"pk\":0}", &d, nullptr));
+    TEST_ASSERT_EQUAL_INT(0, d.tap_face);
+    TEST_ASSERT_TRUE(payload_parse("{\"pk\":1}", &d, nullptr));
+    TEST_ASSERT_EQUAL_INT(1, d.tap_face);
+}
+
+static void test_display_sleep(void) {
+    UsageData d;
+    TEST_ASSERT_TRUE(payload_parse("{\"s\":5}", &d, nullptr));
+    TEST_ASSERT_EQUAL_INT(-1, d.display_sleep);    // absent: keep the saved setting
+    TEST_ASSERT_EQUAL_INT(0, d.quiet_hours.begins_in_min);
+    TEST_ASSERT_TRUE(payload_parse("{\"ds\":0}", &d, nullptr));
+    TEST_ASSERT_EQUAL_INT(DISPLAY_SLEEP_OFF, d.display_sleep);
+    TEST_ASSERT_TRUE(payload_parse("{\"ds\":2}", &d, nullptr));
+    TEST_ASSERT_EQUAL_INT(DISPLAY_SLEEP_WITH_COMPUTER, d.display_sleep);
+    TEST_ASSERT_TRUE(payload_parse("{\"ds\":9}", &d, nullptr));
+    TEST_ASSERT_EQUAL_INT(DISPLAY_SLEEP_OFF, d.display_sleep);   // a mode this firmware doesn't know
+    TEST_ASSERT_TRUE(payload_parse("{\"ds\":1,\"qs\":60,\"qe\":540}", &d, nullptr));
+    TEST_ASSERT_EQUAL_INT(DISPLAY_SLEEP_QUIET_HOURS, d.display_sleep);
+    TEST_ASSERT_EQUAL_INT(60, d.quiet_hours.begins_in_min);
+    TEST_ASSERT_EQUAL_INT(540, d.quiet_hours.ends_in_min);
+    // Half of them, or a value past a day, is no quiet hours at all.
+    TEST_ASSERT_TRUE(payload_parse("{\"ds\":1,\"qs\":60}", &d, nullptr));
+    TEST_ASSERT_EQUAL_INT(0, d.quiet_hours.begins_in_min);
+    TEST_ASSERT_TRUE(payload_parse("{\"ds\":1,\"qs\":60,\"qe\":1441}", &d, nullptr));
+    TEST_ASSERT_EQUAL_INT(0, d.quiet_hours.begins_in_min);
+}
+
 static void test_button_actions(void) {
     UsageData d;
     TEST_ASSERT_TRUE(payload_parse("{\"ok\":true}", &d, nullptr));
@@ -325,6 +364,8 @@ int main(void) {
     RUN_TEST(test_liveliness);
     RUN_TEST(test_attention_animation);
     RUN_TEST(test_pace_marker);
+    RUN_TEST(test_screensaver);
+    RUN_TEST(test_display_sleep);
     RUN_TEST(test_button_actions);
     RUN_TEST(test_theme);
     RUN_TEST(test_fable_weekly);

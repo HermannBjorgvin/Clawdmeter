@@ -7,8 +7,8 @@
 #include <soc/soc_caps.h>
 #include "ding.h"
 
-// Shared ES8311 chime engine. See chime.h. Every ES8311 board shares one copy
-// of the codec setup and the non-blocking playback task.
+// Shared chime engine. See chime.h. Every board with sound shares one copy of
+// the codec setup (ES8311 boards) and the non-blocking playback task.
 //
 // The ding is rendered once into a mono buffer and streamed from there, so
 // nothing is computed while the DMA waits: computing it live starved the DMA
@@ -25,7 +25,12 @@
 // ding with no buffer is skipped and logged.
 //
 // A board with no amp-enable line (amp_enable null) keeps the codec's DAC
-// muted between dings instead, so its always-on amp doesn't hiss.
+// muted between dings instead, so its always-on amp doesn't hiss. With
+// codec_first (chime.h) the DAC is muted between dings on a switched amp too,
+// so the amp never powers up or down into a live signal. A board with no
+// codec (es8311_addr 0, a plain I2S amp) scales the samples by its volume
+// instead; with no amp_enable either, its amp stays on and the I2S driver's
+// auto-clear feeds it silence between dings.
 
 // Share of the ding's own level (it peaks just under full scale): headroom
 // for the codec and the small amp. ChimeConfig.volume sets the loudness.
@@ -51,9 +56,12 @@ static volatile bool playing = false;
 static es8311_handle_t es    = nullptr;
 
 static float    gain       = DING_GAIN;
+static float    sample_vol = 1.0f;      // volume applied to the samples (no codec only)
 static int16_t* pcm        = nullptr;   // mono samples of the rendered ding
 static uint32_t pcm_frames = 0;         // how many fit (may be < ding_frames)
 static float    pcm_gain   = -1.0f;     // gain `pcm` was rendered at
+// The level the ding renders at: its gain, times the volume when there's no codec.
+static float level(void) { return gain * sample_vol; }
 static volatile bool render_started = false;
 static volatile bool rendering = false;  // the background render is running
 static volatile bool pending   = false;  // play when the render finishes
@@ -70,7 +78,7 @@ static bool es8311_setup(void) {
     es8311_sample_frequency_config(es, clk.mclk_frequency, clk.sample_frequency);
     es8311_microphone_config(es, false);
     es8311_voice_volume_set(es, cfg.volume, NULL);
-    if (!cfg.amp_enable) es8311_voice_mute(es, true);   // until a ding plays
+    if (!cfg.amp_enable || cfg.codec_first) es8311_voice_mute(es, true);   // until a ding plays
     return true;
 }
 
@@ -103,17 +111,17 @@ static bool render(void) {
     if (!pcm && !allocate()) return false;
     const uint32_t rate = (uint32_t)cfg.sample_rate, full = ding_frames(rate), frames = pcm_frames;
     const uint32_t fade = frames < full ? (uint32_t)(CHIME_FADE_S * rate) : 0;
-    const float g = gain;                       // chime_tune may change it meanwhile
+    const float g = level();                    // chime_tune may change it meanwhile
     const uint32_t t0 = millis();
     for (uint32_t n = 0; n < frames; n++) {
-        float s = (float)ding_sample(n, rate, g);
+        float s = (float)ding_sample_style(n, rate, g, (DingStyle)cfg.style);
         if (n + fade >= frames) s *= (float)(frames - n) / (float)(fade + 1);
         pcm[n] = (int16_t)s;
         if ((n & 2047) == 2047) vTaskDelay(1);  // let the idle task (and its watchdog) run
     }
     pcm_gain = g;
-    Serial.printf("chime: rendered %u frames at %d Hz, gain %.2f, in %lu ms (at %lu ms since boot)\n",
-                  (unsigned)frames, cfg.sample_rate, g, (unsigned long)(millis() - t0),
+    Serial.printf("chime: rendered %u frames at %d Hz, gain %.2f x volume %.2f, in %lu ms (at %lu ms since boot)\n",
+                  (unsigned)frames, cfg.sample_rate, gain, sample_vol, (unsigned long)(millis() - t0),
                   (unsigned long)millis());
     return true;
 }
@@ -127,7 +135,7 @@ static void render_task(void* arg) {
         portENTER_CRITICAL(&state_lock);
         // Again if chime_tune changed the gain meanwhile (checked under the
         // lock, so a tune can't land between this and `rendering = false`).
-        if (ok && pcm_gain != gain) {
+        if (ok && pcm_gain != level()) {
             portEXIT_CRITICAL(&state_lock);
             continue;
         }
@@ -159,7 +167,7 @@ static void stream_live(void) {
     for (uint32_t n = 0; n < frames;) {
         uint32_t k = 0;
         for (; k < CHUNK_FRAMES && n < frames; k++, n++) {
-            const int16_t s = ding_sample(n, rate, gain);
+            const int16_t s = ding_sample_style(n, rate, level(), (DingStyle)cfg.style);
             chunk[2 * k] = s;
             chunk[2 * k + 1] = s;
         }
@@ -168,9 +176,27 @@ static void stream_live(void) {
 }
 
 // Amp on (or, without an amp line, the DAC unmuted) only while a ding plays.
+// With codec_first both are switched: amp up before the DAC unmutes, DAC
+// muted before the amp goes down.
 static void output_on(bool on) {
-    if (cfg.amp_enable) cfg.amp_enable(on);
-    else es8311_voice_mute(es, !on);
+    if (!cfg.codec_first) {
+        if (cfg.amp_enable) cfg.amp_enable(on);
+        else if (es) es8311_voice_mute(es, !on);
+        return;
+    }
+    if (on) {
+        if (cfg.amp_enable) {
+            cfg.amp_enable(true);
+            delay(2);  // let the amp leave shutdown before unmuting
+        }
+        if (es) es8311_voice_mute(es, false);
+    } else {
+        if (es) es8311_voice_mute(es, true);
+        if (cfg.amp_enable) {
+            if (es) delay(2);  // let the muted output settle before the amp goes off
+            cfg.amp_enable(false);
+        }
+    }
 }
 
 static void chime_task(void* arg) {
@@ -209,23 +235,38 @@ static void start_playback(void) {
         playing = false;   // couldn't spawn — stay silent rather than wedge the flag
 }
 
+static bool start_i2s(void) {
+    i2s.setPins(cfg.bclk, cfg.ws, cfg.dout, cfg.din, cfg.mclk);
+    if (i2s.begin(I2S_MODE_STD, cfg.sample_rate, I2S_DATA_BIT_WIDTH_16BIT,
+                  I2S_SLOT_MODE_STEREO, I2S_STD_SLOT_BOTH)) return true;
+    Serial.println("chime: I2S init failed");
+    return false;
+}
+
+static bool setup_codec(void) {
+    if (cfg.es8311_addr == 0) {
+        sample_vol = (cfg.volume > 100 ? 100 : cfg.volume) / 100.0f;
+        return true;
+    }
+    if (es8311_setup()) return true;
+    Serial.println("chime: ES8311 init failed");
+    return false;
+}
+
 bool chime_init(const ChimeConfig& c) {
     cfg = c;
     if (cfg.amp_enable) cfg.amp_enable(false);   // amp off until we play
 
-    i2s.setPins(cfg.bclk, cfg.ws, cfg.dout, cfg.din, cfg.mclk);
-    if (!i2s.begin(I2S_MODE_STD, cfg.sample_rate, I2S_DATA_BIT_WIDTH_16BIT,
-                   I2S_SLOT_MODE_STEREO, I2S_STD_SLOT_BOTH)) {
-        Serial.println("chime: I2S init failed");
-        return false;
-    }
-    if (!es8311_setup()) {
-        Serial.println("chime: ES8311 init failed");
-        return false;
-    }
+    // codec_first: the codec is set up before I2S starts its MCLK. Rewriting
+    // its clock tree while MCLK runs made it NACK about one boot in three on
+    // the LCD-3.5-C (ESP_ERR_INVALID_STATE in es8311_clock_config), leaving
+    // the board silent. Writing its registers without MCLK worked there.
+    const bool ok = cfg.codec_first ? setup_codec() && start_i2s()
+                                    : start_i2s() && setup_codec();
+    if (!ok) return false;
     ready = true;
     pending = true;   // the boot ding, once the render is done
-    Serial.println("chime: ES8311 ready");
+    Serial.println(es ? "chime: ES8311 ready" : "chime: I2S amp ready (no codec)");
     return true;
 }
 
@@ -264,11 +305,15 @@ void chime_tick(void) {
 void chime_tune(float g, int volume) {
     if (!ready || playing) return;
     gain = !(g >= 0.0f) ? 0.0f : (g > 1.0f ? 1.0f : g);   // NaN too
-    if (volume >= 0 && es) es8311_voice_volume_set(es, volume > 100 ? 100 : volume, NULL);
+    if (volume >= 0) {
+        const int v = volume > 100 ? 100 : volume;
+        if (es) es8311_voice_volume_set(es, v, NULL);
+        else    sample_vol = v / 100.0f;
+    }
     // A new gain renders again in the background and plays when it's done
     // (a render already running picks the new gain up itself).
     portENTER_CRITICAL(&state_lock);
-    const bool rerender = render_started && !rendering && !playing && pcm_gain != gain;
+    const bool rerender = render_started && !rendering && !playing && pcm_gain != level();
     if (rerender) {
         rendering = true;
         pending = true;

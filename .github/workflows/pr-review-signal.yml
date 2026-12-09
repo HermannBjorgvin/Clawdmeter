@@ -1,0 +1,14 @@
+name: PR review conversation
+run-name: PR ${{ github.event.pull_request.number }} ${{ github.event_name }} ${{ github.event.comment.id || github.event.review.id }}
+on:
+  pull_request_review_comment:
+    types: [created, edited]
+  pull_request_review:
+    types: [submitted, edited, dismissed]
+permissions: {}
+jobs:
+  signal:
+    if: github.event.sender.type != 'Bot' && (vars.CLAWDMETER_AUTO_REVIEW == 'true' || vars.CLAWDMETER_PILOT_PRS != '')
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo 'Review conversation updated'

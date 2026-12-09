@@ -1,9 +1,22 @@
 #pragma once
 #include <stdbool.h>
+#include <stdint.h>
+#include "display_sleep.h"
 
 void idle_init(void);
 void idle_tick(void);
+// A sign of you from the computer (a prompt, an alert): wakes a panel the
+// idle timeout put to sleep. Display sleep (below) stays dark through it.
 void idle_note_activity(void);
+
+// Display sleep (display_sleep.h), as the app set it (`ds`, `qs`/`qe`) and as
+// the link stands. The quiet hours count down from the call.
+void idle_set_sleep_mode(DisplaySleepMode mode);
+void idle_set_quiet_hours(QuietHours q);
+void idle_set_computer_linked(bool linked);
+// The quiet hours are on and running: the panel is dark and the chimes
+// stay silent.
+bool idle_in_quiet_hours(void);
 
 // Set the "awake" brightness target (0..255). idle owns display brightness
 // (it fades between this and 0), so user brightness control routes through

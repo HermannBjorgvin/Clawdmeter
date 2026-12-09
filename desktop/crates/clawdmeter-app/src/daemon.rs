@@ -47,6 +47,9 @@ const UPDATE_WRITE_SETTLE_SECS: i64 = 20;
 const UPDATE_LINK_SETTLE_SECS: i64 = 30;
 /// How long a finished or failed update stays in the status (s).
 const UPDATE_SHOWN_SECS: i64 = 600;
+/// While the device stays missing, say so in the log this often (s); the
+/// retries in between are quiet.
+const NOT_FOUND_LOG_EVERY: i64 = 300;
 
 /// Requests from the UI.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -320,6 +323,16 @@ fn reload_settings(paths: &Paths, engine: &mut Engine, claude: &mut Option<PathB
     }
     engine.update_settings(s);
     engine.set_claude_found(claude.is_some());
+    note_missing_folders(paths, engine);
+}
+
+/// Tell the engine which listed folders don't exist, so it plans the idle
+/// source for them (the probe would create them). Checked with the settings,
+/// every few seconds.
+fn note_missing_folders(paths: &Paths, engine: &mut Engine) {
+    let missing =
+        engine.settings().config_dirs.iter().filter(|d| probe::cli_may_run(d, &paths.home).is_err()).cloned().collect();
+    engine.set_missing_folders(missing);
 }
 
 type PollResults = Vec<(PathBuf, probe::Polled)>;
@@ -392,6 +405,7 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
         ),
     }
     engine.set_claude_found(claude.is_some());
+    note_missing_folders(&paths, &mut engine);
 
     let mut link: Option<DeviceLink> = None;
     let mut device_events: Option<DeviceEvents> = None;
@@ -403,6 +417,8 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
     let mut credits = Some(CodexCache::default());
     let mut link_state = LinkState::Starting;
     let mut reconnect = Reconnect::default();
+    let mut not_found_since: Option<i64> = None;
+    let mut not_found_logged_at = 0;
     let bt = Bluetooth::default();
     let mut wakeups = clawdmeter_ble::spawn_watcher(bt.clone());
     let mut last_settings = unix_now();
@@ -614,6 +630,7 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
                     link = Some(l);
                     device_events = Some(rx);
                     reconnect.connected();
+                    not_found_since = None;
                     inbox.reset();
                     engine.on_connected();
                 }
@@ -623,8 +640,18 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
                         _ => LinkState::Searching,
                     };
                     let wait = reconnect.failed(now, e.reached_device());
-                    if !matches!(e, LinkError::NotFound) || wait == 1 {
+                    let since = matches!(e, LinkError::NotFound).then(|| *not_found_since.get_or_insert(now));
+                    if since.is_none() {
                         log::info!("{e}; retrying in {wait}s");
+                    } else if let Some(since) =
+                        since.filter(|_| wait == 1 || now - not_found_logged_at >= NOT_FOUND_LOG_EVERY)
+                    {
+                        if now - since >= 60 {
+                            log::info!("{e} for {} min; still retrying", (now - since) / 60);
+                        } else {
+                            log::info!("{e}; retrying in {wait}s");
+                        }
+                        not_found_logged_at = now;
                     }
                 }
                 Err(e) => log::error!("connect task failed: {e}"),
