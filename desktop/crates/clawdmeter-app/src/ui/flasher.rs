@@ -1038,9 +1038,10 @@ impl FlasherView {
         let latest = self.source.as_ref().and_then(|s| s.as_ref().ok()).map(Source::version).unwrap_or_default();
         let info = boards::board(&env);
         let name = info.map(|b| b.name.to_owned()).unwrap_or_else(|| env.clone());
-        // No Bluetooth downgrade: an older release may predate Bluetooth
-        // updates, and the board would come back without INFO (USB only, and
-        // a restart check that can't tell it went fine).
+        // No Bluetooth install that may go backwards (an older release, or
+        // any over a local build): it may predate Bluetooth updates, and the
+        // board would come back without INFO (USB only, and a restart check
+        // that can't tell it went fine).
         let (text, action) = match release_offer(&latest, &have) {
             Offer::Update => (
                 format!(
@@ -1056,6 +1057,13 @@ impl FlasherView {
                 format!(
                     "{name} is connected over Bluetooth and runs {have}, which is newer than the latest release, \
                      {latest}. To go back to {latest}, install it over USB."
+                ),
+                None,
+            ),
+            Offer::Local => (
+                format!(
+                    "{name} is connected over Bluetooth and runs a local build ({have}). To install {latest}, \
+                     use USB."
                 ),
                 None,
             ),
@@ -1584,18 +1592,23 @@ impl Render for FlasherView {
 /// the board runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Offer {
-    /// The release is newer, or the board's version isn't a release (`dev`).
+    /// The release is newer.
     Update,
     /// The board runs the release already (or the two can't be ordered).
     Reinstall,
-    /// The board runs something newer than the release (an rc, a local
+    /// The board runs something newer than the release (an rc, a newer
     /// build): no Bluetooth install offered.
     Older,
+    /// The board's version isn't a release (`dev`, a local build): nothing
+    /// to compare with, as for the update nudge, so no Bluetooth install.
+    Local,
 }
 
 fn release_offer(latest: &str, have: &str) -> Offer {
     use clawdmeter_flash::manifest::is_newer;
-    if !have.trim_start_matches(['v', 'V']).starts_with(|c: char| c.is_ascii_digit()) || is_newer(latest, have) {
+    if !have.trim_start_matches(['v', 'V']).starts_with(|c: char| c.is_ascii_digit()) {
+        Offer::Local
+    } else if is_newer(latest, have) {
         Offer::Update
     } else if is_newer(have, latest) {
         Offer::Older
@@ -1990,7 +2003,7 @@ pub(crate) mod tests {
     #[test]
     fn the_bluetooth_card_never_calls_an_older_release_a_reinstall() {
         assert_eq!(release_offer("v1.10.0", "v1.9.0"), Offer::Update);
-        assert_eq!(release_offer("v1.10.0", "dev"), Offer::Update);
+        assert_eq!(release_offer("v1.10.0", "dev"), Offer::Local);
         assert_eq!(release_offer("v1.10.0", "1.10.0"), Offer::Reinstall);
         assert_eq!(release_offer("v1.10.0", "v1.11.0-rc.1"), Offer::Older);
         assert_eq!(release_offer("v1.10.0", "v1.10.1"), Offer::Older);

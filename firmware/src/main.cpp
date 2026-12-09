@@ -385,6 +385,15 @@ static pair_state_t pair_state        = PAIR_IDLE;
 static uint32_t     pair_long_seen_ms = 0;
 
 static void pair_tick(void) {
+    // The update screen takes the button: clearing the bonds under it would
+    // end the update. Drain the edges so a hold doesn't arm once it's gone.
+    if (ota_ui_visible()) {
+        if (pair_state != PAIR_IDLE) Serial.println("Pair: cancelled, a firmware update is on screen");
+        pair_state = PAIR_IDLE;
+        (void)power_hal_pwr_long_pressed();
+        (void)power_hal_pwr_released();
+        return;
+    }
     if (pair_state == PAIR_IDLE && power_hal_pwr_long_pressed()) {
         pair_state = PAIR_PENDING;
         pair_long_seen_ms = millis();

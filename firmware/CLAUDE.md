@@ -60,8 +60,8 @@ pins and hardware gotchas, which loads when you work in that folder.
   `lv_layer_top` (serial `ota_ui <pct>|confirm|off` shows it, `ota_allow`
   allows a waiting update; in the sim too, which
   stubs `ota.h` in `boards/sim/ota_sim.cpp`). While the screen is up it
-  takes every tap and button press (the director, the touch-hold re-pair
-  and the button actions skip them), stays
+  takes every tap and button press (the director, both re-pair holds and
+  the button actions skip them), stays
   in front of the screensaver face (`ota_ui_tick`) and keeps the panel lit
   through display sleep. `BoardCaps::rgb_panel` boards report no update slot
   (USB only) until one has been tested. Protocol: `docs/protocol.md`.

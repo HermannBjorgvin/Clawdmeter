@@ -393,7 +393,8 @@ fn main() {
     let height = arg(&args, "--height").and_then(|h| h.parse::<f32>().ok());
     let width = arg(&args, "--width").and_then(|w| w.parse::<f32>().ok());
     let account_menu = args.iter().any(|a| a == "--account-menu");
-    let over_bluetooth = matches!(arg(&args, "--bluetooth").as_deref(), Some("on" | "same" | "newer"));
+    // Not `newer`: its card offers no Bluetooth install to walk.
+    let over_bluetooth = matches!(arg(&args, "--bluetooth").as_deref(), Some("on" | "same"));
 
     clawdmeter_app::ui::open_with_size(width, height, move |window, cx| {
         let p = paths.clone();
