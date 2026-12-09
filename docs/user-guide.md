@@ -422,8 +422,8 @@ Click one to change it:
   Volume repeats while you hold the button.
 - **Other**: **Brightness** cycles the screen brightness, so a board without
   a PWR button can have one; **Next account** picks the next choice in the
-  Overview's drop-down (with two or more accounts; the board names it for a
-  moment); **Nothing** leaves the button to wake the
+  Overview's drop-down (offered once you have two or more accounts; the
+  board names it for a moment); **Nothing** leaves the button to wake the
   screen. Next account needs firmware with it: older firmware ignores it and
   the button keeps what it did before.
 - **Shortcut**: a keyboard shortcut of your own. Click the shortcut field
