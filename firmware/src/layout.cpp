@@ -7,7 +7,7 @@ LV_FONT_DECLARE(font_tiempos_56);
 LV_FONT_DECLARE(font_tiempos_44);   // the clock's glyphs only: digits, ':', space, "AM", "PM", "Usage"
 LV_FONT_DECLARE(font_tiempos_34);
 LV_FONT_DECLARE(font_styrene_48);
-LV_FONT_DECLARE(font_styrene_32);   // digits, "%", "-" and space only: the percentage
+LV_FONT_DECLARE(font_styrene_32);   // digits, "%", "-", "s" and space only: the percentage (ota_ui's "24 s")
 LV_FONT_DECLARE(font_styrene_28);
 LV_FONT_DECLARE(font_styrene_24);
 LV_FONT_DECLARE(font_styrene_20);
