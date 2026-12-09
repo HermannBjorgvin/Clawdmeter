@@ -574,7 +574,9 @@ void ble_tick(void) {
     static uint32_t adv_off_since = 0;
     // Not while the host is resyncing after a reset: NimBLE restarts
     // advertising itself on sync, from its own task.
-    if (server && ble_hs_synced() && server->getConnectedCount() < CONFIG_BT_NIMBLE_MAX_CONNECTIONS &&
+    // Not while a verified update holds it off before its restart either.
+    if (server && !advertising_held && ble_hs_synced() &&
+        server->getConnectedCount() < CONFIG_BT_NIMBLE_MAX_CONNECTIONS &&
         !NimBLEDevice::getAdvertising()->isAdvertising()) {
         if (adv_off_since == 0) {
             adv_off_since = millis() | 1;

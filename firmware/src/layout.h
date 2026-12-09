@@ -44,7 +44,8 @@ struct Layout {
     int16_t bar_y, bar_h;            // bar top, inside the padding
     int16_t reset_y;                 // reset line top, inside the padding
     int16_t pill_pad_x, pill_pad_y;
-    const lv_font_t* pct_font;       // big percentage: digits, "%", "-" and space only (Styrene 32 has no other glyphs)
+    const lv_font_t* pct_font;       // big percentage: digits, "%", "-", "s" and space only (Styrene 32 has no
+                                     // other glyphs; the "s" is ota_ui's countdown, "24 s")
     const lv_font_t* ent_pct_font;   // spend-capped account's spending number
     const lv_font_t* pill_font;
     const lv_font_t* reset_font;     // "Resets in ..." line

@@ -14,6 +14,7 @@ static const BoardCaps caps = {
     .has_pwr_button = false,  // set true once power.cpp reports PWR presses
     .has_touch = true,
     .mono_panel = false,     // true for a 1-bit panel (e-paper): docs/porting/capability-flags.md
+    .rgb_panel = false,      // true for an RGB parallel panel (bounce buffers): USB updates only
 };
 
 const BoardCaps& board_caps(void) { return caps; }

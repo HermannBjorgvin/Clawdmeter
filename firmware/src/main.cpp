@@ -549,8 +549,10 @@ void loop() {
         if (primary_now != primary_was) {
             if (primary_now) {
                 if (idle_consume_wake_press()) primary_wake_swallowed = true;
-                // A firmware update's question takes the press.
-                else if (ota_button_press()) primary_wake_swallowed = true;
+                // A firmware update's question takes the press; the rest of
+                // the update screen swallows it (no key, no alert dismissed
+                // behind it).
+                else if (ota_button_press() || ota_ui_visible()) primary_wake_swallowed = true;
                 // No touchscreen: BOOT dismisses an active alert first and is
                 // not a push-to-talk press then.
                 else if (director_button(true)) primary_wake_swallowed = true;
@@ -572,7 +574,7 @@ void loop() {
             if (secondary_now != secondary_was) {
                 if (secondary_now) {
                     if (idle_consume_wake_press()) secondary_wake_swallowed = true;
-                    else if (ota_button_press()) secondary_wake_swallowed = true;
+                    else if (ota_button_press() || ota_ui_visible()) secondary_wake_swallowed = true;
                     else {
                         button_run_press(BTN_SLOT_SECONDARY, &secondary_run, button_action_get(BTN_SLOT_SECONDARY), true);
                         director_button(false);
@@ -588,7 +590,7 @@ void loop() {
         }
 
         if (power_hal_pwr_pressed()) {
-            if (!idle_consume_wake_press() && !ota_button_press()) {
+            if (!idle_consume_wake_press() && !ota_button_press() && !ota_ui_visible()) {
                 // Counts as you being here. On a touchless board whose only
                 // button this is, it dismisses an active alert first; else it
                 // runs its action, once (the press registers on release).
