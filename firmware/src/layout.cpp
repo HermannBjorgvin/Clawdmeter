@@ -607,6 +607,46 @@ static void fit_resets(Layout& L) {
     L.resets_rows = 1;
 }
 
+// Date and place left of the clock, temperature and weather word right of
+// it, in the header's 40 px slot (two rows of the smallest font). The clock
+// keeps its font and moves right until the right side is just wide enough for
+// the widest weather text; the left side gets the rest, if it is at least
+// INFO_MIN_LEFT wide. Sized for the 24-hour clock and "Usage": a 12-hour
+// clock is wider, so the UI leaves the info out while it is shown.
+#define INFO_MIN_LEFT 56
+static void fit_info(Layout& L) {
+    const lv_font_t* f = &font_styrene_12;
+    const int16_t lh = line_h(f);
+    if (!L.small_icons || !L.title_font[0] || 2 * lh + 2 > LAYOUT_LOGO_SLOT_SMALL) return;
+
+    int16_t right_w = LAYOUT_INFO_ICON + LAYOUT_INFO_GAP + layout_text_width(f, "-99C");
+    static const char* const widest_words[] = { "Showers", "Drizzle", "Partly", "Cloudy" };
+    for (const char* word : widest_words) {
+        const int16_t w = layout_text_width(f, word);
+        if (w > right_w) right_w = w;
+    }
+    const int16_t clock_w = widest_clock(L.title_font[0], false);
+    const int16_t edge_l = L.logo_x + logo_w(L) + TITLE_GAP, edge_r = L.batt_x - TITLE_GAP;
+    const int16_t left_w = edge_r - edge_l - right_w - clock_w - 2 * TITLE_GAP;
+    if (left_w < INFO_MIN_LEFT) return;
+
+    // The moved clock must still fit, in both formats, between logo and battery.
+    const int16_t cx = edge_l + left_w + TITLE_GAP + clock_w / 2;
+    const int16_t room = 2 * (((cx - (L.logo_x + logo_w(L))) < (L.batt_x - cx) ? cx - (L.logo_x + logo_w(L)) : L.batt_x - cx) - TITLE_GAP);
+    for (int fmt = 0; fmt < 2; fmt++) {
+        if (L.title_font[fmt] && widest_clock(L.title_font[fmt], fmt == 1) > room) return;
+    }
+
+    L.title_cx = cx;
+    L.info_font = f;
+    L.info_left_x = edge_l;
+    L.info_left_w = left_w;
+    L.info_right_x = edge_r - right_w;
+    L.info_right_w = right_w;
+    L.info_row_y[0] = L.logo_y + (LAYOUT_LOGO_SLOT_SMALL - (2 * lh + 2)) / 2;
+    L.info_row_y[1] = L.info_row_y[0] + lh + 2;
+}
+
 Layout layout_compute(const LayoutShape& shape) {
     Layout L = {};
     L.w = shape.w;
@@ -636,6 +676,7 @@ Layout layout_compute(const LayoutShape& shape) {
     fit_pairing(L, *d);
     fit_period(L);
     fit_resets(L);
+    if (!shape.round) fit_info(L);   // after fit_title: it moves the clock
     return L;
 }
 

@@ -71,6 +71,15 @@ struct Layout {
     int16_t status_y;                // bottom edge offset from the panel's bottom (<= 0)
     int16_t status_w;                // widest it may draw; longer verbs are skipped
 
+    // Date, place and weather beside the clock, two rows each: the date and
+    // the place on its left, the temperature and the weather word on its
+    // right. The clock moves right (title_cx) to make room. NULL font: no
+    // room, nothing is drawn.
+    const lv_font_t* info_font;
+    int16_t info_left_x, info_left_w;
+    int16_t info_right_x, info_right_w;
+    int16_t info_row_y[2];           // top of each row
+
     // Pairing hint: four centred lines (heading, two steps, note), each
     // line_y below pair_y. Where a step is wider than pair_w the lines wrap
     // there (pair_wrap) and the lines under them sit lower to make room.
@@ -86,6 +95,10 @@ Layout layout_compute(const LayoutShape& shape);
 // limit, acct "week"): centred on the space the two cards take.
 int16_t layout_lone_card_x(const Layout& L);
 int16_t layout_lone_card_y(const Layout& L);
+
+// The info icons (info_icons.h) and the gap between one and its text.
+#define LAYOUT_INFO_ICON 12
+#define LAYOUT_INFO_GAP  3
 
 // Corner icon sizes the layout plans with (ui.cpp checks them against the art).
 #define LAYOUT_LOGO_SLOT        80   // logo.h LOGO_HEIGHT

@@ -27,6 +27,17 @@ static int16_t clamp_count(JsonVariant v) {
     return (int16_t)(n < 0 ? 0 : n > 999 ? 999 : n);
 }
 
+int info_weather_icon(const char* cond) {
+    static const struct { const char* word; int icon; } MAP[] = {
+        { "Clear", INFO_WX_SUN },     { "Fair", INFO_WX_SUN },     { "Partly", INFO_WX_PARTLY },
+        { "Cloudy", INFO_WX_CLOUD },  { "Fog", INFO_WX_FOG },      { "Drizzle", INFO_WX_RAIN },
+        { "Rain", INFO_WX_RAIN },     { "Showers", INFO_WX_RAIN }, { "Sleet", INFO_WX_RAIN },
+        { "Snow", INFO_WX_SNOW },     { "Storm", INFO_WX_STORM },
+    };
+    for (const auto& m : MAP) if (strcmp(cond, m.word) == 0) return m.icon;
+    return INFO_WX_CLOUD;
+}
+
 bool payload_parse(const char* json, UsageData* out, const char** err) {
     JsonDocument doc;
     DeserializationError e = deserializeJson(doc, json);
@@ -79,6 +90,12 @@ bool payload_parse(const char* json, UsageData* out, const char** err) {
     copy_str(d.reset_date, sizeof(d.reset_date), doc["rd"] | "");
     d.clock_epoch = doc["t"] | 0L;
     d.clock_fmt = doc["tf"] | 24;
+    copy_str(d.info_date, sizeof(d.info_date), doc["dt"] | "");
+    copy_str(d.info_place, sizeof(d.info_place), doc["loc"] | "");
+    copy_str(d.info_cond, sizeof(d.info_cond), doc["wc"] | "");
+    JsonVariant wt = doc["wt"];
+    d.info_temp = wt.is<int32_t>() ? (int16_t)(wt.as<int32_t>() < -99 ? -99 : wt.as<int32_t>() > 99 ? 99 : wt.as<int32_t>())
+                                   : INFO_TEMP_NONE;
 
     // ---- fast clock (optional) ----
     JsonVariant a = doc["a"];

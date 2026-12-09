@@ -28,7 +28,7 @@
 #ifdef BOARD_LANDSCAPE
 #define LCD_WIDTH            320
 #define LCD_HEIGHT           240
-#define LCD_ROTATION         1     // USB/CH340 edge on the left
+#define LCD_ROTATION         3     // USB/CH340 edge on the right
 #else
 #define LCD_WIDTH            240
 #define LCD_HEIGHT           320
@@ -70,8 +70,8 @@
 // your unit reads mirrored (see the QA notes in touch.cpp).
 #ifdef BOARD_LANDSCAPE
 #define TP_SWAP_XY           1
-#define TP_INVERT_X          0
-#define TP_INVERT_Y          1
+#define TP_INVERT_X          1
+#define TP_INVERT_Y          0
 #else
 #define TP_SWAP_XY           0
 #define TP_INVERT_X          0

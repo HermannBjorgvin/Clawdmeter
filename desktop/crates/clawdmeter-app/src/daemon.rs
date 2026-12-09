@@ -20,6 +20,7 @@ use clawdmeter_core::events::EventTail;
 use clawdmeter_core::platform::AppearanceWatch;
 use clawdmeter_core::probe;
 use clawdmeter_core::usage;
+use clawdmeter_core::weather::{self, Geo, Place, Weather};
 use clawdmeter_core::{unix_now, Engine, EngineStatus, HostClock, Paths, Settings, WriteKind};
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
@@ -166,6 +167,35 @@ fn poll_codex(dirs: Vec<PathBuf>, mut cache: CodexCache) -> CodexResults {
     (results, cache)
 }
 
+/// Weather refresh interval (s).
+const WEATHER_EVERY: i64 = 15 * 60;
+/// Wait after a failed weather call (s).
+const WEATHER_RETRY: i64 = 5 * 60;
+/// Failed this long, the weather is dropped from the device (s).
+const WEATHER_STALE: i64 = 3 * 3600;
+/// An IP-derived position is looked up again after this long (s).
+const GEO_TTL: i64 = 6 * 3600;
+
+type WeatherAnswer = (Place, Result<Option<(Geo, Weather)>, String>);
+
+/// Where `place` is (unless `geo` already says) and the weather there, off
+/// the loop: a slow network never holds up a write.
+fn poll_weather(place: Place, geo: Option<Geo>) -> WeatherAnswer {
+    let run = || -> Result<Option<(Geo, Weather)>, String> {
+        let geo = match geo {
+            Some(g) => g,
+            None => match weather::locate(&place)? {
+                Some(g) => g,
+                None => return Ok(None),
+            },
+        };
+        let w = weather::fetch(&geo)?;
+        Ok(Some((geo, w)))
+    };
+    let answer = run();
+    (place, answer)
+}
+
 /// The daemon loop. Returns on [`Command::Shutdown`] or when every command
 /// sender is dropped.
 pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, status: watch::Sender<Status>) {
@@ -220,6 +250,11 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
     // up a Claude account. The credits cache travels with it.
     let mut codex_polling: Option<JoinHandle<CodexResults>> = None;
     let mut credits = Some(CodexCache::default());
+    let mut weather_polling: Option<JoinHandle<WeatherAnswer>> = None;
+    let mut weather_place = Place::Off;
+    let mut weather_next = 0;
+    let mut weather_ok_at = 0;
+    let mut geo: Option<(Geo, i64)> = None;
     let mut link_state = LinkState::Starting;
     let mut reconnect = Reconnect::default();
     let mut not_found_since: Option<i64> = None;
@@ -374,6 +409,48 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
                 let cache = credits.take().unwrap_or_default();
                 codex_polling = Some(tokio::task::spawn_blocking(move || poll_codex(dirs, cache)));
             }
+        }
+
+        // ---- weather ----
+        if engine.settings().weather != weather_place {
+            weather_place = engine.settings().weather.clone();
+            geo = None;
+            weather_next = 0;
+            engine.set_weather(None);
+        }
+        if weather_polling.as_ref().is_some_and(JoinHandle::is_finished) {
+            match weather_polling.take().expect("checked").await {
+                Ok((place, answer)) if place == weather_place => match answer {
+                    Ok(Some((g, w))) => {
+                        if geo.as_ref().is_none_or(|(old, _)| *old != g) {
+                            geo = Some((g, now));
+                        }
+                        engine.set_weather(Some(w));
+                        weather_ok_at = now;
+                        weather_next = now + WEATHER_EVERY;
+                    }
+                    Ok(None) => weather_next = i64::MAX,
+                    Err(e) => {
+                        log::warn!("weather: {e}");
+                        weather_next = now + WEATHER_RETRY;
+                        if now - weather_ok_at > WEATHER_STALE {
+                            engine.set_weather(None);
+                        }
+                    }
+                },
+                Ok(_) => weather_next = 0,
+                Err(e) => {
+                    log::error!("weather task failed: {e}");
+                    weather_next = now + WEATHER_RETRY;
+                }
+            }
+        }
+        if weather_polling.is_none() && now >= weather_next && weather_place != Place::Off {
+            if geo.as_ref().is_some_and(|(_, at)| now - at > GEO_TTL) {
+                geo = None;
+            }
+            let (place, known) = (weather_place.clone(), geo.as_ref().map(|(g, _)| g.clone()));
+            weather_polling = Some(tokio::task::spawn_blocking(move || poll_weather(place, known)));
         }
 
         // ---- link ----

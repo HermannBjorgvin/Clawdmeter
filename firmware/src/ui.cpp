@@ -11,10 +11,12 @@
 #include "logo.h"
 #include "clawd_still.h"
 #include "icons.h"
+#include "info_icons.h"
 #include "hal/board_caps.h"
 #include "layout.h"
 #include "ui_text.h"
 #include "pace.h"
+#include "payload.h"
 #include "fable.h"
 
 // Where everything goes, from the panel's shape (layout.h). Computed once in
@@ -44,7 +46,7 @@ static_assert(LAYOUT_BATT_W == ICON_BATTERY_W && LAYOUT_BATT_W_MID == ICON_BATTE
 // follow the data (bar fills, the pace text) are recomputed instead.
 enum ThemedPart : uint8_t { PART_BG, PART_TEXT, PART_IMAGE };
 struct Themed { lv_obj_t* obj; ThemeColor tok; ThemedPart part; lv_style_selector_t sel; };
-static Themed themed[40];
+static Themed themed[48];
 static int    n_themed = 0;
 
 static void paint(const Themed& t) {
@@ -70,6 +72,10 @@ static void themed_icon(lv_obj_t* obj, ThemeColor tok) {
 // ---- Usage screen widgets (single non-splash view) ----
 static lv_obj_t* usage_container;
 static lv_obj_t* lbl_title;
+// Date, place and weather beside the clock; null when the layout has no room.
+// Date and place on the clock's left, temperature and weather word on its right.
+static lv_obj_t* img_cal, *lbl_date, *img_pin, *lbl_place, *img_wx, *lbl_temp, *lbl_cond;
+static lv_image_dsc_t info_icon_dsc[2 + INFO_WX_COUNT];   // calendar, pin, then the weather icons
 // Clock fed by the daemon: base epoch (local wall-clock seconds) + the lv_tick at
 // which it landed, so the title ticks forward locally between 60s payloads.
 static long     clock_base_epoch = 0;
@@ -398,6 +404,63 @@ static void init_icon_dsc_rgb565a8(lv_image_dsc_t* dsc, int w, int h, const uint
     dsc->data_size = w * h * 3;
 }
 
+static void init_info_icons(void) {
+    // Order: calendar, pin, then the INFO_WX_* weather icons.
+    static const uint8_t* const data[] = {
+        icon_info_cal_data, icon_info_pin_data, icon_info_sun_data, icon_info_partly_data, icon_info_cloud_data,
+        icon_info_fog_data, icon_info_rain_data, icon_info_snow_data, icon_info_storm_data,
+    };
+    for (int i = 0; i < 2 + INFO_WX_COUNT; i++) {
+        lv_image_dsc_t* d = &info_icon_dsc[i];
+        d->header.w = ICON_INFO_W;
+        d->header.h = ICON_INFO_H;
+        d->header.cf = LV_COLOR_FORMAT_A8;
+        d->header.stride = ICON_INFO_W;
+        d->data = data[i];
+        d->data_size = ICON_INFO_W * ICON_INFO_H;
+    }
+}
+
+static lv_obj_t* info_icon(lv_obj_t* parent, int idx, ThemeColor tok, int16_t x, int16_t y) {
+    lv_obj_t* im = lv_image_create(parent);
+    lv_image_set_src(im, &info_icon_dsc[idx]);
+    themed_icon(im, tok);
+    lv_obj_set_pos(im, x, y);
+    lv_obj_add_flag(im, LV_OBJ_FLAG_HIDDEN);
+    return im;
+}
+
+static lv_obj_t* info_label(lv_obj_t* parent, ThemeColor tok, int16_t x, int16_t y, int16_t w) {
+    lv_obj_t* l = lv_label_create(parent);
+    lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
+    lv_obj_set_size(l, w, lv_font_get_line_height(L.info_font));
+    lv_obj_set_style_text_font(l, L.info_font, 0);
+    themed_text(l, tok);
+    lv_obj_set_pos(l, x, y);
+    lv_obj_add_flag(l, LV_OBJ_FLAG_HIDDEN);
+    return l;
+}
+
+static void build_info(lv_obj_t* parent) {
+    init_info_icons();
+    const int16_t lh = lv_font_get_line_height(L.info_font);
+    const int16_t iy = (lh - LAYOUT_INFO_ICON) / 2;
+    const int16_t beside = LAYOUT_INFO_ICON + LAYOUT_INFO_GAP;   // icon, then its text
+    const int16_t row0 = L.info_row_y[0], row1 = L.info_row_y[1];
+    img_cal   = info_icon(parent, 0, TH_DIM, L.info_left_x, row0 + iy);
+    lbl_date  = info_label(parent, TH_TEXT, L.info_left_x + beside, row0, L.info_left_w - beside);
+    img_pin   = info_icon(parent, 1, TH_DIM, L.info_left_x, row1 + iy);
+    lbl_place = info_label(parent, TH_DIM, L.info_left_x + beside, row1, L.info_left_w - beside);
+    img_wx    = info_icon(parent, 2, TH_ACCENT, L.info_right_x, row0 + iy);
+    lbl_temp  = info_label(parent, TH_TEXT, L.info_right_x + beside, row0, L.info_right_w - beside);
+    lbl_cond  = info_label(parent, TH_DIM, L.info_right_x, row1, L.info_right_w);
+}
+
+static void show_if(lv_obj_t* o, bool on) {
+    if (on) lv_obj_clear_flag(o, LV_OBJ_FLAG_HIDDEN);
+    else    lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
+}
+
 static lv_obj_t* make_pill(lv_obj_t* parent, const char* text) {
     lv_obj_t* lbl = lv_label_create(parent);
     lv_label_set_text(lbl, text);
@@ -668,6 +731,8 @@ static void init_usage_screen(lv_obj_t* scr) {
                      &bar_weekly, &lbl_weekly_reset);
     // Recolor enabled so enterprise period box can color pace and reset separately
     lv_label_set_recolor(lbl_weekly_reset, true);
+
+    if (L.info_font) build_info(usage_group);
 
     // The Fable overlay first, so the pace line draws over it.
     fable_session = make_fable_overlay(bar_session);
@@ -954,6 +1019,38 @@ void ui_set_pace_marker(bool on) {
     if (have_last_data) apply_bar_colors(&last_data);
 }
 
+// What the last payload said, beside the clock. A 12-hour clock is too wide
+// to leave room for it, so the info waits for a 24-hour one.
+static void refresh_info(void) {
+    if (!lbl_date) return;
+    const UsageData& d = last_data;
+    const bool room = have_last_data && !(clock_base_epoch > 0 && clock_fmt == 12);
+    const bool date = room && d.info_date[0], place = room && d.info_place[0];
+    const bool temp = room && d.info_temp != INFO_TEMP_NONE, cond = room && d.info_cond[0];
+    show_if(img_cal, date);
+    show_if(lbl_date, date);
+    show_if(img_pin, place);
+    show_if(lbl_place, place);
+    show_if(img_wx, temp || cond);
+    show_if(lbl_temp, temp);
+    show_if(lbl_cond, cond);
+    if (date) {
+        // "Wed 9 Dec" if it fits beside its icon, else "9 Dec".
+        const char* text = d.info_date;
+        const char* space = strchr(text, ' ');
+        if (space && layout_text_width(L.info_font, text) > L.info_left_w - LAYOUT_INFO_ICON - LAYOUT_INFO_GAP) text = space + 1;
+        lv_label_set_text(lbl_date, text);
+    }
+    if (place) lv_label_set_text(lbl_place, d.info_place);
+    if (temp) {
+        char buf[8];
+        snprintf(buf, sizeof(buf), "%dC", d.info_temp);
+        lv_label_set_text(lbl_temp, buf);
+    }
+    if (cond) lv_label_set_text(lbl_cond, d.info_cond);
+    if (temp || cond) lv_image_set_src(img_wx, &info_icon_dsc[2 + info_weather_icon(d.info_cond)]);
+}
+
 void ui_apply_theme(void) {
     for (int i = 0; i < n_themed; i++) paint(themed[i]);
     apply_pair_text();   // its last line follows the hold state
@@ -985,6 +1082,7 @@ void ui_update(const UsageData* data) {
         lv_label_set_text(lbl_title, "Usage");
         apply_title_font();
     }
+    refresh_info();
 
     int s_pct = (int)(data->session_pct + 0.5f);
     const bool resets_card = codex_resets_card(data);

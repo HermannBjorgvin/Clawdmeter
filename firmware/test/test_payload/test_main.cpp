@@ -309,6 +309,49 @@ static void test_long_strings_truncate(void) {
     TEST_ASSERT_EQUAL_size_t(sizeof(d.status) - 1, strlen(d.status));
 }
 
+// Date, place and weather: absent keys read empty / INFO_TEMP_NONE, the
+// temperature clamps, long text truncates.
+static void test_info_fields(void) {
+    UsageData d;
+    TEST_ASSERT_TRUE(payload_parse("{}", &d, nullptr));
+    TEST_ASSERT_EQUAL_INT16(INFO_TEMP_NONE, d.info_temp);
+    TEST_ASSERT_EQUAL_STRING("", d.info_date);
+    TEST_ASSERT_EQUAL_STRING("", d.info_place);
+    TEST_ASSERT_EQUAL_STRING("", d.info_cond);
+
+    TEST_ASSERT_TRUE(payload_parse("{\"dt\":\"Wed 9 Dec\",\"loc\":\"Hanoi\",\"wt\":24,\"wc\":\"Cloudy\"}", &d, nullptr));
+    TEST_ASSERT_EQUAL_STRING("Wed 9 Dec", d.info_date);
+    TEST_ASSERT_EQUAL_STRING("Hanoi", d.info_place);
+    TEST_ASSERT_EQUAL_INT16(24, d.info_temp);
+    TEST_ASSERT_EQUAL_STRING("Cloudy", d.info_cond);
+
+    TEST_ASSERT_TRUE(payload_parse("{\"wt\":-150}", &d, nullptr));
+    TEST_ASSERT_EQUAL_INT16(-99, d.info_temp);
+    TEST_ASSERT_TRUE(payload_parse("{\"wt\":0}", &d, nullptr));
+    TEST_ASSERT_EQUAL_INT16(0, d.info_temp);
+    TEST_ASSERT_TRUE(payload_parse("{\"wt\":\"warm\"}", &d, nullptr));
+    TEST_ASSERT_EQUAL_INT16(INFO_TEMP_NONE, d.info_temp);
+
+    TEST_ASSERT_TRUE(payload_parse("{\"loc\":\"abcdefghijklmnopqrstuvwxyz0123456789\"}", &d, nullptr));
+    TEST_ASSERT_EQUAL_size_t(sizeof(d.info_place) - 1, strlen(d.info_place));
+}
+
+// Every word the app can send for the weather has its own icon; anything else
+// is a cloud.
+static void test_info_weather_icon(void) {
+    TEST_ASSERT_EQUAL_INT(INFO_WX_SUN, info_weather_icon("Clear"));
+    TEST_ASSERT_EQUAL_INT(INFO_WX_SUN, info_weather_icon("Fair"));
+    TEST_ASSERT_EQUAL_INT(INFO_WX_PARTLY, info_weather_icon("Partly"));
+    TEST_ASSERT_EQUAL_INT(INFO_WX_CLOUD, info_weather_icon("Cloudy"));
+    TEST_ASSERT_EQUAL_INT(INFO_WX_FOG, info_weather_icon("Fog"));
+    static const char* const wet[] = { "Drizzle", "Rain", "Showers", "Sleet" };
+    for (const char* w : wet) TEST_ASSERT_EQUAL_INT(INFO_WX_RAIN, info_weather_icon(w));
+    TEST_ASSERT_EQUAL_INT(INFO_WX_SNOW, info_weather_icon("Snow"));
+    TEST_ASSERT_EQUAL_INT(INFO_WX_STORM, info_weather_icon("Storm"));
+    TEST_ASSERT_EQUAL_INT(INFO_WX_CLOUD, info_weather_icon(""));
+    TEST_ASSERT_EQUAL_INT(INFO_WX_CLOUD, info_weather_icon("Volcanic"));
+}
+
 // Codex (a trial): `pv` names the provider, `rc` the reset credits held and
 // `rx` their expiry dates. Absent is -1 (unknown), never 0; the count clamps
 // to 0..999.
@@ -355,6 +398,8 @@ static void test_codex_fields(void) {
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_codex_fields);
+    RUN_TEST(test_info_fields);
+    RUN_TEST(test_info_weather_icon);
     RUN_TEST(test_rejects_malformed_json);
     RUN_TEST(test_empty_object_gives_legacy_defaults);
     RUN_TEST(test_legacy_fields);

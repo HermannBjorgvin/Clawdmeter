@@ -304,6 +304,47 @@ static void test_small_240x240(void) {
     TEST_ASSERT_EQUAL_PTR(&font_styrene_14, L.period_font);
 }
 
+// The info line lives between the cards and the status line, never over
+// either, on every stacked panel that has it.
+static void test_info_beside_clock(void) {
+    L = layout_compute({ 320, 240, false });
+    TEST_ASSERT_NOT_NULL(L.info_font);   // the CYD has room
+
+    int placed = 0;
+    for (const Panel& p : PANELS) {
+        P = &p;
+        L = layout_compute({ p.w, p.h, p.round });
+        if (!L.info_font) continue;
+        placed++;
+        const int16_t clock_w = layout_text_width(L.title_font[0], "Usage");
+        const int16_t lh = L.info_font->line_height;
+        const int16_t clock_l = L.title_cx - clock_w / 2, clock_r = L.title_cx + clock_w / 2;
+        const Box zones[] = {
+            { L.info_left_x, L.info_row_y[0], L.info_left_w, 2 * lh + 2 },
+            { L.info_right_x, L.info_row_y[0], L.info_right_w, 2 * lh + 2 },
+        };
+        const Box rects[] = { { L.logo_x, 0, LAYOUT_LOGO_W_SMALL, 1 }, { clock_l, 0, clock_w, 1 }, { L.batt_x, 0, L.batt_w, 1 } };
+        // left zone, clock, right zone, in that order, clear of the logo and the battery
+        if (zones[0].x < rects[0].x + rects[0].w) fail("info left zone overlaps the logo", zones[0]);
+        if (zones[0].x + zones[0].w > clock_l)    fail("info left zone overlaps the clock", zones[0]);
+        if (clock_r > zones[1].x)                 fail("info right zone overlaps the clock", zones[1]);
+        if (zones[1].x + zones[1].w > rects[2].x) fail("info right zone overlaps the battery", zones[1]);
+        if (L.info_row_y[0] < 0 || L.info_row_y[1] + lh > LAYOUT_LOGO_SLOT_SMALL + L.logo_y) fail("info rows leave the header", zones[0]);
+        // the widest weather text fits its zone
+        if (layout_text_width(L.info_font, "Showers") > L.info_right_w) fail("'Showers' too wide", zones[1]);
+        if (LAYOUT_INFO_ICON + LAYOUT_INFO_GAP + layout_text_width(L.info_font, "-99C") > L.info_right_w) fail("temperature too wide", zones[1]);
+        // the moved 12-hour clock still sits between logo and battery
+        const int16_t w12 = layout_text_width(L.title_font[1], "12:00 AM");
+        if (L.title_cx - w12 / 2 < L.logo_x + LAYOUT_LOGO_W_SMALL || L.title_cx + w12 / 2 > L.batt_x) fail("12-hour clock leaves the header", zones[0]);
+    }
+    TEST_ASSERT_TRUE_MESSAGE(placed >= 1, "no panel got the info rows");
+
+    L = layout_compute({ 240, 240, false });    // clock plus weather don't fit beside it
+    TEST_ASSERT_NULL(L.info_font);
+    L = layout_compute({ 466, 466, true });     // round: not placed
+    TEST_ASSERT_NULL(L.info_font);
+}
+
 // Too short to stack: the cards sit side by side, and a lone card centres
 // on the space both take.
 static void test_row_320x172(void) {
@@ -377,6 +418,7 @@ int main(int, char**) {
     RUN_TEST(test_medium_320x480);
     RUN_TEST(test_large_410x502);
     RUN_TEST(test_small_240x240);
+    RUN_TEST(test_info_beside_clock);
     RUN_TEST(test_row_320x172);
     RUN_TEST(test_text_width);
     RUN_TEST(print_layouts);

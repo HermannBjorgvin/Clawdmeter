@@ -1,4 +1,5 @@
 #pragma once
+#include <stddef.h>
 #include "data.h"
 
 // Daemon → device JSON payload (one line written to the RX characteristic).
@@ -33,7 +34,17 @@
 //   rx  each held credit's expiry date ("Dec 1"), soonest first, at most 10
 //       (resets_expiry_n -1 absent)
 //
+//   dt  local date ("Wed 9 Dec"), loc  place name, wt  degrees C (integer,
+//       clamped -99..99), wc  weather word ("Cloudy"); each absent = empty /
+//       INFO_TEMP_NONE
+//
 // Returns false on malformed JSON; `*err` (if non-null) then points at a
 // static description. `out` is fully overwritten on success, untouched on
 // failure.
 bool payload_parse(const char* json, UsageData* out, const char** err);
+
+// The weather icons (info_icons.h), by the word the app sends in `wc`.
+enum { INFO_WX_SUN, INFO_WX_PARTLY, INFO_WX_CLOUD, INFO_WX_FOG, INFO_WX_RAIN, INFO_WX_SNOW, INFO_WX_STORM, INFO_WX_COUNT };
+
+// The icon for weather word `cond`; a word it doesn't know (or none) is a cloud.
+int info_weather_icon(const char* cond);

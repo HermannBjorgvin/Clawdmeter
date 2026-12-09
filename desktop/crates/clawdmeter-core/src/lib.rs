@@ -14,6 +14,7 @@
 //! * [`backoff`]: how long an account waits after a failed poll.
 //! * [`selector`]: which account to show.
 //! * [`payload`]: the JSON the firmware parses; [`buttons`]: what its buttons do.
+//! * [`weather`]: the device's info line (date, place, current weather).
 //! * [`themes`]: the device's colour presets.
 //! * [`rate`]: the slow-clock mood.
 //! * [`engine`]: all of the above as one I/O-free state machine.
@@ -44,6 +45,7 @@ pub mod rate;
 pub mod selector;
 pub mod themes;
 pub mod usage;
+pub mod weather;
 
 pub use config::{ConfigFile, Settings};
 pub use engine::{AccountError, Engine, EngineStatus, HostClock, PollPlan, Write, WriteKind};

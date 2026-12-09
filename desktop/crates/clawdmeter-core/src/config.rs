@@ -665,6 +665,9 @@ pub struct Settings {
     pub desktop_chime: bool,
     /// Wall clock on the device (`t`/`tf`).
     pub clock: ClockMode,
+    /// Place and weather on the device's info line (`weather`: `auto`, `off`
+    /// or a city name).
+    pub weather: crate::weather::Place,
     /// `owner/repo` for firmware releases.
     pub release_repo: String,
     /// Explicit path to the `claude` CLI, if the user set one.
@@ -883,6 +886,7 @@ impl Settings {
             alert_chime: on_off(cfg.get("alert_chime").or_else(|| cfg.get("beep")), false),
             desktop_chime: on_off(cfg.get("desktop_chime"), false),
             clock: cfg.get("clock").map(ClockMode::parse).unwrap_or_default(),
+            weather: cfg.get("weather").map(crate::weather::Place::parse).unwrap_or_default(),
             release_repo: cfg
                 .get("release_repo")
                 .filter(|s| s.split('/').count() == 2 && !s.starts_with('/') && !s.ends_with('/'))
