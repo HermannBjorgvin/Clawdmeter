@@ -11,14 +11,17 @@
 //!   [--app-update download|downloading|ready|failed|none|linux|linux-menu]
 //!   [--advanced] [--session idle|week] [--buttons custom] [--edit primary|secondary|pwr] [--record]
 //!   [--firmware-skipped] [--codex week|5h|listed] [--resets N] [--fable PCT] [--week PCT]
-//!   [--account-menu] [--bluetooth on|usb-only|old] [--width PX] [--height PX]
+//!   [--account-menu] [--bluetooth on|same|newer|usb-only|old] [--width PX] [--height PX]
 //! ```
 //!
 //! `--bluetooth` gives the connected board an INFO characteristic: `on`, a
 //! board that takes firmware updates over Bluetooth (with `--board none` the
 //! Flash page offers it; Install plays out a made-up update in the status,
 //! about half a minute end to end: 1.5 s starting, then the board asking to
-//! be allowed until 6 s, then sending; `--flash-to` walks it); `usb-only`, a
+//! be allowed until 6 s, then sending; `--flash-to` walks it); `same`, the
+//! same with the board already on the release (a reinstall, which ends
+//! `reinstall`); `newer`, a board on a prerelease newer than the release
+//! (its button installs the older release); `usb-only`, a
 //! 4 MB board with one app slot; `old`, firmware from before Bluetooth
 //! updates.
 //!
@@ -68,6 +71,8 @@ use gpui::AppContext as _;
 const VERSION: &str = "2.6.0";
 /// The firmware the fake board runs, one release behind.
 const OLD_VERSION: &str = "2.5.0";
+/// A prerelease past the release, for `--bluetooth newer`.
+const NEWER_VERSION: &str = "2.7.0-rc.1";
 const ENV: &str = "waveshare_amoled_216";
 
 /// A board on a fake port that takes its time.
@@ -167,8 +172,8 @@ struct FakeUsage {
 }
 
 /// `--bluetooth on`: a made-up update for the window's request, by the
-/// seconds since it arrived.
-fn fake_update(req: &clawdmeter_app::daemon::FirmwareRequest, secs: f32) -> ipc::UpdateSnapshot {
+/// seconds since it arrived. `reinstall`: the board already ran that version.
+fn fake_update(req: &clawdmeter_app::daemon::FirmwareRequest, secs: f32, reinstall: bool) -> ipc::UpdateSnapshot {
     let total = std::fs::metadata(&req.image).map(|m| m.len() as u32).unwrap_or(1_900_000);
     // A few seconds for someone to allow it on the board, then about twenty
     // to send it.
@@ -187,7 +192,7 @@ fn fake_update(req: &clawdmeter_app::daemon::FirmwareRequest, secs: f32) -> ipc:
         done,
         total,
         error: None,
-        reinstall: false,
+        reinstall: reinstall && matches!(state, "restarting" | "done"),
     }
 }
 
@@ -269,16 +274,20 @@ fn fake_status(paths: &Paths, searching: bool, retrying: bool, refresh: Option<S
             };
         }
         match bluetooth.as_deref() {
-            Some("on") => {
+            Some(mode @ ("on" | "same" | "newer")) => {
                 snap.device_env = Some(ENV.into());
-                snap.device_ver = Some(format!("v{OLD_VERSION}"));
+                snap.device_ver = Some(match mode {
+                    "same" => format!("v{VERSION}"),
+                    "newer" => format!("v{NEWER_VERSION}"),
+                    _ => format!("v{OLD_VERSION}"),
+                });
                 snap.device_ota = Some(true);
                 if let Some(req) = ipc::load_firmware_request(&paths) {
                     if update_seen.is_none_or(|(id, _)| id != req.id) {
                         update_seen = Some((req.id, std::time::Instant::now()));
                     }
                     let secs = update_seen.map_or(0., |(_, t)| t.elapsed().as_secs_f32());
-                    let u = fake_update(&req, secs);
+                    let u = fake_update(&req, secs, mode == "same");
                     if u.state == "done" {
                         snap.device_ver = Some(req.version.clone());
                     }
@@ -303,7 +312,7 @@ fn fake_status(paths: &Paths, searching: bool, retrying: bool, refresh: Option<S
             };
         }
         let _ = ipc::write_status(&paths, &snap);
-        let every = if bluetooth.as_deref() == Some("on") { 500 } else { 2000 };
+        let every = if matches!(bluetooth.as_deref(), Some("on" | "same" | "newer")) { 500 } else { 2000 };
         std::thread::sleep(Duration::from_millis(every));
     });
 }
@@ -384,7 +393,7 @@ fn main() {
     let height = arg(&args, "--height").and_then(|h| h.parse::<f32>().ok());
     let width = arg(&args, "--width").and_then(|w| w.parse::<f32>().ok());
     let account_menu = args.iter().any(|a| a == "--account-menu");
-    let over_bluetooth = arg(&args, "--bluetooth").as_deref() == Some("on");
+    let over_bluetooth = matches!(arg(&args, "--bluetooth").as_deref(), Some("on" | "same" | "newer"));
 
     clawdmeter_app::ui::open_with_size(width, height, move |window, cx| {
         let p = paths.clone();
