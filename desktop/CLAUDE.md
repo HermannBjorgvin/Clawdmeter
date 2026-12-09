@@ -142,7 +142,9 @@ is faked behind `FlashHardware`.
   update on `Command::UpdateFirmware`, with no payload writes while it
   streams, then `restart_check` each tick: done once INFO shows the new
   version and a payload written to it held 20 s (or the link 30 s); the old
-  version 20 s after DONE means it went back; no INFO in 2 min fails),
+  version 20 s after DONE means it went back; no INFO in 2 min fails; a
+  board that already ran that version ends `reinstall`, and the Flash page
+  says only that it runs it, since a copy that didn't take reads the same),
   `hooks/` (`clawdmeter hook alert|clear|event` and the settings.json
   installer), `ipc.rs` (single-instance lock, status file, command queues,
   window lock), `onboarding.rs`, `boards.rs` (names, buy links,
@@ -499,8 +501,11 @@ runs or shows (bar the Accounts page's trial note).
   says it takes updates (`StatusSnapshot::device_ota`) and an image for its
   env, the Connect step leads with "Update over Bluetooth" ("Update your
   board", USB second; Page mode only).
+  Its button offers an update, a reinstall or, for a board running something
+  newer than the release, "Install <release> (older)" (`release_offer`).
   It goes to Firmware with `Via::Bluetooth`; Install writes the app image to
-  `<cache>/firmware-update/`, leaves `firmware-update.json` (with an `id`) and
+  `<cache>/firmware-update/` (emptied first: one image at a time), leaves
+  `firmware-update.json` (with an `id`) and
   sends `firmware-update`; the tray hands it to the daemon. The Flash step
   follows `StatusSnapshot::firmware_update` for that `id` (Cancel, until the
   board is checking the image, sends `cancel-firmware-update`) and says so if

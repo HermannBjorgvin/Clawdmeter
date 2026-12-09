@@ -123,6 +123,8 @@ pub enum FirmwareUpdate {
         version: String,
         /// Unix seconds it started restarting.
         since: i64,
+        /// The board already ran `version` (see `Done`).
+        reinstall: bool,
     },
     /// The board came back running `version`.
     Done {
@@ -130,6 +132,10 @@ pub enum FirmwareUpdate {
         version: String,
         /// Unix seconds.
         at: i64,
+        /// The board ran `version` before the update too, so the version
+        /// can't tell the new copy from a return to the old one: the result
+        /// is only that it runs `version`.
+        reinstall: bool,
     },
     /// It stopped.
     Failed {
@@ -157,9 +163,11 @@ fn same_version(a: &str, b: &str) -> bool {
 /// Where an update waiting for the board's restart stands, `now`: still
 /// waiting (`None`), done, or failed. `info` is the connected board's INFO
 /// (`None` while disconnected or when the read failed), `linked_at` when that
-/// link came up, `wrote_at` the first payload written over it.
+/// link came up, `wrote_at` the first payload written over it. `reinstall`:
+/// the board ran `version` before the update.
 fn restart_check(
     version: &str,
+    reinstall: bool,
     since: i64,
     now: i64,
     info: Option<&DeviceInfo>,
@@ -171,7 +179,7 @@ fn restart_check(
         Some(i) if same_version(&i.ver, version) => {
             let settled = wrote_at.is_some_and(|w| now - w >= UPDATE_WRITE_SETTLE_SECS)
                 || linked_at.is_some_and(|l| now - l >= UPDATE_LINK_SETTLE_SECS);
-            settled.then(|| FirmwareUpdate::Done { version: version.to_owned(), at: now })
+            settled.then(|| FirmwareUpdate::Done { version: version.to_owned(), at: now, reinstall })
         }
         Some(i) if now - since >= UPDATE_SETTLE_SECS => {
             // It went back, or the update never reached its restart: either
@@ -196,6 +204,8 @@ struct UpdateRun {
     progress: Arc<Mutex<UpdateProgress>>,
     cancel: Arc<AtomicBool>,
     version: String,
+    /// The board already runs `version`.
+    reinstall: bool,
 }
 
 /// Check a request against the link and start sending it.
@@ -208,6 +218,7 @@ fn start_update(link: Option<&DeviceLink>, req: &FirmwareRequest) -> Result<Upda
         }
         _ => "This board's firmware can't be updated over Bluetooth.",
     })?;
+    let reinstall = same_version(&updater.info().ver, &req.version);
     if updater.info().env != req.env {
         return Err(format!("This firmware is for {}, but the connected board is {}.", req.env, updater.info().env));
     }
@@ -235,7 +246,7 @@ fn start_update(link: Option<&DeviceLink>, req: &FirmwareRequest) -> Result<Upda
             )
             .await
     });
-    Ok(UpdateRun { task, progress, cancel, version: req.version.clone() })
+    Ok(UpdateRun { task, progress, cancel, version: req.version.clone(), reinstall })
 }
 
 /// The BLE side, for the tray's status dot.
@@ -696,7 +707,7 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
         if let Some(u) = &update {
             if u.task.is_finished() {
                 let u = update.take().expect("checked");
-                let version = u.version.clone();
+                let (version, reinstall) = (u.version.clone(), u.reinstall);
                 let result = u.task.await.unwrap_or_else(|e| Err(UpdateError::Link(e.to_string())));
                 firmware_update = Some(match result {
                     // The board restarts into it (and drops the link): wait
@@ -710,7 +721,7 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
                         device = None;
                         link_state = LinkState::Searching;
                         reconnect.retry_in(now, 3);
-                        FirmwareUpdate::Restarting { version, since: now }
+                        FirmwareUpdate::Restarting { version, since: now, reinstall }
                     }
                     Err(e) => {
                         log::warn!("firmware update: {e}");
@@ -733,8 +744,10 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
             wrote_at = None;
         }
         match &firmware_update {
-            Some(FirmwareUpdate::Restarting { version, since }) => {
-                if let Some(next) = restart_check(version, *since, now, device.as_ref(), linked_at, wrote_at) {
+            Some(FirmwareUpdate::Restarting { version, since, reinstall }) => {
+                if let Some(next) =
+                    restart_check(version, *reinstall, *since, now, device.as_ref(), linked_at, wrote_at)
+                {
                     log::info!("firmware update: {next:?}");
                     firmware_update = Some(next);
                 }
@@ -926,7 +939,7 @@ mod tests {
     #[test]
     fn a_reconnect_after_an_update_checks_the_version() {
         let check = |info: Option<&DeviceInfo>, now: i64, linked: Option<i64>, wrote: Option<i64>| {
-            restart_check("v1.10.0", 100, now, info, linked, wrote)
+            restart_check("v1.10.0", false, 100, now, info, linked, wrote)
         };
         let new = info("1.10.0");
         let old = info("v1.9.0");
@@ -936,7 +949,7 @@ mod tests {
         assert_eq!(check(Some(&new), 120, Some(104), Some(106)), None, "written, not settled yet");
         assert_eq!(
             check(Some(&new), 126, Some(110), Some(106)),
-            Some(FirmwareUpdate::Done { version: "v1.10.0".into(), at: 126 })
+            Some(FirmwareUpdate::Done { version: "v1.10.0".into(), at: 126, reinstall: false })
         );
         assert!(matches!(check(Some(&new), 134, Some(104), None), Some(FirmwareUpdate::Done { .. })));
         // The old version right after DONE may be the old firmware before its
@@ -955,12 +968,24 @@ mod tests {
     }
 
     #[test]
+    fn a_reinstall_reports_only_the_version_it_runs() {
+        // The same version before and after: a board that went back to its
+        // old copy reads the same, so the result says so rather than
+        // claiming the new copy was kept.
+        let same = info("v1.10.0");
+        assert_eq!(
+            restart_check("v1.10.0", true, 100, 126, Some(&same), Some(110), Some(106)),
+            Some(FirmwareUpdate::Done { version: "v1.10.0".into(), at: 126, reinstall: true })
+        );
+    }
+
+    #[test]
     fn only_a_finished_update_lets_another_start() {
         let v = || "v1".to_string();
         assert!(FirmwareUpdate::Starting { version: v() }.running());
         assert!(FirmwareUpdate::Confirming { version: v() }.running());
-        assert!(FirmwareUpdate::Restarting { version: v(), since: 0 }.running());
-        assert!(!FirmwareUpdate::Done { version: v(), at: 0 }.running());
+        assert!(FirmwareUpdate::Restarting { version: v(), since: 0, reinstall: false }.running());
+        assert!(!FirmwareUpdate::Done { version: v(), at: 0, reinstall: false }.running());
         assert!(!FirmwareUpdate::Failed { version: v(), error: String::new(), at: 0 }.running());
     }
 

@@ -180,7 +180,15 @@ fn fake_update(req: &clawdmeter_app::daemon::FirmwareRequest, secs: f32) -> ipc:
         s if s < 33.0 => ("restarting", total),
         _ => ("done", total),
     };
-    ipc::UpdateSnapshot { id: req.id, state: state.into(), version: req.version.clone(), done, total, error: None }
+    ipc::UpdateSnapshot {
+        id: req.id,
+        state: state.into(),
+        version: req.version.clone(),
+        done,
+        total,
+        error: None,
+        reinstall: false,
+    }
 }
 
 fn fake_status(paths: &Paths, searching: bool, retrying: bool, refresh: Option<String>, usage: FakeUsage) {

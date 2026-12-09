@@ -84,6 +84,10 @@ pub struct UpdateSnapshot {
     /// What went wrong (`failed`).
     #[serde(default)]
     pub error: Option<String>,
+    /// The board ran `version` before too (`restarting`, `done`): a `done`
+    /// says only that it runs it, not that the new copy was kept.
+    #[serde(default)]
+    pub reinstall: bool,
 }
 
 impl UpdateSnapshot {
@@ -101,8 +105,12 @@ impl UpdateSnapshot {
                 UpdateSnapshot { done: *done, total: *total, ..s("sending", version) }
             }
             FirmwareUpdate::Verifying { version } => s("verifying", version),
-            FirmwareUpdate::Restarting { version, .. } => s("restarting", version),
-            FirmwareUpdate::Done { version, .. } => s("done", version),
+            FirmwareUpdate::Restarting { version, reinstall, .. } => {
+                UpdateSnapshot { reinstall: *reinstall, ..s("restarting", version) }
+            }
+            FirmwareUpdate::Done { version, reinstall, .. } => {
+                UpdateSnapshot { reinstall: *reinstall, ..s("done", version) }
+            }
             FirmwareUpdate::Failed { version, error, .. } => {
                 UpdateSnapshot { error: Some(error.clone()), ..s("failed", version) }
             }

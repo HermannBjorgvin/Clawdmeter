@@ -224,6 +224,8 @@ pub struct FlasherView {
     bt_state: Option<String>,
     /// When the status last showed it.
     bt_seen_at: Option<Instant>,
+    /// It ended on the version the board already ran (`UpdateSnapshot::reinstall`).
+    bt_reinstall: bool,
     /// How many of `candidates` show before "Show more": the identified board
     /// and its siblings, or every chip match when nothing named itself.
     shown: usize,
@@ -327,6 +329,7 @@ impl FlasherView {
             bt_request: None,
             bt_state: None,
             bt_seen_at: None,
+            bt_reinstall: false,
             shown: 0,
             show_all: false,
         };
@@ -747,12 +750,16 @@ impl FlasherView {
         self.progress = 0.;
         self.error = None;
         self.bt_state = None;
+        self.bt_reinstall = false;
         let Some(app) = device::app_image(&data) else {
             self.error = Some(format!("{} has no application image to send over Bluetooth.", board.file));
             return;
         };
         let dir = self.paths.cache_dir.join("firmware-update");
         let image = dir.join(format!("{}-{version}.bin", board.env));
+        // One image at a time: the daemon reads the whole file when it starts
+        // sending, so earlier ones are done with.
+        let _ = std::fs::remove_dir_all(&dir);
         let id = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_millis() as u64)
@@ -797,6 +804,7 @@ impl FlasherView {
         self.error = None;
         self.bt_request = Some((u.id, Instant::now()));
         self.bt_state = None;
+        self.bt_reinstall = false;
         self.bt_seen_at = Some(Instant::now());
         self.progress = u.fraction();
         self.log = vec![format!("Installing {} over Bluetooth…", u.version)];
@@ -842,7 +850,12 @@ impl FlasherView {
             "done" => {
                 self.flashing = false;
                 self.progress = 1.;
-                self.log.push(format!("Firmware installed: the board runs {}", u.version));
+                self.bt_reinstall = u.reinstall;
+                self.log.push(if u.reinstall {
+                    format!("The board runs {}, as it did before.", u.version)
+                } else {
+                    format!("Firmware installed: the board runs {}", u.version)
+                });
                 self.step = Step::Done;
                 cx.emit(FlashEvent::Flashed);
             }
@@ -886,6 +899,7 @@ impl FlasherView {
         self.via = Via::Usb;
         self.bt_request = None;
         self.bt_state = None;
+        self.bt_reinstall = false;
         self.bt_seen_at = None;
     }
 
@@ -1022,19 +1036,29 @@ impl FlasherView {
             return Some(div().flex().justify_center().child(caption(t, why)).into_any_element());
         };
         let latest = self.source.as_ref().and_then(|s| s.as_ref().ok()).map(Source::version).unwrap_or_default();
-        let newer = !have.trim_start_matches(['v', 'V']).starts_with(|c: char| c.is_ascii_digit())
-            || clawdmeter_flash::manifest::is_newer(&latest, &have);
         let info = boards::board(&env);
         let name = info.map(|b| b.name.to_owned()).unwrap_or_else(|| env.clone());
-        let text = if newer {
-            format!("{name} is connected over Bluetooth and runs {have}. {latest} can be installed without a cable.")
-        } else {
-            format!("{name} is connected over Bluetooth and already runs {have}.")
-        };
-        let (label, kind) = if newer {
-            (format!("Update to {latest}"), ButtonKind::Primary)
-        } else {
-            (format!("Reinstall {latest}"), ButtonKind::Small)
+        let (text, label, kind) = match release_offer(&latest, &have) {
+            Offer::Update => (
+                format!(
+                    "{name} is connected over Bluetooth and runs {have}. {latest} can be installed without a cable."
+                ),
+                format!("Update to {latest}"),
+                ButtonKind::Primary,
+            ),
+            Offer::Reinstall => (
+                format!("{name} is connected over Bluetooth and already runs {have}."),
+                format!("Reinstall {latest}"),
+                ButtonKind::Small,
+            ),
+            Offer::Older => (
+                format!(
+                    "{name} is connected over Bluetooth and runs {have}, which is newer than the latest release, \
+                     {latest}."
+                ),
+                format!("Install {latest} (older)"),
+                ButtonKind::Small,
+            ),
         };
         let me = cx.entity().downgrade();
         Some(
@@ -1472,7 +1496,18 @@ impl FlasherView {
             .gap(px(12.))
             .pt(px(12.))
             .child(clawd(4.))
-            .child(div().font_family(FONT_DISPLAY).text_size(px(22.)).child("Firmware installed"))
+            .child(div().font_family(FONT_DISPLAY).text_size(px(22.)).child(if self.bt_reinstall {
+                "Firmware reinstalled"
+            } else {
+                "Firmware installed"
+            }))
+            .when(self.bt_reinstall, |d| {
+                d.child(div().max_w(px(440.)).text_center().child(para(
+                    t,
+                    "The board runs the version it ran before. That's all Clawdmeter can check: a copy that \
+                     didn't take reads the same.",
+                )))
+            })
             .child(div().max_w(px(440.)).text_center().child(para(
                 t,
                 if self.connected {
@@ -1540,6 +1575,29 @@ impl Render for FlasherView {
             ))));
         }
         body
+    }
+}
+
+/// What the Bluetooth card offers for the latest release against the version
+/// the board runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Offer {
+    /// The release is newer, or the board's version isn't a release (`dev`).
+    Update,
+    /// The board runs the release already (or the two can't be ordered).
+    Reinstall,
+    /// The board runs something newer than the release (an rc, a local build).
+    Older,
+}
+
+fn release_offer(latest: &str, have: &str) -> Offer {
+    use clawdmeter_flash::manifest::is_newer;
+    if !have.trim_start_matches(['v', 'V']).starts_with(|c: char| c.is_ascii_digit()) || is_newer(latest, have) {
+        Offer::Update
+    } else if is_newer(have, latest) {
+        Offer::Older
+    } else {
+        Offer::Reinstall
     }
 }
 
@@ -1782,6 +1840,7 @@ pub(crate) mod tests {
             done,
             total: 100,
             error: None,
+            reinstall: false,
         };
         write_live(&paths, Some(snap(req.id + 1, "done", 100)));
         cx.executor().advance_clock(REFRESH * 2);
@@ -1818,6 +1877,7 @@ pub(crate) mod tests {
             done,
             total: 100,
             error: None,
+            reinstall: false,
         };
         write_live(&paths, Some(running("sending", 30)));
         let p = paths.clone();
@@ -1924,6 +1984,15 @@ pub(crate) mod tests {
 
     /// The identified board, then its siblings (same firmware folder), then
     /// the rest for that chip and flash size, smaller images included.
+    #[test]
+    fn the_bluetooth_card_never_calls_an_older_release_a_reinstall() {
+        assert_eq!(release_offer("v1.10.0", "v1.9.0"), Offer::Update);
+        assert_eq!(release_offer("v1.10.0", "dev"), Offer::Update);
+        assert_eq!(release_offer("v1.10.0", "1.10.0"), Offer::Reinstall);
+        assert_eq!(release_offer("v1.10.0", "v1.11.0-rc.1"), Offer::Older);
+        assert_eq!(release_offer("v1.10.0", "v1.10.1"), Offer::Older);
+    }
+
     #[test]
     fn firmware_candidates_put_siblings_before_the_fold() {
         let m = family_manifest();
