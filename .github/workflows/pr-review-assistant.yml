@@ -34,10 +34,11 @@ jobs:
       issues: read
       checks: read
       statuses: read
-    uses: HermannBjorgvin/swamped/.github/workflows/intake.yml@00e949877be79cf0a54de067de8e817cc729bc86
+    uses: HermannBjorgvin/swamped/.github/workflows/intake.yml@2343b4bdd7e9a54f42ec35092e4833d2a165d929
     with:
       auto_review_all_prs: ${{ vars.CLAWDMETER_AUTO_REVIEW == 'true' }}
       excluded_prs: "136,191,242"
+      exclude_prs_opened_before: ${{ vars.CLAWDMETER_EXCLUDE_PRS_OPENED_BEFORE }}
       resolve_legacy_claude_threads: true
     secrets:
       claude_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
