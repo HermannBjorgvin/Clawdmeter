@@ -82,7 +82,7 @@ PLATFORMIO_BUILD_FLAGS="-DSIM_LCD_W=240 -DSIM_LCD_H=240" pio run -d firmware -e 
 ```
 
 Check every size your change can affect: 480×480 and 410×502 (large
-design), 368×448 (compact), 240×240 (small), and for layout changes the port
+design), 368×448 (compact), 320×480 (medium), 240×240 (small), and for layout changes the port
 sizes in `firmware/test/test_layout` (466×466 with `SIM_CIRCLE=1`, 450×600,
 320×240, 240×320, 170×320, 135×240, 200×200, …).
 

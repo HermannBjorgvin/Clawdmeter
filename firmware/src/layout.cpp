@@ -4,15 +4,19 @@
 #include <stdio.h>
 
 LV_FONT_DECLARE(font_tiempos_56);
+LV_FONT_DECLARE(font_tiempos_44);   // the clock's glyphs only: digits, ':', space, "AM", "PM", "Usage"
 LV_FONT_DECLARE(font_tiempos_34);
 LV_FONT_DECLARE(font_styrene_48);
+LV_FONT_DECLARE(font_styrene_32);   // digits, "%", "-" and space only: the percentage
 LV_FONT_DECLARE(font_styrene_28);
 LV_FONT_DECLARE(font_styrene_24);
 LV_FONT_DECLARE(font_styrene_20);
+LV_FONT_DECLARE(font_styrene_18);
 LV_FONT_DECLARE(font_styrene_16);
 LV_FONT_DECLARE(font_styrene_14);
 LV_FONT_DECLARE(font_styrene_12);
 LV_FONT_DECLARE(font_mono_32);
+LV_FONT_DECLARE(font_mono_24);
 LV_FONT_DECLARE(font_mono_18);
 
 // ─── Text metrics ────────────────────────────────────────────────────────────
@@ -101,8 +105,10 @@ struct Chrome {
     int16_t margin;                // header inset from the side edges
     int16_t logo_y, title_y, batt_y;
     int16_t title_nudge;           // title right of centre, balancing the logo
-    bool    small_icons;
+    bool    small_icons;           // the 40 px corner Clawd (else 80)
+    int16_t batt;                  // battery icon size: LAYOUT_BATT_W, _MID or _SMALL
     int8_t  title_font;            // first TITLE_FONTS entry tried
+    const lv_font_t* title_first;  // tried before it, when set
     const lv_font_t* status_font;
     int16_t status_inset;          // status line's distance from the bottom
     int16_t band_min, band_max;    // space between the cards and the status line
@@ -110,14 +116,30 @@ struct Chrome {
 
 static const Chrome CHROME_LARGE = {
     .margin = 20, .logo_y = 20, .title_y = 30, .batt_y = 30, .title_nudge = 16,
-    .small_icons = false, .title_font = 0,
+    .small_icons = false, .batt = LAYOUT_BATT_W, .title_font = 0,
     .status_font = &font_mono_32, .status_inset = 15, .band_min = 12, .band_max = 48,
 };
 static const Chrome CHROME_SMALL = {
     .margin = 8, .logo_y = 2, .title_y = 4, .batt_y = 10, .title_nudge = 8,
-    .small_icons = true, .title_font = 1,
+    .small_icons = true, .batt = LAYOUT_BATT_W_SMALL, .title_font = 1,
     .status_font = &font_mono_18, .status_inset = 10, .band_min = 6, .band_max = 24,
 };
+// The large Clawd over the medium cards; the clock (Tiempos 44), the battery
+// (36 px) and the status line (mono 24) between the large and small headers'.
+// The clock and battery sit against the top edge, as in the small header, the
+// battery centred on the clock's digits; the clock centred on the panel, 1 px
+// right so the 12-hour clock's widest time fits in Tiempos 34 (154 px).
+static const Chrome CHROME_MEDIUM = {
+    .margin = 8, .logo_y = 20, .title_y = 4, .batt_y = 7, .title_nudge = 1,
+    .small_icons = false, .batt = LAYOUT_BATT_W_MID, .title_font = 1,
+    .title_first = &font_tiempos_44,
+    .status_font = &font_mono_24, .status_inset = 15, .band_min = 12, .band_max = 16,
+};
+
+// The largest title font this chrome tries.
+static const lv_font_t* first_title(const Chrome& c) {
+    return c.title_first ? c.title_first : TITLE_FONTS[c.title_font];
+}
 
 // The cards: type, padding and vertical rhythm.
 struct Design {
@@ -152,6 +174,17 @@ static const Design COMPACT = {
     .reset = &font_styrene_28, .pace = &font_styrene_16,
     .pair_y = { 40, 120, 160, 230 },
 };
+// 320x480 (LCD-3.5-C): too narrow for the large rows, tall enough not to
+// need the small type. Numbers in Styrene 32 (digits only), pills and reset
+// line in Styrene 18, between the small and large designs.
+static const Design MEDIUM = {
+    .chrome = &CHROME_MEDIUM, .top = 96, .margin = 8, .card_h = 110, .gap = 12,
+    .bar_y = 42, .bar_h = 14, .reset_y = 64,
+    .pad_x = 14, .pad_y = 12, .pill_pad_x = 12, .pill_pad_y = 4,
+    .pct = &font_styrene_32, .ent_pct = &font_tiempos_34, .pill = &font_styrene_18,
+    .reset = &font_styrene_18, .pace = &font_styrene_14,
+    .pair_y = { 36, 108, 144, 206 },   // the large designs' scaled to 110 px cards
+};
 // 240x240 (LCD-1.54): type two steps down, cards about half as tall.
 static const Design SMALL = {
     .chrome = &CHROME_SMALL, .top = 44, .margin = 8, .card_h = 74, .gap = 6,
@@ -175,7 +208,7 @@ static const Design ROW = {
 };
 
 // Largest first; ROW only on a panel wider than it is tall.
-static const Design* const DESIGNS[] = { &LARGE, &COMPACT, &SMALL, &ROW };
+static const Design* const DESIGNS[] = { &LARGE, &COMPACT, &MEDIUM, &SMALL, &ROW };
 
 #define TITLE_GAP   4   // title keeps this far from the logo and the battery
 #define PILL_GAP    4   // the percentage keeps this far from its pill
@@ -185,7 +218,7 @@ static const Design* const DESIGNS[] = { &LARGE, &COMPACT, &SMALL, &ROW };
 
 static int16_t logo_slot(const Layout& L) { return L.small_icons ? LAYOUT_LOGO_SLOT_SMALL : LAYOUT_LOGO_SLOT; }
 static int16_t logo_w(const Layout& L)    { return L.small_icons ? LAYOUT_LOGO_W_SMALL : LAYOUT_LOGO_W; }
-static int16_t batt_w(const Layout& L)    { return L.small_icons ? LAYOUT_BATT_W_SMALL : LAYOUT_BATT_W; }
+static int16_t batt_w(const Layout& L)    { return L.batt_w; }
 
 static int16_t stack_bottom(const Layout& L) { return L.card[1].y + L.card[1].h; }
 static int16_t status_top(const Layout& L) {
@@ -196,6 +229,7 @@ static int16_t status_top(const Layout& L) {
 // below the chrome's own.
 static void place_header(Layout& L, const Chrome& c, int16_t left, int16_t right, int16_t dy) {
     L.small_icons = c.small_icons;
+    L.batt_w = c.batt;
     L.logo_x = left;
     L.logo_y = c.logo_y + dy;
     L.batt_x = right - batt_w(L);
@@ -242,13 +276,15 @@ static bool cards_fit(const Layout& L) {
 // and the battery around title_cx, centred on the chrome's title line.
 static void fit_title(Layout& L, const Chrome& c) {
     const int16_t top = L.logo_y + c.title_y - c.logo_y;
-    const int16_t mid = 2 * top + line_h(TITLE_FONTS[c.title_font]);
+    const int16_t mid = 2 * top + line_h(first_title(c));
     const int16_t left = L.title_cx - (L.logo_x + logo_w(L));
     const int16_t right = L.batt_x - L.title_cx;
     const int16_t room = 2 * ((left < right ? left : right) - TITLE_GAP);
     for (int fmt = 0; fmt < 2; fmt++) {
         L.title_font[fmt] = nullptr;
-        for (int i = c.title_font; i < TITLE_FONT_COUNT; i++) {
+        if (c.title_first && widest_clock(c.title_first, fmt == 1) <= room) {
+            L.title_font[fmt] = c.title_first;
+        } else for (int i = c.title_font; i < TITLE_FONT_COUNT; i++) {
             if (widest_clock(TITLE_FONTS[i], fmt == 1) <= room) {
                 L.title_font[fmt] = TITLE_FONTS[i];
                 break;
@@ -287,7 +323,7 @@ static int wrapped_lines(const lv_font_t* f, const char* text, int16_t w) {
 // offsets below the first card's top, lower where a wrapped line above
 // needs the room.
 static void fit_pairing(Layout& L, const Design& d) {
-    static const char* const* const SETS[] = { PAIR_TEXT_PWR, PAIR_TEXT_TOUCH, PAIR_TEXT_CLEARED };
+    static const char* const* const SETS[] = { PAIR_TEXT_PWR, PAIR_TEXT_BOOT, PAIR_TEXT_TOUCH, PAIR_TEXT_CLEARED };
     int t = 0;
     for (; t + 2 < TEXT_FONT_COUNT; t++) {
         int16_t w = 0;
@@ -350,7 +386,10 @@ static bool place_flow(Layout& L, const Design& d, const Chrome** chrome) {
     place_cards(L, d, d.margin, L.w - 2 * d.margin, d.top);
     if (d.row) fit_height(L, c);
     fit_title(L, c);
-    return cards_fit(L) && L.title_font[0] && status_top(L) - stack_bottom(L) >= c.band_min;
+    // A chrome with its own clock size takes the panel only where that size
+    // fits: a narrower one keeps the smaller design's header.
+    const bool title_ok = c.title_first ? L.title_font[0] == c.title_first : L.title_font[0] != nullptr;
+    return cards_fit(L) && title_ok && status_top(L) - stack_bottom(L) >= c.band_min;
 }
 
 // Narrow panels give up decoration before information: short pill labels,
@@ -493,6 +532,7 @@ static int16_t cap_h(const lv_font_t* f) {
     if (f == &font_styrene_28) return 20;
     if (f == &font_styrene_24) return 17;
     if (f == &font_styrene_20) return 14;
+    if (f == &font_styrene_18) return 13;
     if (f == &font_styrene_16) return 11;
     if (f == &font_styrene_14) return 10;
     return 8;   // Styrene 12

@@ -18,6 +18,12 @@
 //   rp  1 = usage numbers are a replay        lv  liveliness 1-5 (clamped), -1 absent
 //   aa  attention animation seconds 0-120 (clamped, 0 = off), -1 absent
 //   pm  pace marker on the usage bars, 1 on / 0 off, -1 absent
+//   ss  screensaver after this many quiet minutes 0-60 (0 = never), -1 absent
+//   pk  face on tap (the peek), 1 on / 0 off, -1 absent
+//   ds  display sleep: 0 off, 1 quiet hours, 2 with the computer (unknown
+//       values read as off), -1 absent
+//   qs  minutes until the quiet hours next begin, qe until they next end,
+//       each 1-1440; zeroes when either is absent or out of range
 //   k1  PRIMARY button action, k2 SECONDARY, k3 PWR short press
 //       (button_action.h), -1 absent or unknown
 //   th  the palette: TH_COUNT 6-digit hex colours run together (theme_palette.h);

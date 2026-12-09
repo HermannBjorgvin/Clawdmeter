@@ -24,7 +24,8 @@ invisible**:
 
 Diff against a checked-in font to confirm the shape. Styrene and Tiempos are
 ASCII only; new symbols need a font that has the glyphs. Then check rendering
-in the simulator at 480×480 and 240×240 (`verifying-firmware-ui` skill): a
+in the simulator at 480×480 and 240×240, and 320×480 for the medium design's
+fonts (`verifying-firmware-ui` skill): a
 clean compile proves nothing.
 
 ## Icons (`firmware/src/icons.h`)

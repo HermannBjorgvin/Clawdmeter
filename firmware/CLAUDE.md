@@ -32,9 +32,13 @@ pins and hardware gotchas, which loads when you work in that folder.
   rather than checking the level elsewhere. The module map, every beat, the
   tunables and the C6 differences are in `docs/clawd-director.md`: read it
   before changing what Clawd does, and update it with the change.
+- **Panel sleep**: `idle.cpp` owns the panel's brightness and fades it; when
+  it is dark is decided by the pure rules in `display_sleep.cpp` (the idle
+  timeout on battery, plus the app's `ds`: quiet hours counted down from
+  `qs`/`qe`, or the BLE link gone for a while). Timings are in `idle_cfg.h`.
 - **Meters**: `ui.cpp` draws only the meters, where `layout.cpp` says.
   `layout_compute()` derives every position and font from `BoardCaps`'
-  width, height and `round_panel`: the largest of three tuned designs that
+  width, height and `round_panel`: the largest of four tuned designs that
   fits, then shape rules (narrow, tall, short, round). Strings it sizes for
   are in `ui_text.h`. Never branch on a board or exact size; add a shape rule
   and a `test_layout` panel (`docs/porting/adding-a-board.md`).
@@ -43,7 +47,9 @@ pins and hardware gotchas, which loads when you work in that folder.
   `draw_resets_card()`, its grid sized by `layout.cpp` `fit_resets()`. `signals` treats its numbers as a replay, so Clawd
   never reacts to them.
 - **Sound**: `ding.cpp` synthesizes the one sound (a C#5 ding, mirrored by
-  the desktop's `chime.rs`); `chime.cpp` streams it through the ES8311.
+  the desktop's `chime.rs`); `chime.cpp` streams it through the ES8311, or
+  straight to a plain I2S amp on a board with no codec (`es8311_addr` 0, the
+  Core2), which can also pick the softer `DING_SOFT` envelope.
 - **Generated, never hand-edited**: `splash_animations.h` (only
   `clawd_anim.cpp` includes it), `font_*.c`. Regenerate with the
   `regenerating-firmware-assets` skill.

@@ -33,6 +33,7 @@ frames.
 | `--page overview\|device\|flash\|accounts\|hooks\|settings` | A sidebar page |
 | `--setup welcome\|board\|flash\|pair\|hooks\|done` | A setup-wizard step |
 | `--board none\|fresh\|current\|old` | No board / board needing firmware / up to date / outdated |
+| `--env ENV` | The env a `current`/`old` board's firmware reports (default `waveshare_amoled_216`); `waveshare_lcd_21` shows the Identify page with a sibling (the 2.8C) and the rest folded |
 | `--flash-to identify\|firmware\|flash\|done` | The flasher advanced to a step |
 | `--status off` | The daemon not running |
 | `--accounts retrying` | A second, rate-limited account |
@@ -40,6 +41,7 @@ frames.
 | `--session idle\|week` | Session not started / no 5-hour limit (weekly meter only) |
 | `--codex week\|5h\|listed` | A Codex account (`~/.codex`): shown weekly-only with reset credits / shown with a 5-hour window / listed while Claude is shown |
 | `--account-menu` | The Overview's account drop-down open (needs two or more accounts, e.g. `--codex week`) |
+| `--status searching` | No board over Bluetooth: the Overview's "Searching" header and the Device page's pill |
 | `--resets N` | How many reset credits the `--codex week` account holds (default 3; past ten, the rest have no date) |
 | `--fable PCT` | A Fable weekly window at PCT % of its limit: the purple strip in the Overview's weekly meter (half the bar at 100) |
 | `--week PCT` | The weekly meter at PCT % (default 62) |

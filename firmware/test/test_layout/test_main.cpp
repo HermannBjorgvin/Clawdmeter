@@ -29,6 +29,7 @@ static const Panel PANELS[] = {
     { "LCD-2.1 / 2.8C",       480, 480, true  },
     { "ePaper 1.54",          200, 200, false },
     { "LCD-1.83",             240, 284, false },
+    { "LCD-3.5-C",            320, 480, false },
     { "Xingzhi Cube",         284, 240, false },
 };
 
@@ -185,7 +186,7 @@ static void check_panel(const Panel& p) {
 
     // Pairing hint: every variant's lines on the glass, apart, under the
     // header and over the status line.
-    static const char* const* const SETS[] = { PAIR_TEXT_PWR, PAIR_TEXT_TOUCH, PAIR_TEXT_CLEARED };
+    static const char* const* const SETS[] = { PAIR_TEXT_PWR, PAIR_TEXT_BOOT, PAIR_TEXT_TOUCH, PAIR_TEXT_CLEARED };
     const Box status = status_box(STATUS_TEXT_REQUIRED[0]);
     for (const char* const* set : SETS) {
         Box prev = { 0, 0, 0, 0 };
@@ -249,6 +250,29 @@ static void test_compact_368x448(void) {
     TEST_ASSERT_EQUAL_PTR(&font_tiempos_34, L.title_font[1]);   // 12-hour clock: one size down
     TEST_ASSERT_EQUAL_PTR(&font_styrene_20, L.period_font);     // period line: one size down
     TEST_ASSERT_EQUAL_PTR(&font_styrene_28, L.pair_font[0]);
+    TEST_ASSERT_EQUAL_INT16(-15, L.status_y);
+}
+
+// 320 wide is too narrow for the large rows: Styrene 32 numbers and
+// Styrene 18 pills and reset lines, not the 240x240 design's type.
+static void test_medium_320x480(void) {
+    L = layout_compute({ 320, 480, false });
+    TEST_ASSERT_EQUAL_INT16(8, L.card[0].x);    TEST_ASSERT_EQUAL_INT16(304, L.card[0].w);
+    TEST_ASSERT_EQUAL_INT16(107, L.card[0].y);  TEST_ASSERT_EQUAL_INT16(133, L.card[0].h);
+    TEST_ASSERT_EQUAL_INT16(263, L.card[1].y);
+    TEST_ASSERT_EQUAL_INT16(49, L.bar_y);       TEST_ASSERT_EQUAL_INT16(79, L.reset_y);
+    TEST_ASSERT_FALSE(L.small_icons);
+    TEST_ASSERT_EQUAL_INT16(LAYOUT_BATT_W_MID, L.batt_w);
+    TEST_ASSERT_EQUAL_INT16(276, L.batt_x);     TEST_ASSERT_EQUAL_INT16(7, L.batt_y);
+    TEST_ASSERT_EQUAL_INT16(4, L.title_y[0]);   TEST_ASSERT_EQUAL_INT16(161, L.title_cx);
+    TEST_ASSERT_EQUAL_PTR(&font_tiempos_44, L.title_font[0]);
+    TEST_ASSERT_EQUAL_PTR(&font_tiempos_34, L.title_font[1]);   // 12-hour clock: one size down
+    TEST_ASSERT_EQUAL_PTR(&font_styrene_32, L.pct_font);
+    TEST_ASSERT_EQUAL_PTR(&font_tiempos_34, L.ent_pct_font);
+    TEST_ASSERT_EQUAL_PTR(&font_styrene_18, L.pill_font);
+    TEST_ASSERT_EQUAL_PTR(&font_styrene_18, L.reset_font);
+    TEST_ASSERT_EQUAL_PTR(PILL_TEXT, L.pills);
+    TEST_ASSERT_EQUAL_PTR(&font_mono_24, L.status_font);
     TEST_ASSERT_EQUAL_INT16(-15, L.status_y);
 }
 
@@ -350,6 +374,7 @@ int main(int, char**) {
     RUN_TEST(test_every_panel_fits);
     RUN_TEST(test_large_480x480);
     RUN_TEST(test_compact_368x448);
+    RUN_TEST(test_medium_320x480);
     RUN_TEST(test_large_410x502);
     RUN_TEST(test_small_240x240);
     RUN_TEST(test_row_320x172);
