@@ -26,106 +26,19 @@ on:
     types: [completed]
 permissions: {}
 jobs:
-  select:
-    if: >-
-      (github.event_name == 'workflow_dispatch' || vars.CLAWDMETER_AUTO_REVIEW == 'true' || vars.CLAWDMETER_PILOT_PRS != '') &&
-      (github.event_name != 'workflow_dispatch' || github.ref_name == github.event.repository.default_branch) &&
-      (github.event_name != 'issue_comment' || (github.event.issue.pull_request && github.event.comment.user.type != 'Bot'))
-    runs-on: ubuntu-latest
+  intake:
     permissions:
-      contents: read
-      pull-requests: read
       actions: read
-    outputs:
-      pr: ${{ steps.select.outputs.pr }}
-      trigger: ${{ steps.select.outputs.trigger }}
-      kind: ${{ steps.select.outputs.kind }}
-      commentId: ${{ steps.select.outputs.commentId }}
-      publish: ${{ steps.select.outputs.publish }}
-      wait: ${{ steps.select.outputs.wait }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.workflow_sha }}
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-      - working-directory: tools/pr-review
-        run: npm ci --ignore-scripts --no-audit
-      - id: select
-        working-directory: tools/pr-review
-        env:
-          AUTO_REVIEW: ${{ vars.CLAWDMETER_AUTO_REVIEW }}
-          PILOT_PRS: ${{ vars.CLAWDMETER_PILOT_PRS }}
-          GH_TOKEN: ${{ github.token }}
-        run: node select.ts
-      - name: Verify quiet-period configuration
-        if: steps.select.outputs.pr != '' && steps.select.outputs.wait == 'true'
-        working-directory: tools/pr-review
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: node check-wait.ts
-  quiet:
-    needs: select
-    if: needs.select.outputs.pr != '' && needs.select.outputs.wait == 'true'
-    runs-on: ubuntu-latest
-    permissions: {}
-    environment:
-      name: pr-review-quiet
-      deployment: false
-    concurrency:
-      group: pr-review-wait-${{ needs.select.outputs.pr }}
-      cancel-in-progress: true
-    steps:
-      - run: echo 'Quiet period complete'
-  review:
-    needs: [select, quiet]
-    if: >-
-      always() && !cancelled() && needs.select.result == 'success' && needs.select.outputs.pr != '' &&
-      (needs.quiet.result == 'success' || (needs.select.outputs.wait == 'false' && needs.quiet.result == 'skipped'))
-    permissions:
-      # Ceiling for the called publisher; analyze explicitly remains read-only.
       contents: write
       pull-requests: write
       issues: read
-      actions: read
-    uses: ./.github/workflows/pr-review-one.yml
+    uses: HermannBjorgvin/pr-intake/.github/workflows/intake.yml@758d8fc3f9b35e79bc231e5ec3ed9050ddfd279c
     with:
-      pr: ${{ fromJSON(needs.select.outputs.pr) }}
-      trigger: ${{ needs.select.outputs.trigger }}
-      kind: ${{ needs.select.outputs.kind }}
-      commentId: ${{ needs.select.outputs.commentId }}
-      publish: ${{ fromJSON(needs.select.outputs.publish) }}
+      auto_review: ${{ vars.CLAWDMETER_AUTO_REVIEW == 'true' }}
+      pilot_prs: ${{ vars.CLAWDMETER_PILOT_PRS }}
+      excluded_prs: "136,191,242"
+      legacy_claude_threads: true
+      ci_rules: >-
+        {"Desktop": "^(desktop/|\\.github/(workflows/desktop\\.yml$|actions/linux-desktop-deps/))", "Firmware": "^(firmware/|tools/(ci|packaging)/|\\.github/(workflows/firmware\\.yml$|actions/setup-pio/))"}
     secrets:
       claude_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-
-  notify:
-    needs: [select, quiet, review]
-    if: failure() && needs.select.outputs.pr != '' && needs.select.outputs.publish == 'true'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      pull-requests: write
-      actions: read
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.workflow_sha }}
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-      - working-directory: tools/pr-review
-        run: npm ci --ignore-scripts --no-audit
-      - name: Read failure diagnostic if available
-        uses: actions/download-artifact@v4
-        continue-on-error: true
-        with:
-          name: review-failure-${{ needs.select.outputs.pr }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/review-failure
-      - working-directory: tools/pr-review
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ needs.select.outputs.pr }}
-        run: node notify-run.ts
