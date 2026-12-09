@@ -141,7 +141,7 @@ fn note_missing_folders(paths: &Paths, engine: &mut Engine) {
 }
 
 /// The board's "Next account" button: save the next choice
-/// ([`Engine::next_device_account`]: the latest active account, then each
+/// ([`Engine::next_device_account`]: the most recent account, then each
 /// account, round again, passing over one that wouldn't change what the
 /// device shows), then take it at once so its numbers go out now. The file is read first, so a choice made a moment ago
 /// in the window or the tray is the one stepped from. This works headless
@@ -153,7 +153,7 @@ fn next_device_account(paths: &Paths, engine: &mut Engine, claude: &mut Option<P
         log::info!("next account asked for by the device, with no other account to show");
         return;
     };
-    let shown = next.as_ref().map_or_else(|| "the latest active account".to_owned(), |d| d.display().to_string());
+    let shown = next.as_ref().map_or_else(|| "the most recent account".to_owned(), |d| d.display().to_string());
     match crate::ui::settings::write_settings(paths, move |s, _| s.device_account = next) {
         Ok(()) => {
             log::info!("next account asked for by the device: {shown}");
@@ -633,7 +633,7 @@ mod tests {
     use super::*;
 
     // The board's "Next account" button: each press saves the next choice,
-    // the latest active account included, and the engine takes it at once;
+    // the most recent account included, and the engine takes it at once;
     // with one account it does nothing.
     #[test]
     fn next_account_button_cycles_and_applies() {
@@ -663,7 +663,7 @@ mod tests {
         assert_eq!(chosen(&engine), Some(b.clone()));
         assert_eq!(engine.status(now).active_account, Some(b.clone()), "taken at once");
         next_device_account(&paths, &mut engine, &mut claude);
-        assert_eq!(chosen(&engine), None, "round to the latest active account (a)");
+        assert_eq!(chosen(&engine), None, "round to the most recent account (a)");
         assert!(!std::fs::read_to_string(&paths.config_file).unwrap().contains("device_account"));
         assert_eq!(engine.status(now).active_account, Some(a.clone()));
 

@@ -74,10 +74,12 @@ Continuity rules, as the code enforces them:
   activity report. Keep the spinner and ellipsis. Disconnected is "Waiting";
   minimal mode uses fixed status text instead of rotating verbs. With two or
   more accounts (`an`), for 3 s after the app puts another account on the
-  device or picks it another way (`al`), and in place of every third verb,
+  device or picks it another way (`al`), and in place of every third verb
+  the line shows (verbs hidden by stale, "Connected" or a name don't count),
   the line names it instead ("<glyph> ~/.codex", "<glyph> Auto: ~/.codex"
-  for the latest active one, no ellipsis; a long name keeps its end), below
-  an alert and the waiting and stale states; minimal mode doesn't.
+  for the most recent one, no ellipsis; a long name keeps its end), below
+  an alert and the waiting and stale states; minimal mode doesn't. The
+  rules are pure, in `account_line.cpp` (`test_account_line`).
 - Stale data keeps the one-Clawd rule. When the link is up but no fresh usage
   has landed for `DATA_FRESH_MS` (90 s), or the daemon sent `{"ok":false}`,
   the meters stay where they are at 40 % opacity (LVGL `opa`, which scales the

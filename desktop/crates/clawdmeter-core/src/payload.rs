@@ -52,7 +52,7 @@ pub struct Payload {
     /// numbers. Sent with two or more accounts; absent with one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub an: Option<String>,
-    /// 1 = that account is the latest active one (the app picks it), not a
+    /// 1 = that account is the most recent one (the app picks it), not a
     /// chosen one: the device shows "Auto: <name>". Only with `an`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub al: Option<u8>,

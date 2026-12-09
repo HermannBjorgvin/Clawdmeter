@@ -223,7 +223,7 @@ is faked behind `FlashHardware`.
   `enter`, `escape`, `brightness`, `next-account` (code 7: the board sends
   `{"next":true}` on TX, `DeviceEvent::NextAccount`; the daemon reads the
   config, saves `Engine::next_device_account` (the next of the drop-down's
-  choices, latest active first, passing over an unreadable account and one
+  choices, most recent first, passing over an unreadable account and one
   the device would show the same, `an` and `al`) through `write_settings`
   and reloads at once, so it works headless too), a media key (`play-pause`,
   `previous-track`, `next-track`, `volume-down`, `volume-up`, `mute`) or a

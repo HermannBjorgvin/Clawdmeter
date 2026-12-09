@@ -75,7 +75,7 @@ SignalsUpdate signals_ingest_at(const UsageData* d, uint32_t now_ms) {
         have_sample_account = true;
     }
     // The account on the device changed, or how it was picked (`al`: the
-    // latest active one or a chosen one), in any payload naming one,
+    // most recent one or a chosen one), in any payload naming one,
     // replays and Codex included: the UI names it for a moment. The first
     // name since boot is a baseline.
     if (d->account[0]) {

@@ -612,7 +612,7 @@ void loop() {
             // hook activity lift, event dedupe. See signals.h.
             const SignalsUpdate sig = signals_ingest(&usage);
             // The account on the device; another one (a button, the app's
-            // choice, its latest active account changing) is named for a moment.
+            // choice, its most recent account changing) is named for a moment.
             ui_set_account(usage.account, usage.account_auto, sig.account_switched);
             const bool session_reset = sig.session_reset;
             const int g_before = sig.group_before;

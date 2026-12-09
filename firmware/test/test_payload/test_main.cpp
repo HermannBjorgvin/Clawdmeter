@@ -317,7 +317,7 @@ static void test_account_name(void) {
     TEST_ASSERT_EQUAL_STRING("~/caf???x", d.account);        // UTF-8 bytes and a tab
     TEST_ASSERT_TRUE(payload_parse("{\"an\":7}", &d, nullptr));
     TEST_ASSERT_EQUAL_STRING("", d.account);                 // not a string
-    // `al`: the latest active account, only with a name.
+    // `al`: the most recent account, only with a name.
     TEST_ASSERT_TRUE(payload_parse("{\"an\":\"~/.codex\",\"al\":1}", &d, nullptr));
     TEST_ASSERT_TRUE(d.account_auto);
     TEST_ASSERT_TRUE(payload_parse("{\"an\":\"~/.codex\"}", &d, nullptr));

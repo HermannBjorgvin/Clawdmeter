@@ -208,7 +208,7 @@ static void test_account_change_is_not_a_reset(void) {
     TEST_ASSERT_TRUE(u.account_switched);
     TEST_ASSERT_FALSE(u.session_reset);
     TEST_ASSERT_FALSE(u.meter_kind_changed);
-    // The same account picked another way (`al`: the latest active one, then
+    // The same account picked another way (`al`: the most recent one, then
     // chosen) is named again, but its numbers stay comparable.
     UsageData b_auto = parse("{\"s\":9,\"sr\":190,\"acct\":\"pro\",\"an\":\"~/work\",\"al\":1,\"ok\":true}");
     u = signals_ingest_at(&b_auto, 9 * MIN + 30000);

@@ -99,7 +99,7 @@ The app writes one complete JSON object per write to RX
   firmware, and the device shows `w`/`wr` alone as its main meter.
   `{"ok":false}` means no data.
 - Account, with two or more: `an` names the shown account (`~/.codex`,
-  ASCII, ≤ 24) and `al:1` marks it as the latest active one ("Auto: …").
+  ASCII, ≤ 24) and `al:1` marks it as the most recent one ("Auto: …").
   The device shows the name for 3 s when either changes and in place of
   every third verb (never over an alert, stale or minimal), and starts its
   rate math over when a real sample comes from another account, so a switch

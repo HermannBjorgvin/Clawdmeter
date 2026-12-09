@@ -820,14 +820,14 @@ impl Engine {
         self.shows(self.settings.chosen_account())
     }
 
-    /// What `choice` (a listed account, or `None` for the latest active one)
+    /// What `choice` (a listed account, or `None` for the most recent one)
     /// would put on the device: the account while it's readable, else the
     /// selector's pick ([`Engine::shown_choice`]).
     fn shows(&self, choice: Option<&PathBuf>) -> Option<PathBuf> {
         choice.filter(|d| self.readable(d)).cloned().or_else(|| self.auto_active.clone())
     }
 
-    /// Whether `choice` would show the latest active account: it is that
+    /// Whether `choice` would show the most recent account: it is that
     /// choice (`None`), or a chosen account that can't be read.
     fn shows_auto(&self, choice: Option<&PathBuf>) -> bool {
         choice.is_none_or(|d| !self.readable(d))
@@ -848,7 +848,7 @@ impl Engine {
 
     /// The choice the board's "Next account" button saves: the next one after
     /// the current choice in the order the Overview's drop-down lists them,
-    /// the latest active account (`None`) then each account in
+    /// the most recent account (`None`) then each account in
     /// [`Settings::accounts`] order, round again. A choice the device would
     /// show just as it shows now (the same account, picked the same way:
     /// `al`) is passed over, and so is an account that can't be read, so
@@ -950,7 +950,7 @@ impl Engine {
             };
             let mut p = Payload::from_reading(&reading, utc(now));
             // Which account, with two or more: the device names it when it
-            // changes (and now and then), "Auto:" for the latest active one,
+            // changes (and now and then), "Auto:" for the most recent one,
             // and starts its rate math over on another account's numbers.
             if self.settings.accounts().nth(1).is_some() {
                 p.an = self.active.as_ref().map(|a| crate::payload::account_name(a, self.home.as_deref()));
@@ -2181,7 +2181,7 @@ mod tests {
         assert_eq!(e.status(T0 + 1301).active_account, Some(cx.clone()), "Codex rose last");
         let w = write(&mut e, T0 + 1301).unwrap();
         assert_eq!((w.kind, w.payload.rp, w.payload.pv.as_deref()), (WriteKind::Event, Some(1), Some("codex")));
-        assert_eq!((w.payload.an.as_deref(), w.payload.al), (Some("/h/.codex"), Some(1)), "the latest active one");
+        assert_eq!((w.payload.an.as_deref(), w.payload.al), (Some("/h/.codex"), Some(1)), "the most recent one");
     }
 
     // A chosen account that can't be read (not yet, signed out, failing,
@@ -2427,8 +2427,8 @@ mod tests {
         assert_eq!((w.kind, w.payload.an.as_deref(), w.payload.al), (WriteKind::Poll, Some("/h/.claude"), None));
     }
 
-    // The board's "Next account" button: the latest active account, then
-    // each account, round again. Choosing the account the latest active one
+    // The board's "Next account" button: the most recent account, then
+    // each account, round again. Choosing the account the most recent one
     // shows still counts (the board drops "Auto:"); an account that can't be
     // read is passed over. With nothing else to show it does nothing.
     #[test]
@@ -2443,7 +2443,7 @@ mod tests {
         e.update_settings(settings("codex_dirs = ~/.codex\ndevice_account = ~/.claude\n"));
         assert_eq!(e.next_device_account(), Some(Some(cx.clone())));
         e.update_settings(settings("codex_dirs = ~/.codex\ndevice_account = ~/.codex\n"));
-        assert_eq!(e.next_device_account(), Some(None), "round to the latest active account");
+        assert_eq!(e.next_device_account(), Some(None), "round to the most recent account");
         // Codex signed out: Auto and ~/.claude alternate.
         e.update_settings(settings("codex_dirs = ~/.codex\ndevice_account = ~/.claude\n"));
         e.on_codex_results(T0 + 300, vec![(cx, Err::<UsageReading, _>(UsageError::TokenExpired).into())]);

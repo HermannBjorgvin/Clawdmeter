@@ -30,9 +30,9 @@ struct UsageData {
                              //   account, or an older app). A change tells the
                              //   account apart (signals) and shows it for a
                              //   moment (ui)
-    bool account_auto;       // `al` 1: that account is the latest active one
+    bool account_auto;       // `al` 1: that account is the most recent one
                              //   (the app picks it), not one chosen; shown
-                             //   as "Auto: <name>" 
+                             //   as "Auto: <name>"
     int16_t resets_held;     // `rc` Codex reset credits held (0-999); -1 = absent:
                              //   no Resets card
     int8_t  resets_expiry_n; // `rx` how many expiry dates came (0-10); -1 = absent
