@@ -188,7 +188,9 @@ is faked behind `FlashHardware`.
   stale (once, so the board shows the app's account), and so does a
   reconnect's resend of an account the board last had only as a replay
   (`polled_account`); a switch made by that account's own fresh poll is a
-  poll, as automatic switches always were. The app's rate tracker starts
+  poll, as automatic switches always were. A change of `al` alone (the
+  same account picked another way) goes out like a device setting, never
+  while stale (`mode_changed`; the next poll or alert carries it). The app's rate tracker starts
   over on another Claude account's numbers (`rate_account`), and the board
   does the same from `an`; firmware without `an` still reads another Claude
   account's next real poll as a reset (a drop over 5 points) or heavy use,

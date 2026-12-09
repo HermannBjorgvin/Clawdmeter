@@ -183,9 +183,14 @@ pub struct Engine {
     /// a reconnect resends an account the device never had as a poll: the
     /// next write sends them as a replay.
     shown_changed: bool,
-    /// The shown account is the latest active one (`al`), as last worked
-    /// out: a change goes out like a switch, so the device shows it at once.
+    /// The shown account is the selector's pick (`al`), as last worked
+    /// out, so a change is noticed.
     shown_auto: bool,
+    /// Only `al` changed (the same account picked another way): it goes
+    /// out at once like a device setting, so not while the numbers are
+    /// stale, as any ok write would keep the device from showing them
+    /// stale; the next poll or alert carries it then.
+    mode_changed: bool,
     /// The account whose numbers last went out as a poll, so in the
     /// device's rate math.
     polled_account: Option<PathBuf>,
@@ -271,6 +276,7 @@ impl Engine {
             auto_active: None,
             shown_changed: false,
             shown_auto: false,
+            mode_changed: false,
             polled_account: None,
             rate: RateTracker::default(),
             rate_account: None,
@@ -360,12 +366,13 @@ impl Engine {
             if let Some(a) = &shown {
                 log::info!("active plan: {}", a.display());
             }
-        }
-        // The same account picked another way (`al`: the latest active one,
-        // then chosen) goes out at once too, so the device names it.
-        if shown != self.active || auto != self.shown_auto {
             self.shown_changed |= shown.is_some();
             self.active = shown;
+        } else if auto != self.shown_auto {
+            // The same account picked another way (`al`: the selector's
+            // pick, then chosen) goes out like a device setting, so the
+            // device names it.
+            self.mode_changed |= shown.is_some();
         }
         self.shown_auto = auto;
     }
@@ -752,12 +759,17 @@ impl Engine {
         let active_fresh = self.active.as_ref().is_some_and(|a| ok_dirs.contains(a));
         // A switch to numbers read earlier (the shown account dropped out,
         // or the chosen one can't be shown) still goes out at once, as a
-        // replay.
-        // So does the same account picked another way (`al`: a chosen
-        // account that can't be read hands over to the latest active one).
+        // replay. The same account picked another way (`al`: a chosen
+        // account that can't be read hands over to the selector's pick)
+        // goes out like a device setting: that account is stale by then,
+        // so it waits for the next poll or alert.
         let auto = self.shows_auto_named();
-        if self.active.is_some() && (self.active != prev_active || auto != self.shown_auto) && !active_fresh {
-            self.shown_changed = true;
+        if self.active.is_some() && !active_fresh {
+            if self.active != prev_active {
+                self.shown_changed = true;
+            } else if auto != self.shown_auto {
+                self.mode_changed = true;
+            }
         }
         self.shown_auto = auto;
         if self.active.is_some() {
@@ -920,12 +932,16 @@ impl Engine {
                 WriteKind::Poll
             } else if self.attention.pending() {
                 WriteKind::Attention
-            } else if (new_event || a_changed || n_changed || prefs_changed) && !self.stale(now) || self.shown_changed {
+            } else if (new_event || a_changed || n_changed || prefs_changed || self.mode_changed) && !self.stale(now)
+                || self.shown_changed
+            {
                 // Any ok payload refreshes the device's DATA_FRESH_MS, so
                 // while the numbers are stale only alerts and polls go out
                 // and the device can show its stale state. A switch goes out
                 // even then, once, so the device shows the account the app
-                // does; it goes stale on its own when nothing follows.
+                // does; it goes stale on its own when nothing follows. A
+                // change of `al` alone doesn't: the same account's numbers
+                // are on the device already.
                 WriteKind::Event
             } else if !self.stale(now) && heartbeat_due(self.last_write, self.settings.heartbeat_interval, now) {
                 WriteKind::Heartbeat
@@ -1042,8 +1058,10 @@ impl Engine {
             self.sent_tf = Some(w.payload.tf.unwrap_or(0));
         }
         // The switch reached the device: the shown account's numbers, or
-        // "no data", after which it shows no account's.
+        // "no data", after which it shows no account's. Every data write
+        // carries `al`.
         self.shown_changed = false;
+        self.mode_changed = false;
         if w.kind == WriteKind::Poll {
             self.polled_account = self.active.clone();
         }
@@ -2349,9 +2367,10 @@ mod tests {
         assert_eq!(e.next_device_account(), None, "the button does nothing");
     }
 
-    // Choosing the account the latest active one already shows changes only
-    // `al`: that goes out at once as a replay, so the device names it, and
-    // so does going back.
+    // Choosing the account the selector already shows changes only `al`:
+    // that goes out at once as a replay, so the device names it, and so
+    // does going back. Not while the numbers are stale: any ok write would
+    // keep the device from showing them stale.
     #[test]
     fn a_change_of_mode_alone_goes_out_at_once() {
         let (claude, cx) = (PathBuf::from("/h/.claude"), PathBuf::from("/h/.codex"));
@@ -2371,15 +2390,41 @@ mod tests {
         e.update_settings(settings(auto));
         let w = write(&mut e, T0 + 3).expect("and back");
         assert_eq!((w.payload.an.as_deref(), w.payload.al), (Some("/h/.claude"), Some(1)));
-        // A chosen account that stops reading hands over to the latest
-        // active one: the same account, now "Auto:".
+        // A chosen account that stops reading hands over to the selector's
+        // pick: the same account, now "Auto:", and stale by then, so the
+        // device is left to show it stale. It reads again as the chosen one.
         e.update_settings(settings("codex_dirs = ~/.codex\ndevice_account = ~/.claude\n"));
         write(&mut e, T0 + 4).unwrap();
         for i in 1..=3 {
             e.on_poll_results(T0 + 4 + i, vec![(claude.clone(), Err(UsageError::Timeout))]);
         }
-        let w = write(&mut e, T0 + 10).expect("the hand-over goes out");
-        assert_eq!((w.payload.an.as_deref(), w.payload.al), (Some("/h/.claude"), Some(1)));
+        assert!(e.stale(T0 + 10));
+        assert!(write(&mut e, T0 + 10).is_none(), "nothing while stale");
+        e.on_poll_results(T0 + 200, vec![(claude.clone(), Ok(reading(12)))]);
+        let w = write(&mut e, T0 + 200).unwrap();
+        assert_eq!((w.kind, w.payload.al), (WriteKind::Poll, None));
+        assert!(write(&mut e, T0 + 201).is_none(), "and nothing more");
+    }
+
+    // The same while the numbers are stale by age (a miss, then 20 minutes
+    // with no answer: the account still reads), from a choice in the app:
+    // nothing goes out until the next poll, which carries the new `al`.
+    #[test]
+    fn a_change_of_mode_alone_waits_while_stale() {
+        let (claude, cx) = (PathBuf::from("/h/.claude"), PathBuf::from("/h/.codex"));
+        let mut e = Engine::new(settings("codex_dirs = ~/.codex\n"));
+        e.on_poll_results(T0, vec![(claude.clone(), Ok(reading(10)))]);
+        e.on_codex_results(T0, vec![(cx, codex_ok(30))]);
+        assert_eq!(write(&mut e, T0).unwrap().payload.al, Some(1));
+        e.on_poll_results(T0 + 60, vec![(claude.clone(), Err(UsageError::Timeout))]);
+        let late = T0 + crate::usage::STALE_AFTER_SECS + 1;
+        assert!(e.stale(late));
+        e.update_settings(settings("codex_dirs = ~/.codex\ndevice_account = ~/.claude\n"));
+        assert_eq!(e.status(late).active_account, Some(claude.clone()), "still readable, so chosen");
+        assert!(write(&mut e, late).is_none(), "nothing while stale");
+        e.on_poll_results(late + 10, vec![(claude, Ok(reading(11)))]);
+        let w = write(&mut e, late + 10).unwrap();
+        assert_eq!((w.kind, w.payload.an.as_deref(), w.payload.al), (WriteKind::Poll, Some("/h/.claude"), None));
     }
 
     // The board's "Next account" button: the latest active account, then
