@@ -697,7 +697,8 @@ mod tests {
             eprintln!("firmware source not found at {}; skipping", ui.display());
             return;
         };
-        assert!(src.contains(&format!("#define MAX_RESET_CHIPS {RX_DEVICE_MAX}\n")), "MAX_RESET_CHIPS changed");
+        let define = format!("#define MAX_RESET_CHIPS {RX_DEVICE_MAX}");
+        assert!(src.lines().any(|l| l.trim() == define), "MAX_RESET_CHIPS changed");
     }
 
     // A Codex account: the usage keys as a Claude account's (weekly-only is

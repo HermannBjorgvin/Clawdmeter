@@ -392,7 +392,9 @@ runs or shows (bar the Accounts page's trial note).
   account's reading, so it leaves the choice, and counts toward "every
   account logged out" (`codex_signed_out`).
 - **Payload**: `Provider::Codex` adds `pv:"codex"`, `rc` and `rx` (each
-  held credit's local expiry date, ≤ 10; both absent when unknown), and
+  held credit's local expiry date, ≤ 10; both absent when unknown; a write
+  over 500 bytes drops the dates past the six the device shows,
+  `payload::RX_DEVICE_MAX`, before the alert text), and
   never `wf` or `fc` (Fable is Claude's; `Payload::from_reading_in`,
   `Engine::next_write`), so no Fable strip on a Codex screen. The
   Overview and tray label the main meter "Codex" and draw it neutral; the
