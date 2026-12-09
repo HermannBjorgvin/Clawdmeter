@@ -10,6 +10,7 @@
 
 #include "ble.h"
 #include "build_info.h"
+#include "hal/board_caps.h"
 #include "idle.h"
 #include "ota_proto.h"
 #include "ota_ui.h"
@@ -102,6 +103,11 @@ void ota_init(void) {
     const esp_partition_t* next = esp_ota_get_next_update_partition(nullptr);
     // A layout with one app slot hands back the running one: no updates.
     slot_size = (running && next && next != running) ? next->size : 0;
+    // An RGB panel's bounce-buffer refills stop while flash is written (the
+    // prebuilt core leaves CONFIG_LCD_RGB_ISR_IRAM_SAFE off), and an update
+    // writes it for minutes. Until an update has run on one of these boards
+    // and the picture held, they report USB only.
+    if (board_caps().rgb_panel) slot_size = 0;
     esp_ota_img_states_t st;
     if (running && esp_ota_get_state_partition(running, &st) == ESP_OK && st == ESP_OTA_IMG_PENDING_VERIFY) {
         pending_verify = true;

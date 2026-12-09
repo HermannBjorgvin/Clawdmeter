@@ -82,8 +82,10 @@ INFO reads as one JSON object:
 ```
 
 `env` and `ver` are what the serial `info` command reports, `ota` is the
-size in bytes of the app slot an update goes into (`0`: the board has a
-single app slot, as the 4 MB boards do, and updates over USB only), `otav`
+size in bytes of the app slot an update goes into (`0`: the board updates
+over USB only, because it has a single app slot, as the 4 MB boards do, or
+an RGB parallel panel, `BoardCaps::rgb_panel`, not yet tested with a
+Bluetooth update), `otav`
 the update protocol below (`OTA_PROTO_VERSION`). On every connect the app
 records `env` and `ver` for its update nudge. Firmware without INFO predates
 Bluetooth updates.

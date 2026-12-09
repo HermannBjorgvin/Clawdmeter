@@ -59,7 +59,11 @@ pins and hardware gotchas, which loads when you work in that folder.
   minute passes); `ota_ui.cpp` is the progress screen on
   `lv_layer_top` (serial `ota_ui <pct>|confirm|off` shows it, `ota_allow`
   allows a waiting update; in the sim too, which
-  stubs `ota.h` in `boards/sim/ota_sim.cpp`). Protocol: `docs/protocol.md`.
+  stubs `ota.h` in `boards/sim/ota_sim.cpp`). While the screen is up it
+  takes every tap (the director and the touch-hold re-pair skip them), stays
+  in front of the screensaver face (`ota_ui_tick`) and keeps the panel lit
+  through display sleep. `BoardCaps::rgb_panel` boards report no update slot
+  (USB only) until one has been tested. Protocol: `docs/protocol.md`.
   A change to the GATT table bumps `GATT_REVISION` in `ble.cpp`.
 - **Sound**: `ding.cpp` synthesizes the one sound (a C#5 ding, mirrored by
   the desktop's `chime.rs`); `chime.cpp` streams it through the ES8311, or

@@ -43,6 +43,11 @@ struct BoardCaps {
                              // leaving "Stale" in the status line (ui.cpp).
                              // Set with minimal_ui.
     bool    pwr_button_is_boot; // PWR-role key is labelled BOOT on the board
+    bool    rgb_panel;       // an RGB parallel panel refreshed from a PSRAM
+                             // frame buffer through SRAM bounce buffers,
+                             // which an interrupt refills; that interrupt
+                             // can't run while flash is written. Such boards
+                             // take firmware over USB only for now (ota.cpp).
 };
 
 const BoardCaps& board_caps(void);
