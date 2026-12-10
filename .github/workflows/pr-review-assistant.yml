@@ -1,0 +1,44 @@
+name: PR review assistant
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Pull request number
+        required: true
+        type: string
+      mode:
+        description: Preview in logs or publish reviews and comments
+        required: true
+        type: choice
+        options: [preview, publish]
+        default: preview
+      quiet:
+        description: Wait for five quiet minutes before this manual review
+        required: false
+        type: boolean
+        default: false
+  pull_request_target:
+    types: [opened, reopened, ready_for_review, synchronize, review_requested]
+  issue_comment:
+    types: [created, edited]
+  workflow_run:
+    workflows: [Desktop, Firmware, PR review conversation]
+    types: [completed]
+permissions: {}
+jobs:
+  intake:
+    permissions:
+      actions: read
+      contents: write
+      pull-requests: write
+      issues: read
+      checks: read
+      statuses: read
+    uses: HermannBjorgvin/swamped/.github/workflows/intake.yml@2343b4bdd7e9a54f42ec35092e4833d2a165d929
+    with:
+      auto_review_all_prs: ${{ vars.CLAWDMETER_AUTO_REVIEW == 'true' }}
+      excluded_prs: "136,191,242"
+      exclude_prs_opened_before: ${{ vars.CLAWDMETER_EXCLUDE_PRS_OPENED_BEFORE }}
+      resolve_legacy_claude_threads: true
+    secrets:
+      claude_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}

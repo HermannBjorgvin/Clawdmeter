@@ -21,7 +21,7 @@ void sound_hal_init(void) {
     const ChimeConfig cfg = {
         SND_I2S_MCLK, SND_I2S_BCLK, SND_I2S_WS, SND_I2S_DOUT, SND_I2S_DIN,
         SND_SAMPLE_RATE, SND_ES8311_ADDR, CHIME_VOLUME, amp_enable,
-        DING_STRIKE, true /* idle_off */
+        DING_STRIKE, false /* codec_first */, true /* idle_off */
     };
     chime_init(cfg);
 }

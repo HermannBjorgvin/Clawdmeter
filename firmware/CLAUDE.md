@@ -32,9 +32,13 @@ pins and hardware gotchas, which loads when you work in that folder.
   rather than checking the level elsewhere. The module map, every beat, the
   tunables and the C6 differences are in `docs/clawd-director.md`: read it
   before changing what Clawd does, and update it with the change.
+- **Panel sleep**: `idle.cpp` owns the panel's brightness and fades it; when
+  it is dark is decided by the pure rules in `display_sleep.cpp` (the idle
+  timeout on battery, plus the app's `ds`: quiet hours counted down from
+  `qs`/`qe`, or the BLE link gone for a while). Timings are in `idle_cfg.h`.
 - **Meters**: `ui.cpp` draws only the meters, where `layout.cpp` says.
   `layout_compute()` derives every position and font from `BoardCaps`'
-  width, height and `round_panel`: the largest of three tuned designs that
+  width, height and `round_panel`: the largest of four tuned designs that
   fits, then shape rules (narrow, tall, short, round). Strings it sizes for
   are in `ui_text.h`. Never branch on a board or exact size; add a shape rule
   and a `test_layout` panel (`docs/porting/adding-a-board.md`).

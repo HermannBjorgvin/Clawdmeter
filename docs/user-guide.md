@@ -60,15 +60,17 @@ bottom row has **Open Clawdmeter** and, on the right, an update icon with an
 orange dot while a newer release is out (it opens **Update** to install the
 new app first, then **Flash** for the board's firmware; skip the app's
 release and it stays hidden until the next one), a speaker
-that turns the chime on this computer on or off (the Overview's **Play a
-chime on this computer** switch), Settings, and a power icon that quits.
+that turns the chime on this computer on or off (the bell switch at the
+foot of the Overview), Settings, and a power icon that quits.
 The board's own alert chime isn't in the tray menu: switch it with **Alert
 chime** on the Device page. On Linux and Windows the menu lists **Refresh
 usage** (greyed out, saying when it can check again, until a check can run),
 **Chime on this computer** (checked while the Overview's switch is on;
 clicking it flips that switch), **Open Clawdmeter**, **Settings…**,
 **Update Clawdmeter to v…** or **Update firmware to v…** and **Quit
-Clawdmeter** instead, with the same conditions. With the pace marker on,
+Clawdmeter** instead, with the same conditions. Every platform's menu also
+has the **Keep awake with the lid closed** submenu
+([below](#keep-awake-with-the-lid-closed)). With the pace marker on,
 their usage rows end with the marker's verdict: *on pace*, *ahead of pace*
 or *at the limit*.
 Without a tray, it uses a window; closing that window quits the app.
@@ -133,6 +135,120 @@ Enable **Settings → Start at login** to launch the tray app when you sign in.
 The app uses XDG autostart on Linux, a LaunchAgent on macOS, and a user Run
 entry on Windows.
 
+## Keep awake with the lid closed
+
+Pick how long under **Keep awake with the lid closed** in the tray menu
+and the laptop stays awake when you close its lid, so Claude Code keeps
+working and the device keeps getting its numbers. It also holds off the
+sleep that follows a stretch with no input. The submenu's title shows the
+choice, and what is left of it: *Keep awake with the lid closed: For 3
+hours (2 h 41 min left)*.
+
+| Choice | Stays awake |
+| --- | --- |
+| **Off** | Not at all. The default. |
+| **For 1 hour**, **For 3 hours**, **For 7 hours** | Until that long after you picked it. |
+| **Until Claude stops working** | Until Claude has shown no sign of working for 30 minutes. |
+| **Forever** | Until you pick **Off**. |
+
+When a timed choice or **Until Claude stops working** runs out, the choice
+goes back to **Off**, so nothing keeps the laptop awake again until you
+pick something. If the lid is shut at that moment, a Linux laptop or a Mac
+goes to sleep at once; a Windows laptop sleeps at its own **Sleep after**
+time.
+
+The choice is kept across restarts (`keep_awake` in the config file, and a
+timed choice's end in `keep_awake_until`): a restart before the end
+carries on with what is left, and one after it finds the choice off. It
+works in the tray app only, not with `--daemon`.
+
+**Until Claude stops working** goes by what the app already knows; it asks
+Anthropic for nothing extra. Signs of work, on any of your Claude accounts
+(Codex accounts don't count):
+
+- With the Claude Code hooks installed: a prompt you send or a tool Claude
+  runs. A turn that is still running (a prompt Claude hasn't finished
+  answering) counts as work for up to 10 minutes after its last event, so
+  a long tool call isn't taken for idle. One tool call that runs for more
+  than 40 minutes with nothing else happening does end the hold, and with
+  several sessions at once, one of them finishing can hide another's
+  running turn; pick a timer for those.
+- With or without the hooks: your usage going up between two readings.
+  This is the only sign without the hooks, and it is slow (the app reads
+  usage every few minutes) and counts work on the account from anywhere,
+  not just this computer. The app's own usage check sends a tiny message
+  while your 5-hour window runs, so one point of a rise is put down to
+  each such check: only usage that goes up by more than a point between
+  two checks counts. Steady, light work, and most work on a large plan,
+  doesn't show. Install the hooks, or pick a timer, if that is you.
+
+The 30 minutes start when you pick the choice (picking it again starts
+them over), or when the app starts with it already picked, so it always
+gives Claude half an hour to begin. After the first idle minute the title
+shows the count: *(Claude idle 12 min)*. A failed reading of your usage is
+no sign either way.
+
+A closed laptop that stays awake keeps drawing power and making heat, so
+don't put it in a bag while a choice is on. To keep it from running flat,
+whatever the choice:
+
+- Plugged in, it stays awake for as long as the choice lasts.
+- On battery, it stays awake down to a 20% charge. At 20% the app lets go
+  and the laptop sleeps as usual; it holds again at 25%, or when you plug
+  it in. The title then reads *(paused, battery at 18%)*. A timer keeps
+  running while it is paused. On Windows a laptop whose lid is already
+  shut sleeps at its own **Sleep after** time rather than at once.
+- A charger too weak to keep up counts as on battery while the battery
+  reports that it is draining (Linux and macOS; Windows doesn't say).
+- On battery with a charge that can't be read, it doesn't hold: *(paused on
+  battery)*.
+
+Picking **Off**, a choice running out, quitting the app, logging out and
+shutting down all put the computer back as it was. What that means differs by system:
+
+| System | What the app does | If the app is killed or crashes |
+| --- | --- | --- |
+| Linux | Takes a systemd-logind lock on the lid switch, and asks GNOME, KDE or Xfce not to suspend when idle. No setting is changed. | The system drops both when the app's process ends. |
+| Windows | Sets your power plan's **When I close the lid** to *Do nothing* (plugged in and on battery) and its on-battery **Sleep after** to *Never*, after saving the old values in `keep-awake-restore.json` in the state folder. No admin rights are needed. | A small guard process the app starts while it holds puts the saved values back within moments. A value you changed yourself in the meantime is left alone. |
+| macOS | Sets a flag in the kernel that stops the lid from sleeping the Mac. No admin rights are needed and no setting is written to disk. | The same guard clears the flag. |
+
+If the guard dies with the app (a power cut, or both ended at once), the
+change stays until Clawdmeter next starts: on Windows the laptop then
+doesn't sleep on battery, lid open or shut, and on macOS the lid doesn't
+sleep the Mac until it restarts. Start Clawdmeter once to put it right.
+
+Things to know:
+
+- **KDE Plasma** decides about the lid itself and ignores every such lock.
+  The title reads *(on Plasma, also set the lid to Do nothing)*: set
+  **System Settings → Power Management → When laptop lid closed** to *Do
+  nothing* yourself. The app still holds off idle sleep.
+- **macOS** support is experimental, and the title says so. The flag is
+  not a documented part of macOS: on some Macs it is reported to have no
+  effect, and macOS may clear it when the power source changes, so a Mac
+  can still go to sleep when you plug or unplug it with the lid shut.
+  Another keep-awake app that uses the same flag and Clawdmeter will clear
+  each other's.
+- **Windows:** if your organisation's policy sets the lid action, the title
+  reads *(unavailable)* and nothing is changed. If you switch power plans
+  while a choice is on, the old plan is put back and the new one edited.
+  If something else sets the lid action back while a choice is on (a
+  vendor's power tool, a reset of the power plans, you in Control Panel),
+  the app leaves that value alone, then and when the choice ends, and the
+  title reads *(not holding: the lid setting was changed elsewhere)*, with
+  *while plugged in* or *on battery* when only one of the two was changed.
+  Some laptops with Modern Standby are reported to enter standby on a lid
+  close whatever the lid action says; on those this may not be enough,
+  above all on battery.
+- *(can't confirm it is holding)* means the app couldn't check its hold
+  for about a minute. It keeps the hold rather than risk putting a closed
+  laptop to sleep, and the note goes when a check works again.
+- *(unavailable)* means the system refused; `daemon.log` says why, and the
+  app tries again by itself.
+- With no tray (GNOME without the AppIndicator extension), set
+  `keep_awake` in the config file: `1h`, `3h`, `7h`, `claude` or `on`
+  (Forever). A timed value starts when the app reads it.
+
 ## On the device
 
 | Meters | Show | Screensaver | Attention |
@@ -143,7 +259,7 @@ entry on Windows.
 **Animation silliness** on the Device page sets how lively Clawd is. **No-nonsense**
 keeps him still in his corner: no shows, no screensaver, no idle acts or
 reactions, and the status line changes its word once a minute with a still
-spinner. Taps and alerts still get their reaction. **Some-nonsense** (the
+spinner. Taps (unless **Face on tap** is off) and alerts still get their reaction. **Some-nonsense** (the
 default) is the behaviour described here. **All-nonsense** earns shows
 sooner, on lighter work, and has him act up far more often. A line under
 the slider says what the chosen level does. **Attention animation** sets how
@@ -198,12 +314,12 @@ latest. With no Fable reading yet there's no strip. The e-paper board
 doesn't draw it.
 
 **Several accounts.** With more than one account on the Accounts page, the
-device shows one at a time. By default it's the latest active account: the
+device shows one at a time. By default it's the most recent account: the
 one whose usage increased most recently (weekly usage, on an account with no
 5-hour limit). To keep one account on the device, pick it in the drop-down
 at the top right of the Overview, or under **Show on device** in the tray
 menu (its title names the current choice); the device switches within a couple of seconds and stays on it. Pick
-**Latest active account** to go back. With a single account neither shows. While the
+**Most recent** to go back. With a single account neither shows. While the
 chosen account can't be read (not checked yet, its last three checks
 failed, or a Codex account's sign-in has ended), the device shows the automatic choice
 instead, and goes back to the chosen account once it reads. The board can't
@@ -234,7 +350,28 @@ The device boots to the meters. Clawd performs his shows right on them,
 in front of the panels. Tap a show or the screensaver to send him back to
 his seat.
 Tap the meters to bring Clawd's face up to the glass; tap again to send him
-back. A tap that wakes a sleeping panel only wakes it.
+back. **Face on tap** on the Device page turns that off, and **Screensaver**
+sets how long the device sits quiet before his face comes up on its own
+(Off, 2, 5, 10 or 30 minutes). A tap that wakes a sleeping panel only wakes it.
+
+On battery the panel goes dark after 30 minutes with no sign of you; plugged
+in it stays lit. **Display sleep** on the Device page can darken it plugged in
+too:
+
+- **Quiet hours**: dark between two times of day (23:00 to 07:00 unless you
+  pick others), whatever the computer and its sessions are doing. Prompts and
+  alerts don't light it, and the chimes stay silent. The device counts the
+  hours down itself, so they hold while the computer is off; after a restart
+  of the device they start once the app has connected, and after a clock
+  change (daylight saving) they are an hour off until it does.
+- **With computer**: dark once the Bluetooth link to the computer has been
+  down for 2 minutes, lit again when it reconnects. The device doesn't detect
+  the computer sleeping: it goes by the link, which drops when the computer
+  sleeps, is switched off, turns Bluetooth off or goes out of range. A
+  computer that stays awake and connected keeps the panel lit.
+
+Either way a touch or a button lights the panel for 30 seconds. E-paper
+boards keep their picture and ignore the setting.
 
 The device names what the session is waiting for in one short line:
 **Question for you**, **Permission needed!**, **Waiting for you!** (an idle
@@ -331,10 +468,16 @@ seconds and preserves comments and unknown keys when saving.
 | `reset_chime` | `off` | Play a chime or buzzer on devices with supported hardware, when the session usage resets. The older `chime` key still works. |
 | `alert_chime` | `off` | Play a chime or buzzer on devices with supported hardware, when Claude needs you. The older `beep` key still works. |
 | `desktop_chime` | `off` | Play the same chime on this computer when Claude needs you. Follows `alert_on`. |
+| `keep_awake` | `off` | Keep this computer awake with the lid closed, down to a 20% charge on battery, and for how long: `off`, `1h`, `3h`, `7h`, `claude` (until Claude stops working) or `on` (Forever). The tray menu's **Keep awake with the lid closed** submenu; see [above](#keep-awake-with-the-lid-closed). The tray app only. |
+| `keep_awake_until` | unset | When a `1h`, `3h` or `7h` choice ends, as unix seconds. The app writes it with the choice; a time already past switches `keep_awake` off, and one further off than the choice lasts starts the choice over from now. Under any other choice the app removes the key. |
 | `clock` | `off` | `auto`, `12`, or `24` replaces the device's Usage title with a clock. |
 | `liveliness` | `3` | How lively Clawd is, `1` (No-nonsense) to `5` (All-nonsense). Set with **Animation silliness** on the Device page. |
 | `attention_anim` | `2m` | How long Clawd points and waves for an alert: `off`, `10s`, `30s` or `2m`. The alert itself is unchanged. Set with **Attention animation** on the Device page. |
 | `pace_marker` | `off` | `on` marks the elapsed share of each usage window on the device's bars and colours them by pace. Set with **Pace marker** on the Device page. |
+| `screensaver` | `10m` | How long the device sits quiet before Clawd's face covers the meters: `2m`, `5m`, `10m`, `30m`, or `off` for never. Set with **Screensaver** on the Device page. |
+| `tap_face` | `on` | `off` stops a tap on the meters from bringing Clawd's face up. Set with **Face on tap** on the Device page. |
+| `display_sleep` | `off` | When the device's panel goes dark on its own while plugged in: `quiet` through the quiet hours, `computer` while the Bluetooth link to the computer is down (it is asleep, off or out of range). Set with **Display sleep** on the Device page. |
+| `quiet_from`, `quiet_to` | `23:00`, `07:00` | The quiet hours of `display_sleep = quiet`, 24-hour `HH:MM` in this computer's time; they run past midnight when `quiet_to` is the earlier, and the same time for both means never. Set with the hour and minute fields under **Display sleep** on the Device page. |
 | `menu_bar_usage` | `off` | macOS: `on` shows the higher of the session and weekly percentages beside the menu bar icon (spend, on a spend-capped account), so the limit closest to stopping you. Set with **Show usage in the menu bar** on the Settings page. |
 | `theme` | `system` | The device's colours, Clawd's included: `system` (Dark or Light, following this computer's light or dark mode, and switching when it does; `clawd`, the old default, means the same), `dark` (the board's own palette), `light`, `catppuccin_mocha`, `dracula`, `gruvbox`, `monokai`, `nord`, `one_dark`, `solarized` (Solarized Dark or Light, following the mode like `system`), `solarized_dark`, `solarized_light`, `tokyo_night`, or `custom` for the `color_*` keys below. Set with **Colors** on the Device page. |
 | `color_<name>` | the default palette | The custom theme's colours as `rrggbb` (no `#`, which starts a comment): `color_bg`, `color_panel`, `color_text`, `color_dim`, `color_accent`, `color_green`, `color_amber`, `color_red`, `color_bar_bg`, `color_clawd`, `color_eye`, `color_fable` (the Fable strip in the weekly bar). Used only with `theme = custom` and kept while a preset is chosen. Set with **Custom +** under **Colors** on the Device page (a swatch or a typed hex code). The first time, Custom starts from the theme you're on and writes all twelve keys; from then on it keeps its own colours. A custom theme saved before `color_fable` existed starts it at the Dark theme's violet. |

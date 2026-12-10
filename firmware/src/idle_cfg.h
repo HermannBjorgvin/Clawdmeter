@@ -21,3 +21,10 @@
 // fully ignored during sleep — useful if cats/sleeves brushing the panel
 // overnight would be a problem.
 #define IDLE_WAKE_ON_TOUCH          true
+
+// Display sleep (display_sleep.h). While it keeps the panel dark, a touch or
+// a button lights it for this long.
+#define SLEEP_PEEK_MS               (30UL * 1000UL)
+// "With computer": the link has to be down this long before the panel goes
+// dark, so a reconnect or a restart of the computer doesn't blank it.
+#define SLEEP_COMPUTER_GONE_MS      (2UL * 60UL * 1000UL)
