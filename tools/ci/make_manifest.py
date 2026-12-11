@@ -62,6 +62,7 @@ DISPLAY_NAMES = {
     "lilygo_t_display_s3": "LILYGO T-Display S3",
     "waveshare_lcd_2": "Waveshare ESP32-S3 Touch LCD 2\"",
     "waveshare_epaper_154": "Waveshare ESP32-S3 ePaper 1.54\"",
+    "waveshare_epaper_154_c6": "Waveshare ESP32-C6 ePaper 1.54\"",
     "xingzhi_cube_183": "Xingzhi Cube 1.83 inch TFT WiFi",
     "freenove_s3_display_nontouch": "Freenove ESP32-S3 Display 2.8 inch (non-touch)",
     "sensecap_indicator_d1l": "Seeed SenseCAP Indicator D1L",

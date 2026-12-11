@@ -28,6 +28,8 @@ struct ChimeConfig {
     amp_enable_fn amp_enable;                // power-amp on/off hook (nullable)
     uint8_t      style;                      // DingStyle (ding.h); 0 = DING_STRIKE
     bool         codec_first;                // see below; false keeps the original order
+    bool         idle_off;                   // stop I2S (and MCLK) between dings, so the I2S
+                                             // power-management lock does not block light sleep
 };
 
 // codec_first (LCD-3.5-C only so far; off on every other board until it is

@@ -48,6 +48,9 @@ struct BoardCaps {
                              // which an interrupt refills; that interrupt
                              // can't run while flash is written. Such boards
                              // take firmware over USB only for now (ota.cpp).
+    uint16_t loop_ms;        // the main loop's delay in ms; 0 = the 5 ms default
 };
+
+inline uint16_t board_loop_ms(const BoardCaps& c) { return c.loop_ms ? c.loop_ms : 5; }
 
 const BoardCaps& board_caps(void);

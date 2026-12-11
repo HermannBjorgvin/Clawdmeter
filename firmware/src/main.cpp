@@ -721,5 +721,5 @@ void loop() {
         }
     }
 
-    delay(5);
+    delay(board_loop_ms(board_caps()));
 }

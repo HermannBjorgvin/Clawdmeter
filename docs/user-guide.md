@@ -92,6 +92,9 @@ the flasher reports serial-port permission problems and how to resolve them.
 For a browser-based flash, download the board's merged `<env>-<version>.bin`
 from the release. In Chrome or Edge, open [Espressif's web flasher](https://espressif.github.io/esptool-js/),
 connect the board, select the image at address `0x0`, and choose **Program**.
+The web flasher does not check that the image matches the chip on your board.
+Pick the image for your exact board. For example, the S3 and C6 ePaper-1.54
+boards look alike but need different images.
 
 ### Update over Bluetooth
 

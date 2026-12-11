@@ -92,6 +92,7 @@ const ASSETS: &[(&str, &[u8])] = bundled![
         "lilygo_t_display_s3",
         "waveshare_lcd_2",
         "waveshare_epaper_154",
+        "waveshare_epaper_154_c6",
         "xingzhi_cube_183",
         "freenove_s3_display_nontouch",
         "sensecap_indicator_d1l",
