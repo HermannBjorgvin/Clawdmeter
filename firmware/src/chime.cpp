@@ -82,6 +82,26 @@ static bool es8311_setup(void) {
     return true;
 }
 
+static bool start_i2s(void) {
+    i2s.setPins(cfg.bclk, cfg.ws, cfg.dout, cfg.din, cfg.mclk);
+    if (i2s.begin(I2S_MODE_STD, cfg.sample_rate, I2S_DATA_BIT_WIDTH_16BIT,
+                  I2S_SLOT_MODE_STEREO, I2S_STD_SLOT_BOTH)) return true;
+    Serial.println("chime: I2S init failed");
+    return false;
+}
+
+// idle_off boards: the I2S driver's power-management lock blocks light sleep
+// while it runs, and the codec inputs must not float once the pins let go.
+static void i2s_park(void) {
+    i2s.end();
+    const int pins[] = { cfg.mclk, cfg.bclk, cfg.ws, cfg.dout };
+    for (int p : pins) {
+        if (p < 0) continue;
+        pinMode(p, OUTPUT);
+        digitalWrite(p, LOW);
+    }
+}
+
 static int16_t chunk[CHUNK_FRAMES * 2];      // stereo frames, off the task stack
 
 // Find room for the buffer: PSRAM, else internal RAM above the reserve
@@ -210,6 +230,11 @@ static void chime_task(void* arg) {
         vTaskDelete(nullptr);
     }
 #endif
+    if (cfg.idle_off && !start_i2s()) {
+        Serial.println("chime: I2S restart failed, ding skipped");
+        playing = false;
+        vTaskDelete(nullptr);
+    }
     output_on(true);
     delay(8);                                  // let the amp settle (avoids turn-on pop)
     if (buffered) stream_buffer();
@@ -220,6 +245,7 @@ static void chime_task(void* arg) {
     i2s.write((uint8_t*)chunk, sizeof(chunk)); // whole DMA queue play out
     delay(I2S_DMA_FRAMES * 1000 / cfg.sample_rate + 5);
     output_on(false);
+    if (cfg.idle_off) i2s_park();
     playing = false;
     vTaskDelete(nullptr);
 }
@@ -233,14 +259,6 @@ static void start_playback(void) {
     if (xTaskCreatePinnedToCore(chime_task, "chime", 4096, nullptr, CHIME_TASK_PRIORITY, nullptr,
                                 CHIME_TASK_CORE) != pdPASS)
         playing = false;   // couldn't spawn — stay silent rather than wedge the flag
-}
-
-static bool start_i2s(void) {
-    i2s.setPins(cfg.bclk, cfg.ws, cfg.dout, cfg.din, cfg.mclk);
-    if (i2s.begin(I2S_MODE_STD, cfg.sample_rate, I2S_DATA_BIT_WIDTH_16BIT,
-                  I2S_SLOT_MODE_STEREO, I2S_STD_SLOT_BOTH)) return true;
-    Serial.println("chime: I2S init failed");
-    return false;
 }
 
 static bool setup_codec(void) {
@@ -263,6 +281,8 @@ bool chime_init(const ChimeConfig& c) {
     // the board silent. Writing its registers without MCLK worked there.
     const bool ok = cfg.codec_first ? setup_codec() && start_i2s()
                                     : start_i2s() && setup_codec();
+    // Also after a failed init: a running I2S would block light sleep for good.
+    if (cfg.idle_off) i2s_park();
     if (!ok) return false;
     ready = true;
     pending = true;   // the boot ding, once the render is done
