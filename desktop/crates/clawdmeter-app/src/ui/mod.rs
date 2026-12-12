@@ -47,9 +47,10 @@ pub const PAGE_MAX_W: f32 = 720.;
 /// The page column's side padding.
 pub const PAGE_PAD_X: f32 = 32.;
 
-/// Images bundled into the binary, served by path. Board art goes through
-/// `img()` (GPUI's resvg path, full colour); the Lucide icons through
-/// `svg()`, which draws them as a mask in the text colour.
+/// Images bundled into the binary, served by path. Board art and the Codex
+/// mark (`brands/`) go through `img()` (GPUI's resvg path, full colour); the
+/// Lucide icons through `svg()`, which draws them as a mask in the text
+/// colour.
 pub struct Assets;
 
 macro_rules! bundled {
@@ -133,6 +134,7 @@ const ASSETS: &[(&str, &[u8])] = bundled![
         "ticket",
         "bell",
     ],
+    "brands": ["codex"],
 ];
 
 impl Assets {

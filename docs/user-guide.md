@@ -387,9 +387,10 @@ credits still held beside a ticket, and each one's expiry date, soonest
 first and highlighted (up to six on the largest panels; past that, "+N
 more"). The Overview shows the same card, the macOS menu-bar panel a row of
 up to four dates under the meter, and the Linux and Windows tray menus one
-line, such as "3 resets · next expires Nov 30". Clawd stays as he is: his
-reactions follow Claude Code's hooks, and Codex numbers don't touch his mood
-or the reset chime. With no Codex folder, nothing about Codex is polled or
+line, such as "3 resets · next expires Nov 30". The Overview and the macOS
+menu-bar panel show the Codex logo in Clawd's place while a Codex account is
+shown. On the device Clawd stays as he is: his reactions follow Claude Code's
+hooks, and Codex numbers don't touch his mood or the reset chime. With no Codex folder, nothing about Codex is polled or
 shown beyond the trial note on the Accounts page.
 
 The device boots to the meters. Clawd performs his shows right on them,

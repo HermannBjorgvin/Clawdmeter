@@ -705,6 +705,53 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // A Codex account's mark heads the Overview in Clawd's place, in his
+    // slot at either header size, so the title doesn't move; Clawd comes
+    // back with a Claude account. (gpui 0.2.2 keeps a selector's last
+    // bounds once it's gone, so each step is told apart by its size.)
+    #[gpui::test]
+    fn a_codex_account_shows_its_mark_in_clawds_place(cx: &mut TestAppContext) {
+        let root = std::env::temp_dir().join(format!("cm-app-codex-mark-{}", std::process::id()));
+        let (claude, codex) = (root.join("acct"), root.join(".codex"));
+        let config = format!("config_dirs = {}\ncodex_dirs = {}\n", claude.display(), codex.display());
+        let (paths, _view, _overview, cx) = overview_window(cx, &root, &config, &claude);
+        let show = |cx: &mut VisualTestContext, width: f32, codex_shown: bool| {
+            let now = clawdmeter_core::unix_now();
+            let snap = ipc::StatusSnapshot {
+                updated_at: now,
+                account: Some(if codex_shown { &codex } else { &claude }.display().to_string()),
+                link: "connected".into(),
+                read_at: Some(now - 60),
+                week_pct: Some(20),
+                codex: codex_shown,
+                ..Default::default()
+            };
+            ipc::write_status(&paths, &snap).unwrap();
+            cx.simulate_resize(gpui::size(px(width), px(640.)));
+            cx.executor().advance_clock(REFRESH);
+            cx.run_until_parked();
+            cx.debug_bounds("overview-title").expect("the title").left()
+        };
+        let wide = gpui::size(px(96.), px(64.));
+        let compact = gpui::size(px(72.), px(48.));
+
+        let title = show(cx, 880., false);
+        let clawd = cx.debug_bounds("header-clawd").expect("Clawd");
+        assert_eq!(clawd.size, wide);
+        assert!(cx.debug_bounds("header-codex").is_none(), "Clawd heads a Claude account");
+        assert_eq!(show(cx, 880., true), title, "the title stays put");
+        let mark = cx.debug_bounds("header-codex").expect("the Codex mark");
+        assert_eq!(mark, clawd, "in Clawd's slot");
+
+        let title = show(cx, 720., true);
+        let mark = cx.debug_bounds("header-codex").expect("the Codex mark");
+        assert_eq!(mark.size, compact, "the compact header's slot");
+        assert_eq!(show(cx, 720., false), title, "the title stays put");
+        let clawd = cx.debug_bounds("header-clawd").expect("Clawd");
+        assert_eq!(clawd, mark, "Clawd is back, compact, in the same slot");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     // Looking for the board, the header reads "Searching" and its dots
     // (`widgets::Dots`) count up without changing its width. On either side
     // of the compact header's switch (760 px) and in the narrowest window,

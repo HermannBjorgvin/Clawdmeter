@@ -1,5 +1,6 @@
 //! The macOS tray menu's panel: the device's home screen drawn in AppKit
-//! (Clawd, the link, a meter per usage window with the Overview's Fable strip
+//! (Clawd, or a Codex account's mark in his place as on the Overview, the
+//! link, a meter per usage window with the Overview's Fable strip
 //! in the weekly bar, the reset countdowns, and a
 //! weekly-only Codex plan's reset credits as the device's Resets card), with
 //! the Overview's reload button in its corner (the menu stays open while it
@@ -354,6 +355,10 @@ pub struct MenuHeader {
     /// target is the body view).
     foot_item: Retained<NSMenuItem>,
     foot_view: Retained<HeaderView>,
+    /// Clawd, or the Codex mark for a Codex account (`marks`).
+    mark: Retained<NSImageView>,
+    /// The mark's two images: Clawd, the Codex mark.
+    marks: [Option<Retained<NSImage>>; 2],
     title: Retained<NSTextField>,
     detail: Retained<NSTextField>,
     age: Retained<NSTextField>,
@@ -513,6 +518,36 @@ fn clawd_image() -> Option<Retained<NSImage>> {
     image_from_rgba(&rgba, w, h, NSSize::new(CLAWD_W, CLAWD_H))
 }
 
+/// The Codex mark (`widgets::CODEX_MARK`) at 2x, in its own colours, as an
+/// image `CLAWD_H` points square.
+fn codex_image() -> Option<Retained<NSImage>> {
+    let (rgba, px) = codex_rgba()?;
+    image_from_rgba(&rgba, px, px, NSSize::new(CLAWD_H, CLAWD_H))
+}
+
+/// The Codex mark's straight RGBA pixels, `CLAWD_H` points at 2x square, and
+/// that side in pixels.
+fn codex_rgba() -> Option<(Vec<u8>, usize)> {
+    use resvg::{tiny_skia, usvg};
+    let svg = crate::ui::Assets::get(crate::ui::widgets::CODEX_MARK)?;
+    let tree = usvg::Tree::from_data(svg, &usvg::Options::default()).ok()?;
+    let px = (CLAWD_H * 2.0) as u32;
+    let mut pixmap = tiny_skia::Pixmap::new(px, px)?;
+    let scale = px as f32 / tree.size().width();
+    resvg::render(&tree, tiny_skia::Transform::from_scale(scale, scale), &mut pixmap.as_mut());
+    // tiny-skia's pixels are premultiplied; the PNG takes them straight, or
+    // the mark's anti-aliased edge comes out dark.
+    let rgba = pixmap
+        .pixels()
+        .iter()
+        .flat_map(|p| {
+            let c = p.demultiply();
+            [c.red(), c.green(), c.blue(), c.alpha()]
+        })
+        .collect();
+    Some((rgba, px as usize))
+}
+
 /// The view's appearance is a dark one.
 fn is_dark(view: &NSView) -> bool {
     // SAFETY: AppKit's appearance name constants, read on the main thread.
@@ -548,11 +583,9 @@ impl MenuHeader {
         let secondary = NSColor::secondaryLabelColor();
         let small = NSFont::monospacedDigitSystemFontOfSize_weight(11.0, regular);
 
-        if let Some(image) = clawd_image() {
-            let clawd = NSImageView::imageViewWithImage(&image, mtm);
-            clawd.setFrame(rect(PAD, 10.0, CLAWD_W, CLAWD_H));
-            view.addSubview(&clawd);
-        }
+        let marks = [clawd_image(), codex_image()];
+        let mark = NSImageView::new(mtm);
+        view.addSubview(&mark);
         let title = label(mtm, &NSFont::systemFontOfSize_weight(13.0, semibold), &primary);
         // The title leaves the corner to the reload button.
         title.setFrame(rect(TEXT_X, 10.0, W - ICON_INSET - ICON - (HIT - ICON) / 2.0 - 6.0 - TEXT_X, 17.0));
@@ -678,6 +711,8 @@ impl MenuHeader {
             view,
             foot_item,
             foot_view,
+            mark,
+            marks,
             title,
             detail,
             age,
@@ -703,6 +738,15 @@ impl MenuHeader {
         if self.shown.as_ref().is_some_and(|(s, d)| s == h && *d == dark) {
             return;
         }
+        // A Codex mark is square: as tall as Clawd, centred in his width, so
+        // the text beside it stays put.
+        let [clawd, codex] = &self.marks;
+        let (image, frame) = match codex {
+            Some(c) if h.codex => (Some(c), rect(PAD + (CLAWD_W - CLAWD_H) / 2.0, 10.0, CLAWD_H, CLAWD_H)),
+            _ => (clawd.as_ref(), rect(PAD, 10.0, CLAWD_W, CLAWD_H)),
+        };
+        self.mark.setImage(image.map(|i| &**i));
+        self.mark.setFrame(frame);
         self.title.setStringValue(&NSString::from_str(h.title));
         let checking = h.refresh == RefreshState::Checking;
         let was_checking = self.shown.as_ref().is_some_and(|(s, _)| s.refresh == RefreshState::Checking);
@@ -963,5 +1007,28 @@ impl MenuHeader {
         let data =
             unsafe { rep.representationUsingType_properties(objc2_app_kit::NSBitmapImageFileType::PNG, &props) }?;
         Some(data.to_vec())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // The panel's Codex mark renders in its own colours: a clear corner, the
+    // gradient cloud at its centre, the prompt's underscore white.
+    #[test]
+    fn the_codex_mark_renders_in_colour() {
+        let (rgba, px) = codex_rgba().expect("the mark renders");
+        assert_eq!((px, rgba.len()), (64, 64 * 64 * 4));
+        // The SVG's 18-unit box from 3 to 21 fills the image.
+        let at = |x: f64, y: f64| {
+            let (c, r) = (((x - 3.0) / 18.0 * px as f64) as usize, ((y - 3.0) / 18.0 * px as f64) as usize);
+            <[u8; 4]>::try_from(&rgba[(r * px + c) * 4..][..4]).unwrap()
+        };
+        assert_eq!(at(3.0, 3.0)[3], 0, "a clear corner");
+        let [r, g, b, a] = at(12.0, 12.0);
+        assert!(a == 255 && b > 240 && r < 160 && g < 190, "the cloud's mid blue, not {:?}", [r, g, b, a]);
+        let [r, g, b, a] = at(14.6, 14.5);
+        assert!(a == 255 && r > 240 && g > 240 && b > 240, "the white underscore, not {:?}", [r, g, b, a]);
     }
 }

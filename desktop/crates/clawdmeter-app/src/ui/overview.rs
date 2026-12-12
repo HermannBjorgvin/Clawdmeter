@@ -15,8 +15,8 @@ use gpui::{
 
 use super::theme::{Theme, FONT_BODY, FONT_DISPLAY, FONT_MONO, R_M, R_PILL};
 use super::widgets::{
-    button, clawd, dot, icon, icon_button, menu_button, menu_row, notice, one_line, popover_menu, toggle, tone_color,
-    tooltip, usage_tone, ButtonKind, Dots, Tone, ICON_BUTTON,
+    account_mark, button, dot, icon, icon_button, menu_button, menu_row, notice, one_line, popover_menu, toggle,
+    tone_color, tooltip, usage_tone, ButtonKind, Dots, Tone, ICON_BUTTON,
 };
 use super::{command, live_status, not_running_text, Navigate, REFRESH};
 use crate::art::TrayState;
@@ -573,7 +573,8 @@ impl Render for OverviewView {
             .flex()
             .items_start()
             .gap(px(gap))
-            .child(div().debug_selector(|| "header-clawd".into()).child(clawd(cell)))
+            // Clawd, or a Codex account's mark in his place.
+            .child(account_mark(self.snap.as_ref().is_some_and(|s| s.codex), cell))
             .child(
                 div()
                     .flex()

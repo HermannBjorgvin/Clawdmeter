@@ -6,7 +6,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    anchored, canvas, deferred, div, fill, percentage, point, prelude::*, px, relative, rgb, size, svg, Animation,
+    anchored, canvas, deferred, div, fill, img, percentage, point, prelude::*, px, relative, rgb, size, svg, Animation,
     AnimationExt as _, AnyElement, AnyView, App, AvailableSpace, Bounds, ClickEvent, Corner, Div, ElementId,
     FocusHandle, GlobalElementId, Hsla, InspectorElementId, KeyDownEvent, LayoutId, MouseButton, Pixels, Rgba,
     ShapedLine, SharedString, Size, Stateful, Style, Svg, TextAlign, Transformation, Window,
@@ -968,9 +968,52 @@ pub fn clawd(cell: f32) -> impl IntoElement {
     )
 }
 
+/// The Codex mark, square, in its own colours: lobe-icons' drawing (MIT,
+/// `assets/brands/LICENSE-lobe-icons`) of OpenAI's mark, which the README's
+/// licensing warning covers with Clawd and the fonts.
+pub const CODEX_MARK: &str = "brands/codex.svg";
+
+/// What heads the shown account: Clawd at `cell` px per cell, or for a
+/// Codex account its mark in his place, as tall as he is and centred in his
+/// width, so the text beside it stays put when the account changes. Clawd
+/// is Claude's; the board keeps him either way.
+pub fn account_mark(codex: bool, cell: f32) -> AnyElement {
+    if codex {
+        let (w, h) = (cell * IDLE_W as f32, cell * IDLE_H as f32);
+        div()
+            .debug_selector(|| "header-codex".into())
+            .flex()
+            .flex_shrink_0()
+            .justify_center()
+            .w(px(w))
+            .h(px(h))
+            .child(img(CODEX_MARK).size(px(h)))
+            .into_any_element()
+    } else {
+        div().debug_selector(|| "header-clawd".into()).child(clawd(cell)).into_any_element()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The Codex mark is bundled under the path the header asks for, and
+    // square, so `account_mark` centres it in Clawd's slot. A missing one
+    // would draw an empty slot (and the macOS panel would keep Clawd).
+    #[test]
+    fn the_codex_mark_is_bundled_and_square() {
+        let svg = std::str::from_utf8(crate::ui::Assets::get(CODEX_MARK).expect("bundled")).unwrap();
+        let root = &svg[svg.find("<svg").expect("an svg")..];
+        let root = &root[..root.find('>').unwrap()];
+        let attr = |name: &str| {
+            let at = root.find(&format!(" {name}=\"")).unwrap_or_else(|| panic!("no {name}")) + name.len() + 3;
+            root[at..at + root[at..].find('"').unwrap()].to_owned()
+        };
+        assert_eq!(attr("width"), attr("height"), "square");
+        let vb: Vec<f32> = attr("viewBox").split_whitespace().map(|v| v.parse().unwrap()).collect();
+        assert_eq!((vb.len(), vb[2]), (4, vb[3]), "a square viewBox");
+    }
 
     #[test]
     fn usage_colours_follow_the_device() {

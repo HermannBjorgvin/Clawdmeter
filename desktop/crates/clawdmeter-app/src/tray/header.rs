@@ -81,6 +81,9 @@ pub struct Header {
     pub update: Option<super::Update>,
     /// Whose endpoint the numbers come from: the paused text names it.
     pub provider: Provider,
+    /// The shown account is a Codex account: its mark heads the panel in
+    /// Clawd's place, as on the Overview (`widgets::account_mark`).
+    pub codex: bool,
 }
 
 impl Meter {
@@ -174,6 +177,7 @@ impl Header {
             chime: desktop_chime,
             update: None,
             provider: super::provider(s),
+            codex: s.codex,
         }
     }
 
@@ -407,6 +411,8 @@ mod tests {
             ..snap()
         };
         let h = Header::new(&week, Path::new("/home/u"), true, false, RefreshState::Ready, NOW);
+        assert!(h.codex, "its mark heads the panel");
+        assert!(!Header::new(&snap(), Path::new("/home/u"), true, false, RefreshState::Ready, NOW).codex, "Clawd's");
         let [m] = h.meters.as_slice() else { panic!("one meter") };
         assert_eq!((m.label, m.value.as_str(), m.fill), ("Codex", "90%", None), "neutral, never the tone colours");
         assert!(m.pace.is_some(), "the device draws the pace marker on Codex bars too");

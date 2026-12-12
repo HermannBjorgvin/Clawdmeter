@@ -418,6 +418,10 @@ runs or shows (bar the Accounts page's trial note).
   `payload::RX_DEVICE_MAX`, before the alert text), and
   never `wf` or `fc` (Fable is Claude's; `Payload::from_reading_in`,
   `Engine::next_write`), so no Fable strip on a Codex screen. The
+  Overview's header and the macOS tray panel show the Codex mark
+  (`assets/brands/codex.svg`, lobe-icons' drawing of OpenAI's mark: MIT
+  notice beside it, the mark under the README's licensing warning) in Clawd's place, as tall as he is and centred in his width
+  (`widgets::account_mark`, `mac_menu::codex_image`); the board keeps Clawd. The
   Overview and tray label the main meter "Codex" and draw it neutral; the
   Overview's Resets expire card lists the dates as chips, like the device
   (`ui/overview.rs` `resets_card`, at most two rows), and so does the macOS
@@ -563,8 +567,8 @@ runs or shows (bar the Accounts page's trial note).
   `menu:minimize,maximize,close`, and the root's 500 ms poll redraws when
   it changes. `CLAWDMETER_BUTTON_LAYOUT=<layout>` overrides it (reference
   screenshots; empty = unset, `:` = no buttons).
-- Board art is bundled by `ui::Assets` and drawn with
-  `img(board.illustration())`. Use `img()`, not `svg()`: `svg()` renders a
+- Board art and the Codex mark (`brands/`) are bundled by `ui::Assets` and
+  drawn with `img(…)`. Use `img()`, not `svg()`: `svg()` renders a
   monochrome mask, `img()` renders the SVG through resvg in full colour.
   `boards::tests` checks the board table and asset registration. New boards:
   `porting-a-board` skill.
