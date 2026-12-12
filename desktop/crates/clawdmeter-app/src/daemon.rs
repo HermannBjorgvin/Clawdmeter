@@ -43,8 +43,13 @@ const UPDATE_SETTLE_SECS: i64 = 20;
 /// payload parses; one that crashes on it drops the link and goes back).
 /// Longer than the 6 s supervision timeout plus a link check (s).
 const UPDATE_WRITE_SETTLE_SECS: i64 = 20;
-/// Or once a link to it has stayed up this long with nothing to write (s).
-const UPDATE_LINK_SETTLE_SECS: i64 = 30;
+/// Or once a link to it has stayed up this long with nothing to write: with
+/// no payload the board keeps the image a minute after the owner's encrypted
+/// link comes up (`CONFIRM_AFTER_MS` in `ota.cpp`; the board starts the
+/// encryption as it connects), so this is that minute plus a margin for the
+/// encryption, the loop and this check's own second (s). Any shorter and a
+/// reset just after "done" could still take the board back.
+const UPDATE_LINK_SETTLE_SECS: i64 = 75;
 /// How long a finished or failed update stays in the status (s).
 const UPDATE_SHOWN_SECS: i64 = 600;
 /// While the device stays missing, say so in the log this often (s); the
@@ -977,7 +982,11 @@ mod tests {
             check(Some(&new), 126, Some(110), Some(106)),
             Some(FirmwareUpdate::Done { version: "v1.10.0".into(), at: 126, reinstall: false })
         );
-        assert!(matches!(check(Some(&new), 134, Some(104), None), Some(FirmwareUpdate::Done { .. })));
+        // With nothing written, not before the board keeps the image on its
+        // own, a minute after the link (then a reset would still go back).
+        assert_eq!(check(Some(&new), 134, Some(104), None), None, "30 s of link alone");
+        assert_eq!(check(Some(&new), 164, Some(104), None), None, "the board's own minute");
+        assert!(matches!(check(Some(&new), 179, Some(104), None), Some(FirmwareUpdate::Done { .. })));
         // The old version right after DONE may be the old firmware before its
         // restart; later, it went back.
         assert_eq!(check(Some(&old), 105, Some(104), Some(104)), None);
@@ -1002,6 +1011,26 @@ mod tests {
         assert_eq!(
             restart_check("v1.10.0", true, 100, 126, Some(&same), Some(110), Some(106)),
             Some(FirmwareUpdate::Done { version: "v1.10.0".into(), at: 126, reinstall: true })
+        );
+    }
+
+    // "Done" on the link alone must come after the board's own keep with no
+    // payload, with room for the encryption and the checks' granularity.
+    #[test]
+    fn the_link_alone_waits_past_the_boards_own_minute() {
+        let ota = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../firmware/src/ota.cpp");
+        let Ok(src) = std::fs::read_to_string(&ota) else {
+            eprintln!("firmware source not found at {}; skipping", ota.display());
+            return;
+        };
+        let confirm_ms: i64 = src
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("static const uint32_t CONFIRM_AFTER_MS = "))
+            .and_then(|v| v.trim_end_matches(';').trim().parse().ok())
+            .expect("CONFIRM_AFTER_MS in ota.cpp");
+        assert!(
+            UPDATE_LINK_SETTLE_SECS * 1000 >= confirm_ms + 10_000,
+            "UPDATE_LINK_SETTLE_SECS ({UPDATE_LINK_SETTLE_SECS} s) must outlast CONFIRM_AFTER_MS ({confirm_ms} ms) by 10 s"
         );
     }
 

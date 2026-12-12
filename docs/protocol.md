@@ -162,7 +162,8 @@ The exchange:
    restarts.
 4. The app waits for the board to reconnect and reads INFO. The new version
    counts once a payload written to it has held for 20 s (or the link alone
-   for 30 s); the old version 20 s or more after DONE means the board went
+   for 75 s, past the minute the board waits before keeping an image with no
+   payload); the old version 20 s or more after DONE means the board went
    back to its previous firmware; no INFO for 2 minutes is a failure.
 
 The app writes no usage payloads while an update streams. A new BEGIN
