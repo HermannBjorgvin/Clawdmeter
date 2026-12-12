@@ -46,6 +46,16 @@ pub struct Payload {
     /// draws its Codex screen); absent for Claude.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pv: Option<String>,
+    /// The shown account's name ([`account_name`], `~/.codex`): the device
+    /// names it for a moment when it changes (and now and then as a
+    /// reminder), and starts its rate math over on another account's
+    /// numbers. Sent with two or more accounts; absent with one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub an: Option<String>,
+    /// 1 = that account is the most recent one (the app picks it), not a
+    /// chosen one: the device shows "Auto: <name>". Only with `an`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub al: Option<u8>,
     /// Codex reset credits held. Absent when unknown: no Resets card.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rc: Option<u32>,
@@ -155,12 +165,39 @@ pub struct Payload {
 
 /// Every key [`Payload`] can emit, in serialization order.
 pub const PAYLOAD_KEYS: &[&str] = &[
-    "s", "sr", "w", "wr", "wf", "st", "acct", "pv", "rc", "rx", "tp", "pd", "rd", "t", "tf", "c", "ok", "b", "m", "x",
-    "a", "e", "es", "n", "rp", "lv", "aa", "pm", "ss", "pk", "ds", "qs", "qe", "k1", "k2", "k3", "th", "fc",
+    "s", "sr", "w", "wr", "wf", "st", "acct", "pv", "an", "al", "rc", "rx", "tp", "pd", "rd", "t", "tf", "c", "ok",
+    "b", "m", "x", "a", "e", "es", "n", "rp", "lv", "aa", "pm", "ss", "pk", "ds", "qs", "qe", "k1", "k2", "k3", "th",
+    "fc",
 ];
 
 /// The fast-clock keys added in v0.4 (old firmware ignores them).
 pub const ADDITIVE_KEYS: &[&str] = &["a", "e", "es", "n", "rp"];
+
+/// The longest account name the device gets (`an`; its buffer holds 24).
+pub const ACCOUNT_NAME_MAX: usize = 24;
+
+/// The most reset dates (`rx`) a device shows: its Resets card has six
+/// chips (`MAX_RESET_CHIPS` in the firmware's `ui.cpp`), and with more
+/// credits than cells it shows one fewer and "+N more" from `rc`.
+pub const RX_DEVICE_MAX: usize = 6;
+
+/// An account's name for the device (`an`): its folder as the app writes it
+/// (`~/.codex` under `home`, else the whole path, with `/`), printable
+/// ASCII (anything else `?`, as the device's status font has those), at
+/// most [`ACCOUNT_NAME_MAX`] bytes: a longer one keeps its end after `..`.
+pub fn account_name(dir: &std::path::Path, home: Option<&std::path::Path>) -> String {
+    let name = match home.and_then(|h| dir.strip_prefix(h).ok()) {
+        Some(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
+        Some(rest) => format!("~/{}", rest.to_string_lossy().replace('\\', "/")),
+        None => dir.to_string_lossy().replace('\\', "/"),
+    };
+    let ascii: String = name.chars().map(|c| if (' '..='~').contains(&c) { c } else { '?' }).collect();
+    if ascii.len() <= ACCOUNT_NAME_MAX {
+        ascii
+    } else {
+        format!("..{}", &ascii[ascii.len() - (ACCOUNT_NAME_MAX - 2)..])
+    }
+}
 
 fn minutes_until(at: DateTime<Utc>, now: DateTime<Utc>) -> i64 {
     minutes_left((at - now).num_seconds())
@@ -387,11 +424,21 @@ impl Payload {
         serde_json::to_string(self).expect("payload serializes")
     }
 
-    /// JSON for one write of at most `limit` bytes: shorten the alert message,
-    /// then drop it, until it fits (Python daemon's `encode_payload`).
+    /// JSON for one write of at most `limit` bytes: drop the reset dates
+    /// past the [`RX_DEVICE_MAX`] the device shows, the latest first, then
+    /// shorten the alert message, then drop it, until it fits (Python
+    /// daemon's `encode_payload`). The device counts the dates it wasn't
+    /// sent in its "+N more" from `rc`, so its Resets card looks the same.
     pub fn encode(&self, limit: usize) -> Vec<u8> {
-        let mut data = self.to_json().into_bytes();
         let mut p = self.clone();
+        let mut data = p.to_json().into_bytes();
+        while data.len() > limit {
+            match p.rx.as_mut() {
+                Some(rx) if rx.len() > RX_DEVICE_MAX => rx.truncate(rx.len() - 1),
+                _ => break,
+            }
+            data = p.to_json().into_bytes();
+        }
         let mut msg = p.m.clone().unwrap_or_default();
         while data.len() > limit && !msg.is_empty() {
             let over = data.len() - limit;
@@ -625,9 +672,33 @@ mod tests {
         assert!(long.len() <= 120);
         let v: serde_json::Value = serde_json::from_slice(&long).unwrap();
         assert!(v["m"].as_str().unwrap().ends_with("..."));
-        let tiny = Payload { m: Some("x".repeat(200)), ..base }.encode(26);
+        let tiny = Payload { m: Some("x".repeat(200)), ..base.clone() }.encode(26);
         let v: serde_json::Value = serde_json::from_slice(&tiny).unwrap();
         assert!(v.get("m").is_none());
+        // Reset dates past the six the device shows go before the message,
+        // the latest first, and never below six.
+        let dates: Vec<String> = (1..=10).map(|d| format!("Dec {d}")).collect();
+        let codex = Payload { m: Some("Permission".into()), rc: Some(10), rx: Some(dates.clone()), ..base };
+        let full = codex.to_json().len();
+        let v: serde_json::Value = serde_json::from_slice(&codex.encode(full - 20)).unwrap();
+        assert_eq!((v["m"].as_str(), v["rx"].as_array().unwrap().len()), (Some("Permission"), 7));
+        assert_eq!(v["rx"][6], "Dec 7", "the soonest kept");
+        let v: serde_json::Value = serde_json::from_slice(&codex.encode(full - 40)).unwrap();
+        assert_eq!(v["rx"].as_array().unwrap().len(), RX_DEVICE_MAX);
+        assert!(v["m"].as_str().unwrap_or_default().len() < "Permission".len(), "then the message: {v}");
+    }
+
+    // The six dates the app keeps are as many as the device's Resets card
+    // has chips.
+    #[test]
+    fn rx_device_max_matches_firmware() {
+        let ui = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../firmware/src/ui.cpp");
+        let Ok(src) = std::fs::read_to_string(&ui) else {
+            eprintln!("firmware source not found at {}; skipping", ui.display());
+            return;
+        };
+        let define = format!("#define MAX_RESET_CHIPS {RX_DEVICE_MAX}");
+        assert!(src.lines().any(|l| l.trim() == define), "MAX_RESET_CHIPS changed");
     }
 
     // A Codex account: the usage keys as a Claude account's (weekly-only is
@@ -686,11 +757,31 @@ mod tests {
         assert!(!j.contains("pv") && !j.contains("\"rc\""), "{j}");
     }
 
+    // The device's account name: the folder as the app writes it, ASCII,
+    // at most 24 bytes with the end kept.
+    #[test]
+    fn account_names() {
+        use std::path::Path;
+        let home = Some(Path::new("/home/u"));
+        assert_eq!(account_name(Path::new("/home/u/.codex"), home), "~/.codex");
+        assert_eq!(account_name(Path::new("/home/u"), home), "~");
+        assert_eq!(account_name(Path::new("/srv/claude"), home), "/srv/claude");
+        assert_eq!(account_name(Path::new("/home/u/.codex"), None), "/home/u/.codex");
+        assert_eq!(account_name(Path::new("/home/u/caf\u{e9}"), home), "~/caf?");
+        // A Windows-style separator reads as `/`, as the app writes folders.
+        assert_eq!(account_name(Path::new("/srv/a\\b"), None), "/srv/a/b");
+        let long = account_name(Path::new("/home/u/.claude-work-account-with-a-long-name"), home);
+        assert_eq!(long, "..count-with-a-long-name");
+        assert_eq!(long.len(), ACCOUNT_NAME_MAX);
+    }
+
     /// Each kind of payload with every field it can carry at its widest,
     /// the longest alert line and three shortcuts still fits the app's
     /// 500-byte write without trimming `m`. The kinds don't mix: only
     /// Claude's carries `wf`/`fc`, only Codex's `pv`/`rc`/`rx`, and only a
-    /// spend-only account's `tp`/`pd`/`rd`.
+    /// spend-only account's `tp`/`pd`/`rd`. Any of them names its account
+    /// (`an`, `al`) with two or more. A Codex one with ten reset dates
+    /// gives up the four the device has no chips for (`RX_DEVICE_MAX`).
     #[test]
     fn widest_payload_fits() {
         let chord = 0x1_1F73; // hold, all four modifiers, F24
@@ -701,6 +792,8 @@ mod tests {
             wr: Some(10_080),
             st: Some("overage".into()),
             acct: Some("week".into()),
+            an: Some("x".repeat(ACCOUNT_NAME_MAX)),
+            al: Some(1),
             t: Some(9_999_999_999),
             tf: Some(24),
             c: Some(1),
@@ -737,9 +830,14 @@ mod tests {
         let spend =
             Payload { acct: Some("ent".into()), tp: Some(100), pd: Some(31), rd: Some("Sep 30".into()), ..common };
         for pl in [claude, codex, spend] {
-            let json = pl.to_json();
-            assert!(json.len() < 500, "{} bytes: {json}", json.len());
-            assert_eq!(pl.encode(500), json.into_bytes());
+            let data = pl.encode(500);
+            assert!(data.len() <= 500, "{} bytes", data.len());
+            // Everything as it was but the dates past the device's six.
+            let v: serde_json::Value = serde_json::from_slice(&data).unwrap();
+            let kept = v["rx"].as_array().map(Vec::len);
+            assert!(kept.is_none_or(|n| n >= RX_DEVICE_MAX), "{kept:?} dates");
+            let sent = Payload { rx: pl.rx.clone().map(|rx| rx[..kept.unwrap()].to_vec()), ..pl };
+            assert_eq!(String::from_utf8(data).unwrap(), sent.to_json());
         }
     }
 
@@ -754,6 +852,8 @@ mod tests {
             st: Some("allowed".into()),
             acct: Some("pro".into()),
             pv: Some("codex".into()),
+            an: Some("~/.codex".into()),
+            al: Some(1),
             rc: Some(3),
             rx: Some(vec!["Dec 1".into()]),
             tp: Some(1),
