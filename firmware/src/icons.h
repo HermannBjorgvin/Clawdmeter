@@ -1,6 +1,9 @@
 #pragma once
 #include <stdint.h>
 
+// The battery and plug icons are Lucide's (ISC, assets/LICENSE-lucide), from
+// assets/icon_*.png through tools/png_to_lvgl.js.
+
 #define ICON_BATTERY_W 48
 #define ICON_BATTERY_H 48
 // RGB565A8: 2304 RGB565 pixels (little-endian) followed by 2304 alpha bytes
