@@ -161,9 +161,10 @@ The exchange:
    reconnects to the old firmware in its last second), drops its links and
    restarts.
 4. The app waits for the board to reconnect and reads INFO. The new version
-   counts once a payload written to it has held for 20 s (or the link alone
-   for 75 s, past the minute the board waits before keeping an image with no
-   payload); the old version 20 s or more after DONE means the board went
+   counts 20 s after the board acks a payload (`{"ack":true}` on TX, sent
+   once the payload parsed, so the board keeps the image), or once the link
+   alone has held 75 s, past the minute the board waits before keeping an
+   image with no payload; the old version 20 s or more after DONE means the board went
    back to its previous firmware; no INFO for 2 minutes is a failure.
 
 The app writes no usage payloads while an update streams. A new BEGIN

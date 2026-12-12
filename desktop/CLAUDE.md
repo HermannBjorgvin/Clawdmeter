@@ -141,8 +141,10 @@ is faked behind `FlashHardware`.
   the board's INFO as the firmware record on connect; runs a Bluetooth
   update on `Command::UpdateFirmware`, with no payload writes while it
   streams, then `restart_check` each tick: done once INFO shows the new
-  version and a payload written to it held 20 s (or the link 75 s, past the
-  board's own minute with no payload, `CONFIRM_AFTER_MS`); the old
+  version and the link held 20 s after the board acked a payload
+  (`DeviceEvent::Ack`: it parsed, so the board keeps the image; a write alone
+  can be dropped), or the link alone 75 s, past the board's own minute with
+  no payload (`CONFIRM_AFTER_MS`); the old
   version 20 s after DONE means it went back; no INFO in 2 min fails; a
   board that already ran that version ends `reinstall`, and the Flash page
   says only that it runs it, since a copy that didn't take reads the same),

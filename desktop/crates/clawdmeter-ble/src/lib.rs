@@ -74,8 +74,9 @@ pub use clawdmeter_core::DEVICE_NAME;
 pub const SERVICE_UUID: Uuid = Uuid::from_u128(0x4c41555a_4465_7669_6365_000000000001);
 /// Host writes JSON here.
 pub const RX_UUID: Uuid = Uuid::from_u128(0x4c41555a_4465_7669_6365_000000000002);
-/// Device notifications: write acks (`{"ack":true}` / `{"err":true}`,
-/// unused), and the [`DeviceEvent`]s an alert's end or a button sends.
+/// Device notifications: write acks (`{"ack":true}`, a [`DeviceEvent`];
+/// `{"err":true}`, unused), the [`DeviceEvent`]s an alert's end or a button
+/// sends, and firmware-update replies.
 pub const TX_UUID: Uuid = Uuid::from_u128(0x4c41555a_4465_7669_6365_000000000003);
 /// Device-initiated refresh request (notify `0x01`).
 pub const REQ_UUID: Uuid = Uuid::from_u128(0x4c41555a_4465_7669_6365_000000000004);
@@ -409,13 +410,16 @@ pub enum DeviceEvent {
     Dismissed,
     /// TX `{"next":true}`: a button set to "Next account" was pressed.
     NextAccount,
+    /// TX `{"ack":true}`: a payload parsed on the board (sent after the
+    /// board has taken it, so a freshly updated image is kept).
+    Ack,
 }
 
 /// The device's events, in order.
 pub type DeviceEvents = mpsc::UnboundedReceiver<DeviceEvent>;
 
-/// Read one notification. TX also carries the write acks
-/// (`{"ack":true}` / `{"err":true}`), which mean nothing here.
+/// Read one notification. TX also carries the nack (`{"err":true}`, a
+/// payload that didn't parse), which means nothing here.
 pub fn device_event(uuid: Uuid, value: &[u8]) -> Option<DeviceEvent> {
     if uuid == REQ_UUID {
         return Some(DeviceEvent::Refresh);
@@ -426,8 +430,10 @@ pub fn device_event(uuid: Uuid, value: &[u8]) -> Option<DeviceEvent> {
     let text: String = std::str::from_utf8(value).ok()?.chars().filter(|c| !c.is_whitespace()).collect();
     if text.contains("\"dismiss\":true") {
         Some(DeviceEvent::Dismissed)
+    } else if text.contains("\"next\":true") {
+        Some(DeviceEvent::NextAccount)
     } else {
-        text.contains("\"next\":true").then_some(DeviceEvent::NextAccount)
+        text.contains("\"ack\":true").then_some(DeviceEvent::Ack)
     }
 }
 
@@ -1292,7 +1298,7 @@ mod tests {
         assert_eq!(device_event(TX_UUID, br#"{"dismiss":true}"#), Some(DeviceEvent::Dismissed));
         assert_eq!(device_event(TX_UUID, br#"{ "dismiss": true }"#), Some(DeviceEvent::Dismissed));
         assert_eq!(device_event(TX_UUID, br#"{"next":true}"#), Some(DeviceEvent::NextAccount));
-        assert_eq!(device_event(TX_UUID, br#"{"ack":true}"#), None);
+        assert_eq!(device_event(TX_UUID, br#"{"ack":true}"#), Some(DeviceEvent::Ack));
         assert_eq!(device_event(TX_UUID, br#"{"err":true}"#), None);
         assert_eq!(device_event(TX_UUID, &[0xff, 0xfe]), None);
         assert_eq!(device_event(RX_UUID, br#"{"dismiss":true}"#), None);
@@ -1303,6 +1309,7 @@ mod tests {
         .unwrap();
         assert!(src.contains(r#"tx_char->setValue("{\"dismiss\":true}");"#));
         assert!(src.contains(r#"tx_char->setValue("{\"next\":true}");"#));
+        assert!(src.contains(r#"tx_char->setValue("{\"ack\":true}");"#));
     }
 
     #[test]

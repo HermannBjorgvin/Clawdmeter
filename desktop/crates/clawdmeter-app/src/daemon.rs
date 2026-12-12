@@ -38,11 +38,13 @@ const UPDATE_RECONNECT_SECS: i64 = 120;
 /// Until this long after DONE, a link to the old version may still be the
 /// old firmware in the second before its restart (s).
 const UPDATE_SETTLE_SECS: i64 = 20;
-/// The new version counts as running once a payload was written to it and
-/// the link stayed up this long after (the board keeps the image only after a
-/// payload parses; one that crashes on it drops the link and goes back).
-/// Longer than the 6 s supervision timeout plus a link check (s).
-const UPDATE_WRITE_SETTLE_SECS: i64 = 20;
+/// The new version counts as running once the board acked a payload and the
+/// link stayed up this long after. The ack, not the write: the board keeps
+/// the image only once a payload parses, and acks it after that, while a
+/// write can succeed and still be dropped (sent before the link encrypted)
+/// or fail to parse. Longer than the 6 s supervision timeout plus a link
+/// check, so a board that crashes right after drops the link first (s).
+const UPDATE_ACK_SETTLE_SECS: i64 = 20;
 /// Or once a link to it has stayed up this long with nothing to write: with
 /// no payload the board keeps the image a minute after the owner's encrypted
 /// link comes up (`CONFIRM_AFTER_MS` in `ota.cpp`; the board starts the
@@ -168,8 +170,8 @@ fn same_version(a: &str, b: &str) -> bool {
 /// Where an update waiting for the board's restart stands, `now`: still
 /// waiting (`None`), done, or failed. `info` is the connected board's INFO
 /// (`None` while disconnected or when the read failed), `linked_at` when that
-/// link came up, `wrote_at` the first payload written over it. `reinstall`:
-/// the board ran `version` before the update.
+/// link came up, `acked_at` when the board first acked a payload over it.
+/// `reinstall`: the board ran `version` before the update.
 fn restart_check(
     version: &str,
     reinstall: bool,
@@ -177,12 +179,12 @@ fn restart_check(
     now: i64,
     info: Option<&DeviceInfo>,
     linked_at: Option<i64>,
-    wrote_at: Option<i64>,
+    acked_at: Option<i64>,
 ) -> Option<FirmwareUpdate> {
     let failed = |error: String| Some(FirmwareUpdate::Failed { version: version.to_owned(), error, at: now });
     match info {
         Some(i) if same_version(&i.ver, version) => {
-            let settled = wrote_at.is_some_and(|w| now - w >= UPDATE_WRITE_SETTLE_SECS)
+            let settled = acked_at.is_some_and(|a| now - a >= UPDATE_ACK_SETTLE_SECS)
                 || linked_at.is_some_and(|l| now - l >= UPDATE_LINK_SETTLE_SECS);
             settled.then(|| FirmwareUpdate::Done { version: version.to_owned(), at: now, reinstall })
         }
@@ -468,9 +470,9 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
     let mut update: Option<UpdateRun> = None;
     let mut firmware_update: Option<FirmwareUpdate> = None;
     let mut firmware_update_id = 0;
-    // When the current link came up, and its first successful write.
+    // When the current link came up, and the board's first ack over it.
     let mut linked_at: Option<i64> = None;
-    let mut wrote_at: Option<i64> = None;
+    let mut acked_at: Option<i64> = None;
     let mut ticker = tokio::time::interval(TICK);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
@@ -581,6 +583,11 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
                         engine.on_device_dismissed();
                     }
                     DeviceEvent::NextAccount => next_device_account(&paths, &mut engine, &mut claude, now),
+                    // A payload parsed on the board: what a restart into new
+                    // firmware waits for (`restart_check`).
+                    DeviceEvent::Ack => {
+                        acked_at.get_or_insert(now);
+                    }
                 }
             }
         }
@@ -666,7 +673,7 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
                         }
                     }
                     linked_at = Some(now);
-                    wrote_at = None;
+                    acked_at = None;
                     link_state = LinkState::Connected { key: l.key().to_owned(), name: l.name().map(str::to_owned) };
                     link = Some(l);
                     device_events = Some(rx);
@@ -771,12 +778,12 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
         }
         if link.is_none() {
             linked_at = None;
-            wrote_at = None;
+            acked_at = None;
         }
         match &firmware_update {
             Some(FirmwareUpdate::Restarting { version, since, reinstall }) => {
                 if let Some(next) =
-                    restart_check(version, *reinstall, *since, now, device.as_ref(), linked_at, wrote_at)
+                    restart_check(version, *reinstall, *since, now, device.as_ref(), linked_at, acked_at)
                 {
                     log::info!("firmware update: {next:?}");
                     firmware_update = Some(next);
@@ -809,7 +816,6 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
                     Ok(()) => {
                         engine.mark_written(now, &w);
                         last_write_at = Some(now);
-                        wrote_at.get_or_insert(now);
                     }
                     Err(e) => {
                         log::warn!("write failed: {e}");
@@ -969,21 +975,22 @@ mod tests {
 
     #[test]
     fn a_reconnect_after_an_update_checks_the_version() {
-        let check = |info: Option<&DeviceInfo>, now: i64, linked: Option<i64>, wrote: Option<i64>| {
-            restart_check("v1.10.0", false, 100, now, info, linked, wrote)
+        let check = |info: Option<&DeviceInfo>, now: i64, linked: Option<i64>, acked: Option<i64>| {
+            restart_check("v1.10.0", false, 100, now, info, linked, acked)
         };
         let new = info("1.10.0");
         let old = info("v1.9.0");
-        // The new version, with or without the v: done once a payload went
-        // through and the link held (or the link held a while on its own).
+        // The new version, with or without the v: done once the board acked a
+        // payload and the link held (or the link held a while on its own).
         assert_eq!(check(Some(&new), 105, Some(104), None), None, "just connected");
-        assert_eq!(check(Some(&new), 120, Some(104), Some(106)), None, "written, not settled yet");
+        assert_eq!(check(Some(&new), 120, Some(104), Some(106)), None, "acked, not settled yet");
         assert_eq!(
             check(Some(&new), 126, Some(110), Some(106)),
             Some(FirmwareUpdate::Done { version: "v1.10.0".into(), at: 126, reinstall: false })
         );
-        // With nothing written, not before the board keeps the image on its
-        // own, a minute after the link (then a reset would still go back).
+        // With no ack (nothing written, or a write the board dropped or
+        // couldn't parse), not before the board keeps the image on its own, a
+        // minute after the link (until then a reset would still go back).
         assert_eq!(check(Some(&new), 134, Some(104), None), None, "30 s of link alone");
         assert_eq!(check(Some(&new), 164, Some(104), None), None, "the board's own minute");
         assert!(matches!(check(Some(&new), 179, Some(104), None), Some(FirmwareUpdate::Done { .. })));
