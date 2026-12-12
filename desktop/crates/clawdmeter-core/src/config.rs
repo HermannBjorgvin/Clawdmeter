@@ -341,6 +341,50 @@ impl DisplaySleep {
     }
 }
 
+/// `reset_time`: how the device's meters say when a window resets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ResetTime {
+    /// "Resets in 4h 16m" (default).
+    #[default]
+    Countdown,
+    /// "Resets at 4:40pm", "Resets Thu 9:00pm" a day or more out.
+    Time,
+    /// "Resets 4h 16m (4:40pm)".
+    Both,
+}
+
+impl ResetTime {
+    /// Every option, in the order the Device page shows them.
+    pub const ALL: [ResetTime; 3] = [ResetTime::Countdown, ResetTime::Time, ResetTime::Both];
+
+    /// Parse a config value; anything unknown is `Countdown`.
+    pub fn parse(v: &str) -> Self {
+        match v.trim().to_ascii_lowercase().as_str() {
+            "time" => ResetTime::Time,
+            "both" => ResetTime::Both,
+            _ => ResetTime::Countdown,
+        }
+    }
+
+    /// The config-file spelling.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ResetTime::Countdown => "countdown",
+            ResetTime::Time => "time",
+            ResetTime::Both => "both",
+        }
+    }
+
+    /// The payload's `rt` (`firmware/src/reset_time.h`).
+    pub fn code(self) -> u8 {
+        match self {
+            ResetTime::Countdown => 0,
+            ResetTime::Time => 1,
+            ResetTime::Both => 2,
+        }
+    }
+}
+
 /// A time of day to the minute, 24-hour, spelled `23:00` in the config.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TimeOfDay(u16);
@@ -685,6 +729,9 @@ pub struct Settings {
     pub attention_anim: AttentionAnim,
     /// Pace marker on the device's usage bars (`pm`, default off).
     pub pace_marker: bool,
+    /// How the device's meters say when a window resets (`rt`, default
+    /// the countdown).
+    pub reset_time: ResetTime,
     /// How long the device sits quiet before Clawd's face covers the meters
     /// (`ss` minutes, default 10).
     pub screensaver: ScreensaverAfter,
@@ -896,6 +943,7 @@ impl Settings {
             liveliness: cfg.get("liveliness").map(parse_liveliness).unwrap_or(DEFAULT_LIVELINESS),
             attention_anim: cfg.get("attention_anim").map(AttentionAnim::parse).unwrap_or_default(),
             pace_marker: on_off(cfg.get("pace_marker"), false),
+            reset_time: cfg.get("reset_time").map(ResetTime::parse).unwrap_or_default(),
             screensaver: cfg.get("screensaver").map(ScreensaverAfter::parse).unwrap_or_default(),
             tap_face: on_off(cfg.get("tap_face"), true),
             display_sleep: cfg.get("display_sleep").map(DisplaySleep::parse).unwrap_or_default(),
@@ -1076,6 +1124,9 @@ impl Settings {
         }
         if current.screensaver != self.screensaver {
             cfg.set("screensaver", self.screensaver.as_str());
+        }
+        if current.reset_time != self.reset_time {
+            cfg.set("reset_time", self.reset_time.as_str());
         }
         if current.display_sleep != self.display_sleep {
             cfg.set("display_sleep", self.display_sleep.as_str());
@@ -1654,6 +1705,27 @@ mod tests {
         s.display_sleep = DisplaySleep::QuietHours;
         s.apply_to(&mut cfg, &paths());
         assert_eq!(cfg.get("display_sleep"), Some("quiet"));
+    }
+
+    #[test]
+    fn reset_time() {
+        assert_eq!(settings("").reset_time, ResetTime::Countdown);
+        assert_eq!(settings("reset_time = Time\n").reset_time, ResetTime::Time);
+        assert_eq!(settings("reset_time = both\n").reset_time, ResetTime::Both);
+        assert_eq!(settings("reset_time = on\n").reset_time, ResetTime::Countdown);
+        let codes: Vec<u8> = ResetTime::ALL.iter().map(|r| r.code()).collect();
+        assert_eq!(codes, [0, 1, 2]);
+        for r in ResetTime::ALL {
+            assert_eq!(ResetTime::parse(r.as_str()), r, "round trip");
+        }
+
+        let mut cfg = ConfigFile::parse("");
+        let mut s = Settings::from_config(&cfg, &paths(), None);
+        s.apply_to(&mut cfg, &paths());
+        assert!(cfg.get("reset_time").is_none(), "the default stays out of the file");
+        s.reset_time = ResetTime::Both;
+        s.apply_to(&mut cfg, &paths());
+        assert_eq!(cfg.get("reset_time"), Some("both"));
     }
 
     #[test]

@@ -11,7 +11,7 @@ use chrono::{DateTime, TimeZone, Utc};
 use crate::attention::{Alert, AttentionState};
 use crate::backoff::SavedBlock;
 use crate::cadence::{heartbeat_due, AccountClock, Cadence, PollReason, Scheduler};
-use crate::config::{ButtonAction, DisplaySleep, Palette, QuietHours, Settings};
+use crate::config::{ButtonAction, ClockMode, DisplaySleep, Palette, QuietHours, ResetTime, Settings};
 use crate::events::{Activity, HookEvent, Signal};
 use crate::payload::{clock_fields, quiet_countdown, Payload};
 use crate::platform::Appearance;
@@ -214,6 +214,8 @@ pub struct Engine {
     sent_aa: Option<u16>,
     /// The pace marker the device last got (`pm`).
     sent_pm: Option<u8>,
+    /// How the meters say when a window resets, as the device last got it (`rt`).
+    sent_rt: Option<u8>,
     /// The screensaver minutes the device last got (`ss`).
     sent_ss: Option<u8>,
     /// Face on tap as the device last got it (`pk`).
@@ -231,6 +233,8 @@ pub struct Engine {
     appearance: Appearance,
     /// The clock's hour format the device last got (`tf`; 0 = no clock).
     sent_tf: Option<u8>,
+    /// Whether that write carried the title clock (`t`), not just `lt`.
+    sent_clock_on: Option<bool>,
     last_event_ts: Option<i64>,
     /// When a Claude account's usage last rose on a real poll
     /// ([`EngineStatus::claude_work_at`]).
@@ -292,6 +296,7 @@ impl Engine {
             sent_lv: None,
             sent_aa: None,
             sent_pm: None,
+            sent_rt: None,
             sent_ss: None,
             sent_pk: None,
             sent_ds: None,
@@ -300,6 +305,7 @@ impl Engine {
             sent_th: None,
             appearance: Appearance::default(),
             sent_tf: None,
+            sent_clock_on: None,
             last_event_ts: None,
             claude_rise_at: None,
             usage_marks: BTreeMap::new(),
@@ -449,6 +455,7 @@ impl Engine {
         self.sent_lv = None;
         self.sent_aa = None;
         self.sent_pm = None;
+        self.sent_rt = None;
         self.sent_ss = None;
         self.sent_pk = None;
         self.sent_ds = None;
@@ -456,6 +463,7 @@ impl Engine {
         self.sent_k = None;
         self.sent_th = None;
         self.sent_tf = None;
+        self.sent_clock_on = None;
         // A fresh poll still waiting for its write goes out as one.
         let resend = !self.fresh_poll;
         if self.active.is_some() || self.logged_out {
@@ -901,6 +909,7 @@ impl Engine {
         // A changed device setting goes out right away, like an event.
         let aa = self.settings.attention_anim.seconds();
         let pm = u8::from(self.settings.pace_marker);
+        let rt = self.settings.reset_time.code();
         let ss = self.settings.screensaver.minutes();
         let pk = u8::from(self.settings.tap_face);
         let ds = self.settings.display_sleep.code();
@@ -908,17 +917,25 @@ impl Engine {
         let k = self.settings.buttons.map(ButtonAction::code);
         let th = self.colors();
         let clock = clock_fields(self.settings.clock, utc(now), host.utc_offset_secs, host.prefers_12h);
-        let tf = clock.as_ref().map_or(0, |cf| cf.hour_format);
+        // With the title clock off, the reset lines still need the time to
+        // say when a reset falls: `lt`, in this computer's hour format.
+        let reset_times = self.settings.reset_time != ResetTime::Countdown;
+        let reset_fields = (clock.is_none() && reset_times)
+            .then(|| clock_fields(ClockMode::Auto, utc(now), host.utc_offset_secs, host.prefers_12h))
+            .flatten();
+        let tf = clock.as_ref().or(reset_fields.as_ref()).map_or(0, |cf| cf.hour_format);
         let prefs_changed = self.sent_lv != Some(self.settings.liveliness)
             || self.sent_aa != Some(aa)
             || self.sent_pm != Some(pm)
+            || self.sent_rt != Some(rt)
             || self.sent_ss != Some(ss)
             || self.sent_pk != Some(pk)
             || self.sent_ds != Some(ds)
             || self.sent_quiet != quiet
             || self.sent_k != Some(k)
             || self.sent_th != Some(th)
-            || self.sent_tf != Some(tf);
+            || self.sent_tf != Some(tf)
+            || self.sent_clock_on != Some(clock.is_some());
 
         let (mut payload, kind) = if self.logged_out || (self.codex_gone && self.active.is_none()) {
             if !(self.fresh_poll || self.attention.pending()) {
@@ -966,6 +983,12 @@ impl Engine {
             if let Some(cf) = clock {
                 p.t = Some(cf.local_epoch);
                 p.tf = Some(cf.hour_format);
+            } else if let Some(cf) = reset_fields {
+                p.lt = Some(cf.local_epoch);
+                p.tf = Some(cf.hour_format);
+            }
+            if !reset_times {
+                (p.so, p.wo) = (None, None);
             }
             if kind != WriteKind::Poll {
                 p.rp = Some(1);
@@ -973,6 +996,7 @@ impl Engine {
             p.lv = Some(self.settings.liveliness);
             p.aa = Some(aa);
             p.pm = Some(pm);
+            p.rt = Some(rt);
             p.ss = Some(ss);
             p.pk = Some(pk);
             p.ds = Some(ds);
@@ -1039,6 +1063,9 @@ impl Engine {
         if let Some(pm) = w.payload.pm {
             self.sent_pm = Some(pm);
         }
+        if let Some(rt) = w.payload.rt {
+            self.sent_rt = Some(rt);
+        }
         if let Some(ss) = w.payload.ss {
             self.sent_ss = Some(ss);
         }
@@ -1060,6 +1087,7 @@ impl Engine {
         // Every data payload carries the clock (no `tf` means it's off).
         if w.kind != WriteKind::NoData {
             self.sent_tf = Some(w.payload.tf.unwrap_or(0));
+            self.sent_clock_on = Some(w.payload.t.is_some());
         }
         // The switch reached the device: the shown account's numbers, or
         // "no data", after which it shows no account's. Every data write
@@ -1188,7 +1216,7 @@ mod tests {
         assert_eq!(w.kind, WriteKind::Poll);
         assert_eq!(
             w.payload.to_json(),
-            r#"{"s":15,"sr":60,"w":10,"wr":1440,"st":"allowed","acct":"pro","ok":true,"lv":3,"aa":120,"pm":0,"ss":10,"pk":1,"ds":0,"k1":1,"k2":2,"k3":6,"th":"0000001f1f1efaf9f5b0aea5d97757788c5dd97757c0392b2a2a28d97757141413","fc":"9775c7"}"#
+            r#"{"s":15,"sr":60,"w":10,"wr":1440,"st":"allowed","acct":"pro","ok":true,"lv":3,"aa":120,"pm":0,"rt":0,"ss":10,"pk":1,"ds":0,"k1":1,"k2":2,"k3":6,"th":"0000001f1f1efaf9f5b0aea5d97757788c5dd97757c0392b2a2a28d97757141413","fc":"9775c7"}"#
         );
         assert!(write(&mut e, T0 + 1).is_none());
     }
@@ -1210,7 +1238,7 @@ mod tests {
         let w = write(&mut e, T0).unwrap();
         assert_eq!(
             w.payload.to_json(),
-            r#"{"s":0,"sr":-1,"w":48,"wr":1440,"st":"allowed","acct":"week","ok":true,"lv":3,"aa":120,"pm":0,"ss":10,"pk":1,"ds":0,"k1":1,"k2":2,"k3":6,"th":"0000001f1f1efaf9f5b0aea5d97757788c5dd97757c0392b2a2a28d97757141413","fc":"9775c7"}"#
+            r#"{"s":0,"sr":-1,"w":48,"wr":1440,"st":"allowed","acct":"week","ok":true,"lv":3,"aa":120,"pm":0,"rt":0,"ss":10,"pk":1,"ds":0,"k1":1,"k2":2,"k3":6,"th":"0000001f1f1efaf9f5b0aea5d97757788c5dd97757c0392b2a2a28d97757141413","fc":"9775c7"}"#
         );
         // An account with the limit still wakes at its session reset.
         e.on_poll_results(T0 + 200, vec![(dir.clone(), Ok(reading(5)))]);
@@ -1229,7 +1257,7 @@ mod tests {
         assert_eq!(hb.kind, WriteKind::Heartbeat);
         assert_eq!(
             hb.payload.to_json(),
-            r#"{"s":15,"sr":55,"w":10,"wr":1435,"st":"allowed","acct":"pro","c":1,"ok":true,"rp":1,"lv":3,"aa":120,"pm":0,"ss":10,"pk":1,"ds":0,"k1":1,"k2":2,"k3":6,"th":"0000001f1f1efaf9f5b0aea5d97757788c5dd97757c0392b2a2a28d97757141413","fc":"9775c7"}"#
+            r#"{"s":15,"sr":55,"w":10,"wr":1435,"st":"allowed","acct":"pro","c":1,"ok":true,"rp":1,"lv":3,"aa":120,"pm":0,"rt":0,"ss":10,"pk":1,"ds":0,"k1":1,"k2":2,"k3":6,"th":"0000001f1f1efaf9f5b0aea5d97757788c5dd97757c0392b2a2a28d97757141413","fc":"9775c7"}"#
         );
         // Three misses: stale, heartbeats stop so the device's freshness lapses.
         for i in 1..=3 {
@@ -1826,6 +1854,53 @@ mod tests {
         assert_eq!(write(&mut e, T0 + 4).unwrap().payload.pm, Some(1), "resent on a reconnect");
     }
 
+    #[test]
+    fn reset_time_goes_out_with_the_data_and_when_it_changes() {
+        let mut e = Engine::new(settings(""));
+        e.on_poll_results(T0, vec![(PathBuf::from("/h/.claude"), Ok(reading(15)))]);
+        assert_eq!(write(&mut e, T0).unwrap().payload.rt, Some(0), "the countdown by default");
+        assert!(write(&mut e, T0 + 1).is_none(), "nothing new");
+        e.update_settings(settings("reset_time = both\n"));
+        let w = write(&mut e, T0 + 2).expect("a new setting is sent right away");
+        assert_eq!((w.kind, w.payload.rt, w.payload.rp), (WriteKind::Event, Some(2), Some(1)));
+        assert!(write(&mut e, T0 + 3).is_none());
+        e.on_connected();
+        assert_eq!(write(&mut e, T0 + 4).unwrap().payload.rt, Some(2), "resent on a reconnect");
+    }
+
+    #[test]
+    fn reset_time_without_the_title_clock_sends_lt() {
+        let mut e = Engine::new(settings("reset_time = time\n"));
+        e.on_poll_results(T0, vec![(PathBuf::from("/h/.claude"), Ok(reading(15)))]);
+        let p = write(&mut e, T0).unwrap().payload;
+        assert_eq!((p.t, p.lt, p.tf), (None, Some(T0), Some(24)), "the time for the reset lines alone");
+        assert!(write(&mut e, T0 + 1).is_none(), "the time moving on is nothing new");
+        // The title clock carries the time itself.
+        e.update_settings(settings("reset_time = time\nclock = 12\n"));
+        let p = write(&mut e, T0 + 2).unwrap().payload;
+        assert_eq!((p.t, p.lt, p.tf), (Some(T0 + 2), None, Some(12)));
+        // The countdown needs no time.
+        e.update_settings(settings("reset_time = countdown\n"));
+        let p = write(&mut e, T0 + 3).unwrap().payload;
+        assert_eq!((p.t, p.lt, p.tf, p.so, p.wo), (None, None, None, None, None));
+        assert!(write(&mut e, T0 + 4).is_none());
+    }
+
+    #[test]
+    fn the_title_clock_going_on_or_off_goes_out_at_once_in_the_same_format() {
+        // `lt` already carries `tf:24`, so only `t` itself tells the two apart.
+        let mut e = Engine::new(settings("reset_time = both\n"));
+        e.on_poll_results(T0, vec![(PathBuf::from("/h/.claude"), Ok(reading(15)))]);
+        let p = write(&mut e, T0).unwrap().payload;
+        assert_eq!((p.t, p.lt, p.tf), (None, Some(T0), Some(24)));
+        e.update_settings(settings("reset_time = both\nclock = 24\n"));
+        let p = write(&mut e, T0 + 2).expect("the title clock goes on at once").payload;
+        assert_eq!((p.t, p.lt, p.tf), (Some(T0 + 2), None, Some(24)));
+        e.update_settings(settings("reset_time = both\n"));
+        let p = write(&mut e, T0 + 4).expect("and off at once").payload;
+        assert_eq!((p.t, p.lt, p.tf), (None, Some(T0 + 4), Some(24)));
+        assert!(write(&mut e, T0 + 5).is_none());
+    }
     #[test]
     fn screensaver_and_tap_face_go_out_with_the_data_and_when_they_change() {
         let mut e = Engine::new(settings(""));

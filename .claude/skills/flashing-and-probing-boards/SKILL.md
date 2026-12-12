@@ -47,6 +47,7 @@ and fails with a clear message when no board or several are attached. If
 | `attention_anim [seconds]` | Print or set how long Clawd points and waves for an alert (0 = off; kept in NVS) until the app sends its own `aa` |
 | `buttons` | JSON: the primary, secondary and PWR actions (`k1`..`k3`) |
 | `pace_marker [0\|1]` | Print or set the pace marker on the usage bars (kept in NVS) until the app sends its own `pm` |
+| `reset_time [0-2]` | Print or set the reset lines: 0 countdown, 1 time, 2 both (kept in NVS) until the app sends its own `rt` |
 | `ota_ui <0-100\|confirm\|off>` | Show the firmware-update screen at a percentage or its "Update firmware?" question, or hide it (ignored while a real update runs) |
 | `ota_allow` | Allow a Bluetooth firmware update waiting on the board, as a tap or button press does |
 | `chime` (`buzz` is an alias) | Play the ding |

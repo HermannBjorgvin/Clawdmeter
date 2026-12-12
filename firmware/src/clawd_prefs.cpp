@@ -21,6 +21,7 @@ static int32_t btn_actions[BTN_SLOT_COUNT] = {
     BTN_ACT_PRIMARY_DEFAULT, BTN_ACT_SECONDARY_DEFAULT, BTN_ACT_PWR_DEFAULT,
 };
 static DisplaySleepMode display_sleep = DISPLAY_SLEEP_OFF;
+static ResetTimeMode reset_time = RESET_TIME_COUNTDOWN;
 
 // E-paper holds its picture: there is nothing to darken, so it keeps off.
 static bool display_sleep_apply(DisplaySleepMode mode) {
@@ -36,6 +37,7 @@ void clawd_prefs_init(void) {
     const int lively = prefs.getUChar("lively", CLAWD_LIVELINESS_DEFAULT);
     const int attn = prefs.getUChar("attn_anim", CLAWD_ATTN_ANIM_DEFAULT_S);
     const bool pace = prefs.getUChar("pace_mark", 0) != 0;
+    const ResetTimeMode reset = reset_time_mode_clamp(prefs.getUChar("reset_time", RESET_TIME_COUNTDOWN));
     const int saver = prefs.getUChar("ss_min", CLAWD_SCREENSAVER_DEFAULT_MIN);
     const bool tap = prefs.getUChar("tap_face", 1) != 0;
     const DisplaySleepMode sleep = display_sleep_mode_clamp(prefs.getUChar("disp_sleep", DISPLAY_SLEEP_OFF));
@@ -45,12 +47,14 @@ void clawd_prefs_init(void) {
     director_set_liveliness(clawd_liveliness_clamp(lively));
     director_set_attn_anim(clawd_attn_anim_clamp(attn));
     pace_marker_set(pace);
+    reset_time = reset;
+    ui_set_reset_time(reset);
     director_set_screensaver(clawd_screensaver_clamp(saver));
     director_set_tap_face(tap);
     display_sleep_apply(sleep);
-    Serial.printf("Device prefs init: liveliness %d, attention animation %d s, pace marker %s, screensaver %d min, face on tap %s, "
-                  "display sleep %d, buttons 0x%lx 0x%lx 0x%lx\n",
-                  clawd_liveliness(), clawd_attn_anim(), pace ? "on" : "off", clawd_screensaver(), tap ? "on" : "off",
+    Serial.printf("Device prefs init: liveliness %d, attention animation %d s, pace marker %s, reset time %d, screensaver %d min, "
+                  "face on tap %s, display sleep %d, buttons 0x%lx 0x%lx 0x%lx\n",
+                  clawd_liveliness(), clawd_attn_anim(), pace ? "on" : "off", (int)reset, clawd_screensaver(), tap ? "on" : "off",
                   (int)display_sleep_get(),
                   (unsigned long)btn_actions[0], (unsigned long)btn_actions[1], (unsigned long)btn_actions[2]);
 }
@@ -112,6 +116,17 @@ void pace_marker_set(bool on) {
 }
 
 bool pace_marker_get(void) { return pace_marker; }
+
+void reset_time_set(ResetTimeMode mode) {
+    mode = reset_time_mode_clamp(mode);
+    if (mode == reset_time) return;
+    reset_time = mode;
+    ui_set_reset_time(mode);
+    save("reset_time", (uint8_t)mode);
+    Serial.printf("Reset time: %d\n", (int)mode);
+}
+
+ResetTimeMode reset_time_get(void) { return reset_time; }
 
 void screensaver_set(int minutes) {
     minutes = clawd_screensaver_clamp(minutes);

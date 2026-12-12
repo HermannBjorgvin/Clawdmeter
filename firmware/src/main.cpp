@@ -238,6 +238,11 @@ static void check_serial_cmd() {
                 if (cmd_buf[11] == ' ') pace_marker_set(atoi(cmd_buf + 12) != 0);
                 Serial.printf("{\"pace_marker\":%s}\n", pace_marker_get() ? "true" : "false");
             }
+            else if (strcmp(cmd_buf, "reset_time") == 0 || strncmp(cmd_buf, "reset_time ", 11) == 0) {
+                // QA: `reset_time [0-2]` (reset_time.h; until the app sends its own).
+                if (cmd_buf[10] == ' ') reset_time_set(reset_time_mode_clamp(atoi(cmd_buf + 11)));
+                Serial.printf("{\"reset_time\":%d}\n", (int)reset_time_get());
+            }
             else if (strcmp(cmd_buf, "screensaver") == 0 || strncmp(cmd_buf, "screensaver ", 12) == 0) {
                 // QA: `screensaver [minutes]` (0 = never; until the app sends its own).
                 if (cmd_buf[11] == ' ') screensaver_set(atoi(cmd_buf + 12));
@@ -679,6 +684,7 @@ void loop() {
                 sound_hal_chime();
             }
             if (usage.pace_marker >= 0) pace_marker_set(usage.pace_marker != 0);
+            if (usage.reset_time >= 0)  reset_time_set((ResetTimeMode)usage.reset_time);
             if (usage.screensaver >= 0) screensaver_set(usage.screensaver);
             if (usage.tap_face >= 0)    tap_face_set(usage.tap_face != 0);
             if (usage.btn_primary >= 0)   button_action_set(BTN_SLOT_PRIMARY, usage.btn_primary);

@@ -1,6 +1,7 @@
 #pragma once
 #include "data.h"
 #include "ble.h"
+#include "reset_time.h"
 
 // The meters room: clock, the two usage cards, the status line, battery and
 // the corner Clawd's seat. Rooms, transitions and attention sequencing belong
@@ -10,6 +11,7 @@ void ui_init(void);
 void ui_update(const UsageData* data);
 // Pace marker on the Pro/Max usage bars (`pm`, pace.h); redraws the last data.
 void ui_set_pace_marker(bool on);
+void ui_set_reset_time(ResetTimeMode mode);   // countdown, time or both on the reset lines
 void ui_apply_theme(void);          // repaint everything in the live palette (theme_palette.h)
 void ui_tick_anim(void);
 void ui_update_ble_status(ble_state_t state, const char* name, const char* mac);

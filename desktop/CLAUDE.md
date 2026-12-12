@@ -227,7 +227,11 @@ is faked behind `FlashHardware`.
   it and removed under any other choice), `clock`, `liveliness` (1–5,
   default 3: the Device page's Animation silliness slider, sent as `lv`),
   `attention_anim` (`off`/`10s`/`30s`/`2m`, default `2m`, sent as `aa`
-  seconds), `pace_marker` (default off, sent as `pm`), `screensaver`
+  seconds), `pace_marker` (default off, sent as `pm`), `reset_time`
+  (`countdown`/`time`/`both`, default `countdown`, sent as `rt` 0–2; with
+  `clock` off and `rt` 1 or 2 the time goes as `lt` with the host's `tf`,
+  not `t`, so the title stays "Usage"; a daylight-saving change before a
+  reset goes as `so`/`wo`, the minutes the clock moves), `screensaver`
   (`off`/`2m`/`5m`/`10m`/`30m`, default `10m`, sent as `ss` minutes) and
   `tap_face` (default on, sent as `pk`), both on the Device page,
   `display_sleep` (`off`/`quiet`/`computer`, default off, sent as `ds` 0–2:
@@ -470,7 +474,7 @@ runs or shows (bar the Accounts page's trial note).
   also queues `settings-changed` on `<state>/app-commands`; the tray (it
   takes the queue every 200 ms) forwards it as `Command::ReloadSettings`, so
   a device setting goes out within about a second. `Engine::next_write` sends
-  a changed `lv`/`aa`/`pm`/`ss`/`pk`/`ds`/`k1`–`k3`/`th`/`fc`, new quiet hours or clock format (`tf`, off
+  a changed `lv`/`aa`/`pm`/`rt`/`ss`/`pk`/`ds`/`k1`–`k3`/`th`/`fc`, new quiet hours or clock format (`tf`, off
   included) at once, unless the numbers are stale (then it waits for the
   next good poll).
   The 5 s re-read stays for hand edits and `--daemon` without a tray.

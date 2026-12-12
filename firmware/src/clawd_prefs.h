@@ -5,6 +5,7 @@
 //   liveliness       `lv`  1 No-nonsense .. 5 All-nonsense (clawd_policy.h)
 //   attention anim   `aa`  seconds he points and waves for an alert; 0 = off
 //   pace marker      `pm`  1 = pace marker on the usage bars (pace.h)
+//   reset time       `rt`  countdown, time or both on the reset lines (reset_time.h)
 //   screensaver      `ss`  minutes of quiet before Clawd's face comes up, 0 = never
 //   tap face         `pk`  0 = a tap on the meters doesn't raise the face
 //   display sleep    `ds`  when the panel goes dark on its own (display_sleep.h)
@@ -15,6 +16,7 @@
 #include <stdint.h>
 #include "theme_palette.h"
 #include "display_sleep.h"
+#include "reset_time.h"
 
 void theme_prefs_load(void);          // before ui_init(): the saved palette, so the UI is built in it
 void clawd_prefs_init(void);          // after director_init(): load and apply the saved values
@@ -24,6 +26,8 @@ void attn_anim_set(int seconds);      // apply; saved only when it changes
 int  attn_anim_get(void);
 void pace_marker_set(bool on);      // apply; saved only when it changes
 bool pace_marker_get(void);
+void reset_time_set(ResetTimeMode mode);   // apply; saved only when it changes
+ResetTimeMode reset_time_get(void);
 void screensaver_set(int minutes);  // apply; saved only when it changes
 int  screensaver_get(void);
 void tap_face_set(bool on);         // apply; saved only when it changes

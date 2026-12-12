@@ -16,7 +16,7 @@ use clawdmeter_core::autostart::{self, LaunchMode};
 use clawdmeter_core::buttons::{KeyChord, LabelStyle, MediaKey, Unmappable, MOD_ALT, MOD_CTRL, MOD_GUI, MOD_SHIFT};
 use clawdmeter_core::config::{
     parse_rgb, AlertOn, AttentionAnim, Button, ButtonAction, ClockMode, ColorToken, ConfigFile, DeviceTheme,
-    DisplaySleep, Palette, QuietHours, ScreensaverAfter, TimeOfDay, LIVELINESS_MAX,
+    DisplaySleep, Palette, QuietHours, ResetTime, ScreensaverAfter, TimeOfDay, LIVELINESS_MAX,
 };
 use clawdmeter_core::platform::{Appearance, AppearanceWatch};
 use clawdmeter_core::themes::{FollowTheme, FOLLOWING, PRESETS};
@@ -697,6 +697,26 @@ impl SettingsView {
                 move |m, _, cx| {
                     let _ = me.update(cx, |v, cx| {
                         v.save(|s, _| s.clock = m);
+                        cx.notify();
+                    });
+                },
+            ),
+        ));
+        let me = cx.entity().downgrade();
+        pane = pane.child(field(
+            t,
+            "Reset time",
+            "How the meters say when usage resets: in 4h 16m, at 4:40pm, or both. On a narrow board \
+             a line shows the time alone, or the countdown where even that doesn't fit.",
+            segmented(
+                t,
+                "reset-time",
+                &ResetTime::ALL.map(|r| (r, reset_time_label(r))),
+                &self.settings.reset_time,
+                true,
+                move |r, _, cx| {
+                    let _ = me.update(cx, |v, cx| {
+                        v.save(|s, _| s.reset_time = r);
                         cx.notify();
                     });
                 },
@@ -2691,6 +2711,16 @@ fn screensaver_label(a: ScreensaverAfter) -> &'static str {
     }
 }
 
+fn reset_time_label(r: ResetTime) -> &'static str {
+    match r {
+        ResetTime::Countdown => "Countdown",
+        // Not "Clock": that's the title clock's setting just above, which
+        // this doesn't need.
+        ResetTime::Time => "Time",
+        ResetTime::Both => "Both",
+    }
+}
+
 fn display_sleep_label(d: DisplaySleep) -> &'static str {
     match d {
         DisplaySleep::Off => "Off",
@@ -2867,6 +2897,8 @@ mod tests {
         assert!(std::fs::read_to_string(&paths.config_file).unwrap().contains("attention_anim = 30s"));
         click(cx, "pace-marker");
         assert!(std::fs::read_to_string(&paths.config_file).unwrap().contains("pace_marker = on"));
+        click(cx, "reset-time-2"); // Both
+        assert!(std::fs::read_to_string(&paths.config_file).unwrap().contains("reset_time = both"));
         // A keycap opens its editor; a choice saves and closes it.
         click(cx, "button-primary");
         click(cx, "button-primary-key-3"); // Enter

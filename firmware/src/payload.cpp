@@ -1,5 +1,6 @@
 #include "payload.h"
 #include "button_action.h"
+#include "reset_time.h"
 #include <ArduinoJson.h>
 #include <string.h>
 
@@ -89,6 +90,10 @@ bool payload_parse(const char* json, UsageData* out, const char** err) {
     d.period_days = doc["pd"] | 30;
     copy_str(d.reset_date, sizeof(d.reset_date), doc["rd"] | "");
     d.clock_epoch = doc["t"] | 0L;
+    d.reset_epoch = doc["lt"] | 0L;
+    d.session_shift = doc["so"] | 0;
+    d.weekly_shift = doc["wo"] | 0;
+    if (d.weekly_only) d.session_shift = d.weekly_shift;   // the week is the main meter
     d.clock_fmt = doc["tf"] | 24;
 
     // ---- fast clock (optional) ----
@@ -129,6 +134,8 @@ bool payload_parse(const char* json, UsageData* out, const char** err) {
 
     JsonVariant pm = doc["pm"];
     d.pace_marker = pm.isNull() ? -1 : (int8_t)((pm | 0) ? 1 : 0);
+    JsonVariant rt = doc["rt"];
+    d.reset_time = rt.isNull() ? -1 : (int8_t)reset_time_mode_clamp(rt | 0);
     JsonVariant ss = doc["ss"];
     if (ss.isNull()) {
         d.screensaver = -1;

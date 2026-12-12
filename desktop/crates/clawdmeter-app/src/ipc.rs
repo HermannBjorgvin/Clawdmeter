@@ -20,6 +20,7 @@ use std::fs;
 use std::io::{self, Write as _};
 use std::path::PathBuf;
 
+use clawdmeter_core::payload::reset_minute;
 use clawdmeter_core::Paths;
 use serde::{Deserialize, Serialize};
 
@@ -309,18 +310,15 @@ impl StatusSnapshot {
             paused_until: e.paused_until,
             polling: e.polling,
             windowed: false,
-            session_resets_at: reading
-                .and_then(|r| r.session.as_ref())
-                .and_then(|w| w.resets_at)
-                .map(|t| t.timestamp()),
-            week_resets_at: reading.and_then(|r| r.week.as_ref()).and_then(|w| w.resets_at).map(|t| t.timestamp()),
+            session_resets_at: reading.and_then(|r| r.session.as_ref()).and_then(|w| w.resets_at).map(reset_minute),
+            week_resets_at: reading.and_then(|r| r.week.as_ref()).and_then(|w| w.resets_at).map(reset_minute),
             fable_pct: reading.filter(|r| !r.is_spend_only()).and_then(|r| r.fable()).map(|w| w.pct),
             spend: reading.is_some_and(|r| r.meter_kind() == clawdmeter_core::usage::MeterKind::Spend),
             spend_resets_at: reading
                 .filter(|r| r.meter_kind() == clawdmeter_core::usage::MeterKind::Spend)
                 .and_then(|r| r.spend.as_ref())
                 .and_then(|sp| sp.resets_at)
-                .map(|t| t.timestamp()),
+                .map(reset_minute),
             codex: reading.is_some_and(|r| r.provider == clawdmeter_core::usage::Provider::Codex),
             resets_held: resets.as_ref().map(|c| c.held),
             resets_expiries: resets.map(|c| c.expiries.iter().map(|t| t.timestamp()).collect()).unwrap_or_default(),

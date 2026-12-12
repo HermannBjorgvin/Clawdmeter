@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include "payload.h"
 #include "fable.h"
+#include "reset_time.h"
 
 void setUp(void) {}
 void tearDown(void) {}
@@ -157,6 +158,39 @@ static void test_screensaver(void) {
     TEST_ASSERT_EQUAL_INT(0, d.tap_face);
     TEST_ASSERT_TRUE(payload_parse("{\"pk\":1}", &d, nullptr));
     TEST_ASSERT_EQUAL_INT(1, d.tap_face);
+}
+
+static void test_reset_time(void) {
+    UsageData d;
+    TEST_ASSERT_TRUE(payload_parse("{\"s\":5}", &d, nullptr));
+    TEST_ASSERT_EQUAL_INT(-1, d.reset_time);       // absent: keep the saved setting
+    TEST_ASSERT_TRUE(payload_parse("{\"rt\":0}", &d, nullptr));
+    TEST_ASSERT_EQUAL_INT(RESET_TIME_COUNTDOWN, d.reset_time);
+    TEST_ASSERT_TRUE(payload_parse("{\"rt\":1}", &d, nullptr));
+    TEST_ASSERT_EQUAL_INT(RESET_TIME_TIME, d.reset_time);
+    TEST_ASSERT_TRUE(payload_parse("{\"rt\":2}", &d, nullptr));
+    TEST_ASSERT_EQUAL_INT(RESET_TIME_BOTH, d.reset_time);
+    TEST_ASSERT_TRUE(payload_parse("{\"rt\":7}", &d, nullptr));
+    TEST_ASSERT_EQUAL_INT(RESET_TIME_COUNTDOWN, d.reset_time);   // a mode this firmware doesn't know
+}
+
+// `lt`: the time for the reset lines alone, while the title clock is off;
+// `so`/`wo`: a daylight-saving change before each reset.
+static void test_reset_time_keys(void) {
+    UsageData d;
+    TEST_ASSERT_TRUE(payload_parse("{\"s\":5}", &d, nullptr));
+    TEST_ASSERT_EQUAL_INT32(0, d.reset_epoch);
+    TEST_ASSERT_EQUAL_INT(0, d.session_shift);
+    TEST_ASSERT_EQUAL_INT(0, d.weekly_shift);
+    TEST_ASSERT_TRUE(payload_parse("{\"lt\":1797062640,\"tf\":12,\"so\":60,\"wo\":-60}", &d, nullptr));
+    TEST_ASSERT_EQUAL_INT32(1797062640L, d.reset_epoch);
+    TEST_ASSERT_EQUAL_INT32(0, d.clock_epoch);     // the title clock stays off
+    TEST_ASSERT_EQUAL_INT(12, d.clock_fmt);
+    TEST_ASSERT_EQUAL_INT(60, d.session_shift);
+    TEST_ASSERT_EQUAL_INT(-60, d.weekly_shift);
+    // No 5-hour limit: the week is the first card, its shift too.
+    TEST_ASSERT_TRUE(payload_parse("{\"acct\":\"week\",\"sr\":-1,\"wr\":600,\"wo\":-60}", &d, nullptr));
+    TEST_ASSERT_EQUAL_INT(-60, d.session_shift);
 }
 
 static void test_display_sleep(void) {
@@ -388,6 +422,8 @@ int main(void) {
     RUN_TEST(test_attention_animation);
     RUN_TEST(test_pace_marker);
     RUN_TEST(test_screensaver);
+    RUN_TEST(test_reset_time);
+    RUN_TEST(test_reset_time_keys);
     RUN_TEST(test_display_sleep);
     RUN_TEST(test_button_actions);
     RUN_TEST(test_theme);
