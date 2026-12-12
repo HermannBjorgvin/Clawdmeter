@@ -13,6 +13,7 @@ static const BoardCaps caps = {
     .minimal_ui   = false,   // full animated UI; true for e-ink / slow panels
     .has_pwr_button = false, // no PWR or user button: pair from the computer / touch hold
     .has_touch = true,
+    .rgb_panel = true,       // USB updates only for now (board_caps.h)
 };
 
 const BoardCaps& board_caps(void) { return caps; }

@@ -28,10 +28,11 @@ for size in 48 28 24 20 18 16 14 12; do
     -o "firmware/src/font_styrene_${size}.c" --lv-include "lvgl.h"
 done
 
-# The percentage on medium cards: digits, "%", "-" and space only. After the
-# LVGL 9 steps below, set line_height = 33 and base_line = 7 (the full ASCII
-# range's at this size) so it lines up like the other sizes.
-lv_font_conv --font assets/StyreneB-Regular.otf -r 0x20,0x25,0x2D,0x30-0x39 \
+# The percentage on medium cards: digits, "%", "-", "s" (the firmware-update
+# countdown, "24 s") and space only. After the LVGL 9 steps below, set
+# line_height = 33 and base_line = 7 (the full ASCII range's at this size) so
+# it lines up like the other sizes.
+lv_font_conv --font assets/StyreneB-Regular.otf -r 0x20,0x25,0x2D,0x30-0x39,0x73 \
   --size 32 --format lvgl --bpp 4 --no-compress \
   -o firmware/src/font_styrene_32.c --lv-include "lvgl.h"
 

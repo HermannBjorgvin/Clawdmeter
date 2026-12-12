@@ -1,6 +1,7 @@
 #include <Arduino.h>
 #include "idle.h"
 #include "idle_cfg.h"
+#include "ota_ui.h"
 #include "hal/display_hal.h"
 #include "hal/power_hal.h"
 
@@ -112,6 +113,7 @@ void idle_tick(void) {
         idle_in_quiet_hours(),
         computer_linked,
         now - computer_gone_since_ms,
+        ota_ui_visible(),
     };
     const bool want_dark = display_sleep_wanted(&in);
 

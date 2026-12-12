@@ -7,7 +7,7 @@ LV_FONT_DECLARE(font_tiempos_56);
 LV_FONT_DECLARE(font_tiempos_44);   // the clock's glyphs only: digits, ':', space, "AM", "PM", "Usage"
 LV_FONT_DECLARE(font_tiempos_34);
 LV_FONT_DECLARE(font_styrene_48);
-LV_FONT_DECLARE(font_styrene_32);   // digits, "%", "-" and space only: the percentage
+LV_FONT_DECLARE(font_styrene_32);   // digits, "%", "-", "s" and space only: the percentage (ota_ui's "24 s")
 LV_FONT_DECLARE(font_styrene_28);
 LV_FONT_DECLARE(font_styrene_24);
 LV_FONT_DECLARE(font_styrene_20);
@@ -175,7 +175,7 @@ static const Design COMPACT = {
     .pair_y = { 40, 120, 160, 230 },
 };
 // 320x480 (LCD-3.5-C): too narrow for the large rows, tall enough not to
-// need the small type. Numbers in Styrene 32 (digits only), pills and reset
+// need the small type. Numbers in Styrene 32 (digits, "%" and "s"), pills and reset
 // line in Styrene 18, between the small and large designs.
 static const Design MEDIUM = {
     .chrome = &CHROME_MEDIUM, .top = 96, .margin = 8, .card_h = 110, .gap = 12,

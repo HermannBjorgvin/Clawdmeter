@@ -46,6 +46,26 @@ pins and hardware gotchas, which loads when you work in that folder.
   `ui.cpp` (white bars, "Codex" pill); the Resets card is all in
   `draw_resets_card()`, its grid sized by `layout.cpp` `fit_resets()`. `signals` treats its numbers as a replay, so Clawd
   never reacts to them.
+- **Updates over Bluetooth**: `ota_proto.cpp` holds the frames, the receive
+  window and ring (pure, native `test_ota`); `ota.cpp` asks on the board
+  first (CONFIRMING, decided by the pure `OtaGate` in `ota_proto`: a tap via
+  `ota_ui_take_tap`, or a double press through `ota_button_press()` in
+  `main.cpp`'s button handling, which takes every press while the question
+  is up),
+  then does the flash work on
+  the loop task (the BLE callback only fills the ring and asks for resends)
+  and overrides `verifyRollbackLater`, so a new image stays pending until the
+  owner's computer reconnects and a payload parses (`ota_on_payload`, or a
+  minute passes); `ota_ui.cpp` is the progress screen on
+  `lv_layer_top` (serial `ota_ui <pct>|confirm|off` shows it, `ota_allow`
+  allows a waiting update; in the sim too, which
+  stubs `ota.h` in `boards/sim/ota_sim.cpp`). While the screen is up it
+  takes every tap and button press (the director, both re-pair holds and
+  the button actions skip them), stays
+  in front of the screensaver face (`ota_ui_tick`) and keeps the panel lit
+  through display sleep. `BoardCaps::rgb_panel` boards report no update slot
+  (USB only) until one has been tested. Protocol: `docs/protocol.md`.
+  A change to the GATT table bumps `GATT_REVISION` in `ble.cpp`.
 - **Sound**: `ding.cpp` synthesizes the one sound (a C#5 ding, mirrored by
   the desktop's `chime.rs`); `chime.cpp` streams it through the ES8311, or
   straight to a plain I2S amp on a board with no codec (`es8311_addr` 0, the
@@ -112,4 +132,6 @@ once from one script; the sim's controller mode behind it is
     `Arduino_RGB_Display` DMA-scans PSRAM, so pass
     `bounce_buffer_size_px = LCD_WIDTH * 10`, and never call
     `getFrameBuffer()` after `gfx->begin()` (it builds a second panel and
-    crashes).
+    crashes). Set `rgb_panel` in its `caps.cpp`: the bounce-buffer refills
+    stop while flash is written, so such boards take updates over USB only
+    until a Bluetooth update has been tested on one.

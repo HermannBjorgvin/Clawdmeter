@@ -28,6 +28,7 @@ Port progress:
 - [ ] firmware/src/boards/<env>/CLAUDE.md with pins and hardware gotchas
 - [ ] Row for the board in the root CLAUDE.md "Boards" table
 - [ ] caps.cpp: round_panel = true if the glass is round; no layout code anywhere
+- [ ] caps.cpp: rgb_panel = true for an RGB parallel panel (Bluetooth updates stay off until tested on it)
 - [ ] Panel size in PANELS (firmware/test/test_layout) if it's a new shape
 - [ ] pio run -d firmware -e <env> builds; pio test -d firmware -e native passes
 - [ ] desktop/crates/clawdmeter-app/assets/boards/<env>.svg (original art)

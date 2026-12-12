@@ -13,6 +13,7 @@ static BoardCaps caps = {
     .minimal_ui   = false,   // full animated UI; true for e-ink / slow panels
     .has_pwr_button = false,  // KEY/PWR is a hardware reset
     .has_touch = true,
+    .rgb_panel = true,       // USB updates only for now (board_caps.h)
 };
 
 // Battery telemetry exists only on the CH32V003 revision (its ADC); the older

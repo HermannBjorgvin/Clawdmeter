@@ -1,10 +1,10 @@
 /*******************************************************************************
  * Size: 32 px
  * Bpp: 4
- * Opts: --font assets/StyreneB-Regular.otf -r 0x20,0x25,0x2D,0x30-0x39 --size 32 --format lvgl --bpp 4 --no-compress -o firmware/src/font_styrene_32.c --lv-include lvgl.h
- * Digits, "%", "-" and space only (the usage percentage); line_height and
- * base_line set to the full ASCII range's (33 / 7), so it lines up like the
- * other sizes.
+ * Opts: --font assets/StyreneB-Regular.otf -r 0x20,0x25,0x2D,0x30-0x39,0x73 --size 32 --format lvgl --bpp 4 --no-compress -o firmware/src/font_styrene_32.c --lv-include lvgl.h
+ * Digits, "%", "-", "s" and space only (the usage percentage, and the
+ * firmware-update countdown's "24 s"); line_height and base_line set to the
+ * full ASCII range's (33 / 7), so it lines up like the other sizes.
  ******************************************************************************/
 
 #include "lvgl.h"
@@ -317,7 +317,24 @@ static LV_ATTRIBUTE_LARGE_CONST const uint8_t glyph_bitmap[] = {
     0x0, 0x0, 0x0, 0x0, 0x1e, 0xff, 0xa0, 0x0,
     0x0, 0x0, 0x0, 0x0, 0xc, 0xff, 0xc0, 0x0,
     0x0, 0x0, 0x0, 0x0, 0xa, 0xff, 0xe1, 0x0,
-    0x0, 0x0, 0x0
+    0x0, 0x0, 0x0,
+
+    /* U+0073 "s" */
+    0x0, 0x1, 0x8c, 0xef, 0xeb, 0x71, 0x0, 0x0,
+    0x6, 0xff, 0xff, 0xff, 0xff, 0xf5, 0x0, 0x4,
+    0xff, 0xfc, 0x88, 0xae, 0xff, 0xf3, 0x0, 0xaf,
+    0xf5, 0x0, 0x0, 0x7, 0xff, 0xd0, 0xd, 0xff,
+    0x0, 0x0, 0x0, 0x1, 0x11, 0x0, 0xaf, 0xf7,
+    0x0, 0x0, 0x0, 0x0, 0x0, 0x5, 0xff, 0xfd,
+    0xa7, 0x63, 0x0, 0x0, 0x0, 0x7, 0xff, 0xff,
+    0xff, 0xff, 0xb2, 0x0, 0x0, 0x2, 0x9c, 0xff,
+    0xff, 0xff, 0xf5, 0x0, 0x0, 0x0, 0x0, 0x13,
+    0x6b, 0xff, 0xe0, 0x0, 0x0, 0x0, 0x0, 0x0,
+    0xc, 0xff, 0x32, 0x88, 0x70, 0x0, 0x0, 0x0,
+    0x9f, 0xf5, 0xe, 0xff, 0xa1, 0x0, 0x0, 0x1e,
+    0xff, 0x20, 0x3f, 0xff, 0xfc, 0xa9, 0xbf, 0xff,
+    0xb0, 0x0, 0x3d, 0xff, 0xff, 0xff, 0xff, 0xc1,
+    0x0, 0x0, 0x5, 0xad, 0xff, 0xdb, 0x50, 0x0
 };
 
 
@@ -339,7 +356,8 @@ static const lv_font_fmt_txt_glyph_dsc_t glyph_dsc[] = {
     {.bitmap_index = 1415, .adv_w = 335, .box_w = 17, .box_h = 22, .ofs_x = 2, .ofs_y = 0},
     {.bitmap_index = 1602, .adv_w = 316, .box_w = 17, .box_h = 22, .ofs_x = 2, .ofs_y = 0},
     {.bitmap_index = 1789, .adv_w = 343, .box_w = 17, .box_h = 22, .ofs_x = 2, .ofs_y = 0},
-    {.bitmap_index = 1976, .adv_w = 335, .box_w = 17, .box_h = 22, .ofs_x = 2, .ofs_y = 0}
+    {.bitmap_index = 1976, .adv_w = 335, .box_w = 17, .box_h = 22, .ofs_x = 2, .ofs_y = 0},
+    {.bitmap_index = 2163, .adv_w = 276, .box_w = 15, .box_h = 16, .ofs_x = 1, .ofs_y = 0}
 };
 
 /*---------------------
@@ -347,19 +365,16 @@ static const lv_font_fmt_txt_glyph_dsc_t glyph_dsc[] = {
  *--------------------*/
 
 static const uint16_t unicode_list_0[] = {
-    0x0, 0x5, 0xd
+    0x0, 0x5, 0xd, 0x10, 0x11, 0x12, 0x13, 0x14,
+    0x15, 0x16, 0x17, 0x18, 0x19, 0x53
 };
 
 /*Collect the unicode lists and glyph_id offsets*/
 static const lv_font_fmt_txt_cmap_t cmaps[] =
 {
     {
-        .range_start = 32, .range_length = 14, .glyph_id_start = 1,
-        .unicode_list = unicode_list_0, .glyph_id_ofs_list = NULL, .list_length = 3, .type = LV_FONT_FMT_TXT_CMAP_SPARSE_TINY
-    },
-    {
-        .range_start = 48, .range_length = 10, .glyph_id_start = 4,
-        .unicode_list = NULL, .glyph_id_ofs_list = NULL, .list_length = 0, .type = LV_FONT_FMT_TXT_CMAP_FORMAT0_TINY
+        .range_start = 32, .range_length = 84, .glyph_id_start = 1,
+        .unicode_list = unicode_list_0, .glyph_id_ofs_list = NULL, .list_length = 14, .type = LV_FONT_FMT_TXT_CMAP_SPARSE_TINY
     }
 };
 
@@ -440,7 +455,7 @@ static const lv_font_fmt_txt_dsc_t font_dsc = {
     .cmaps = cmaps,
     .kern_dsc = &kern_pairs,
     .kern_scale = 16,
-    .cmap_num = 2,
+    .cmap_num = 1,
     .bpp = 4,
     .kern_classes = 0,
     .bitmap_format = 0,

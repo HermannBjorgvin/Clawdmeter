@@ -13,6 +13,7 @@ static const BoardCaps caps = {
     .minimal_ui   = false,   // full animated UI
     .has_pwr_button = true,  // GPIO38 user button, PWR role (power.cpp)
     .has_touch = true,
+    .rgb_panel = true,       // USB updates only for now (board_caps.h)
 };
 
 const BoardCaps& board_caps(void) { return caps; }
