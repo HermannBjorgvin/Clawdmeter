@@ -1361,7 +1361,11 @@ impl SettingsView {
         let listening = self.recording == Some(b);
         let (glyph, label, hint) = match listening {
             true => ("keyboard", "Press keys…".to_owned(), "Recording a shortcut"),
-            false => (action_icon(action), action.label(LabelStyle::current()), action_hint(b, action)),
+            false => (
+                action_icon(action),
+                action.label(LabelStyle::current()),
+                action_hint(b, action, self.settings.accounts().nth(1).is_some()),
+            ),
         };
         let label_color = match (listening, action) {
             (true, _) => t.focus,
@@ -1451,8 +1455,14 @@ impl SettingsView {
         for (i, m) in MediaKey::ALL.into_iter().enumerate() {
             media = media.child(choice(format!("{id}-media-{i}"), ButtonAction::Media(m), m.label().into()));
         }
+        // With one account there's no other to show: offered once a second
+        // is listed, or while it's what the button does.
+        let next_account = self.settings.accounts().nth(1).is_some() || action == ButtonAction::NextAccount;
         let other = chips()
             .child(choice(format!("{id}-brightness"), ButtonAction::Brightness, "Brightness".into()))
+            .when(next_account, |d| {
+                d.child(choice(format!("{id}-next-account"), ButtonAction::NextAccount, "Next account".into()))
+            })
             .child(choice(format!("{id}-nothing"), ButtonAction::None, "Nothing".into()));
         div()
             .w_full()
@@ -2382,6 +2392,7 @@ fn action_icon(a: ButtonAction) -> &'static str {
         ButtonAction::Enter => "corner-down-left",
         ButtonAction::ShiftTab | ButtonAction::Escape | ButtonAction::Chord(_) => "keyboard",
         ButtonAction::Brightness => "sun",
+        ButtonAction::NextAccount => "users",
         ButtonAction::Media(MediaKey::PlayPause) => "play",
         ButtonAction::Media(MediaKey::Previous) => "skip-back",
         ButtonAction::Media(MediaKey::Next) => "skip-forward",
@@ -2391,14 +2402,17 @@ fn action_icon(a: ButtonAction) -> &'static str {
     }
 }
 
-/// The line under a keycap's action.
-fn action_hint(b: Button, a: ButtonAction) -> &'static str {
+/// The line under a keycap's action. `several`: two or more accounts are
+/// listed, so Next account has another to show.
+fn action_hint(b: Button, a: ButtonAction, several: bool) -> &'static str {
     match a {
         ButtonAction::None => "Unassigned",
         ButtonAction::Space if b.can_hold() => "Push to talk",
         ButtonAction::ShiftTab => "Claude Code mode",
         ButtonAction::Space | ButtonAction::Tab | ButtonAction::Enter | ButtonAction::Escape => "Key",
         ButtonAction::Brightness => "Cycles the brightness",
+        ButtonAction::NextAccount if several => "Shows the next account",
+        ButtonAction::NextAccount => "Needs two accounts",
         ButtonAction::Media(_) => "Media key",
         ButtonAction::Chord(c) if c.hold && b.can_hold() => "Shortcut, held",
         ButtonAction::Chord(_) => "Shortcut",
@@ -2799,6 +2813,33 @@ mod tests {
         let b = cx.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} isn't on screen"));
         cx.simulate_click(b.center(), Modifiers::none());
         cx.run_until_parked();
+    }
+
+    // "Next account" needs another account to show: it's offered with two
+    // or more (a Codex home counts), or while it's what the button does.
+    #[gpui::test]
+    fn next_account_is_offered_with_two_accounts(cx: &mut TestAppContext) {
+        let paths = home("next");
+        let root = std::env::temp_dir().join(format!("cm-settings-next-{}", std::process::id()));
+        let (one, two) = (root.join("acct"), root.join("work"));
+        std::fs::create_dir_all(&two).unwrap();
+        let single = format!("config_dirs = {}\ncodex_dirs =\n", one.display());
+        let both = format!("config_dirs = {}, {}\ncodex_dirs =\n", one.display(), two.display());
+        let left = format!("{single}button_pwr = next-account\n");
+        for (config, offered) in [(single, false), (left, true), (both, true)] {
+            std::fs::write(&paths.config_file, &config).unwrap();
+            let p = paths.clone();
+            let (_, cx) = cx.add_window_view(move |_, cx| SettingsView::with_usb(p, Page::Device, false, cx));
+            cx.simulate_resize(gpui::size(px(2400.), px(1600.)));
+            click(cx, "button-pwr");
+            assert_eq!(cx.debug_bounds("button-pwr-next-account").is_some(), offered, "{config}");
+            if offered {
+                click(cx, "button-pwr-next-account");
+                assert!(std::fs::read_to_string(&paths.config_file).unwrap().contains("button_pwr = next-account"));
+            }
+        }
+        assert_eq!(action_hint(Button::Pwr, ButtonAction::NextAccount, true), "Shows the next account");
+        assert_eq!(action_hint(Button::Pwr, ButtonAction::NextAccount, false), "Needs two accounts");
     }
 
     #[gpui::test]

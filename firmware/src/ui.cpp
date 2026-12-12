@@ -16,6 +16,7 @@
 #include "ui_text.h"
 #include "pace.h"
 #include "fable.h"
+#include "account_line.h"
 
 // Where everything goes, from the panel's shape (layout.h). Computed once in
 // ui_init() and treated as const for the rest of the program; a new panel
@@ -132,6 +133,7 @@ static const uint32_t DATA_FRESH_MS = 90000;  // usage counts as "live" within t
 static lv_image_dsc_t logo_dsc;
 static bool     s_ble_connected = false;   // cached BLE connection state
 static uint32_t connected_at_ms = 0;       // when we last entered CONNECTED ("Connected" dwell)
+static const uint32_t CONNECTED_SHOW_MS = 5000;   // how long "Connected" holds the status line
 
 // Animation state
 static uint32_t anim_last_ms = 0;
@@ -141,6 +143,18 @@ static uint8_t anim_msg_idx = 0;    // counts verb changes (the stale line alter
 static uint8_t anim_verb_idx = 0;   // the verb shown: the next one that fits the line
 static uint32_t anim_msg_start = 0;
 static const char* frozen_shown = nullptr;   // spinner held still: the word on screen
+// The account on the device (`an`, `al`; ui_set_account), named on the
+// status line for a moment after a switch and, as a reminder, in place of
+// every third verb (the rules: account_line.h). `account_text` is what
+// follows the glyph, fitted once per name; `account_rev` counts changes to
+// what the name line shows (a moment, another name), so it redraws where
+// the text pointer alone wouldn't change.
+static char     account_name[25] = "";
+static bool     account_auto = false;
+static char     account_text[40] = "";
+static AccountMoments account_moments = {};
+static uint32_t account_rev = 0;
+static uint32_t account_drawn_rev = 0;
 
 static const char* const spinner_frames[] = {
     "\xC2\xB7", "\xE2\x9C\xBB", "\xE2\x9C\xBD",
@@ -152,6 +166,44 @@ static const char* const spinner_frames[] = {
 static const uint16_t spinner_ms[SPINNER_COUNT] = {
     260, 130, 130, 130, 130, 260,
 };
+
+// The widest spinner frame: the account's name is fitted after it, so it
+// fits whichever frame it's drawn with.
+static const char* widest_spinner(void) {
+    static const char* widest = nullptr;
+    if (!widest) {
+        widest = spinner_frames[0];
+        for (const char* f : spinner_frames)
+            if (layout_text_width(L.status_font, f) > layout_text_width(L.status_font, widest)) widest = f;
+    }
+    return widest;
+}
+
+static int32_t status_text_width(const char* text, void*) {
+    return layout_text_width(L.status_font, text);
+}
+
+void ui_set_account(const char* name, bool auto_mode, bool announce) {
+    if (!name) name = "";
+    if (strcmp(name, account_name) != 0 || auto_mode != account_auto) {
+        snprintf(account_name, sizeof(account_name), "%s", name);
+        account_auto = auto_mode;
+        account_fit(account_text, sizeof(account_text), account_name, account_auto, widest_spinner(),
+                    L.status_w, status_text_width, nullptr);
+        account_rev++;
+    }
+    if (announce && account_name[0]) {
+        account_moment_start(&account_moments, lv_tick_get());
+        account_rev++;
+    }
+}
+
+// The name could take the status line: there is one, and the board is
+// connected with live numbers. Never in minimal mode, whose status line
+// changes only with the state.
+static bool account_can_show(void) {
+    return account_name[0] && !minimal_mode() && s_ble_connected && view_state == 2;
+}
 
 static const char* const anim_messages[] = {
     "Accomplishing", "Elucidating", "Perusing",
@@ -1097,6 +1149,9 @@ void ui_tick_anim(void) {
     const bool still = minimal_mode();   // minimal: nothing moves but the numbers
 
     uint32_t now = lv_tick_get();
+    // A moment ends on time even while the line shows something else (an
+    // alert, minimal mode), so the clock wrapping round never revives it.
+    account_moment_on(&account_moments, now);
 
     // Title clock: once the daemon has sent wall-clock time, replace "Usage" with
     // the live time, advanced locally so it ticks every minute between payloads.
@@ -1142,6 +1197,15 @@ void ui_tick_anim(void) {
         anim_msg_idx = (anim_msg_idx + 1) % ANIM_MSG_COUNT;
         anim_verb_idx = fitting_verb((anim_verb_idx + 1) % ANIM_MSG_COUNT);
         anim_msg_start = now;
+        // A reminder of whose numbers these are, in a verb's place, at the
+        // pace the verbs already keep (liveliness). Only verbs the line
+        // shows count. The next verb waits for the moment to end, so the
+        // one picked now doesn't flash in for the rest of its slot.
+        const bool shows = account_can_show() && now - connected_at_ms >= CONNECTED_SHOW_MS;
+        if (account_verb_turn(&account_moments, now, shows)) {
+            account_rev++;
+            anim_msg_start = account_verb_start(now, tune.verb_ms);
+        }
     }
 
     if (tune.spinner) {
@@ -1157,27 +1221,37 @@ void ui_tick_anim(void) {
 
     // Status text by priority. Whimsical messages only when connected & settled.
     const char* text;
+    const bool named = account_can_show() && account_moment_on(&account_moments, now);
     if (!s_ble_connected) {
         text = "Waiting";              // advertising / waiting for a host connection
     } else if (view_state == 1) {      // stale — alternate so it reads as alive AND not live
         // A mono panel doesn't dim stale meters, so the word is the only cue: hold it.
         const char* stale = data_received ? "Stale" : "No data";
         text = (board_caps().mono_panel || (anim_msg_idx & 1)) ? stale : "Listening";
-    } else if (now - connected_at_ms < 5000) {
+    } else if (named) {
+        text = account_name;           // the account a switch just put on the device
+    } else if (now - connected_at_ms < CONNECTED_SHOW_MS) {
         text = "Connected";
     } else {
         text = anim_messages[anim_verb_idx];
     }
 
     if (!tune.spinner) {
-        if (text == frozen_shown) return;
+        if (text == frozen_shown && !(named && account_drawn_rev != account_rev)) return;
         frozen_shown = text;
     }
+    if (named) account_drawn_rev = account_rev;
 
-    // All states share the whimsical style: "<glyph> <Title-case word>…"
+    // All states share the whimsical style: "<glyph> <Title-case word>…";
+    // an account's name is shown as it is (account_line).
+    if (named) {
+        static char line[48];
+        snprintf(line, sizeof(line), "%s %s", spinner_frames[anim_spinner_idx], account_text);
+        lv_label_set_text(lbl_anim, line);
+        return;
+    }
     static char buf[80];
-    snprintf(buf, sizeof(buf), "%s %s\xE2\x80\xA6",
-             spinner_frames[anim_spinner_idx], text);
+    snprintf(buf, sizeof(buf), "%s %s\xE2\x80\xA6", spinner_frames[anim_spinner_idx], text);
     lv_label_set_text(lbl_anim, buf);
 }
 
