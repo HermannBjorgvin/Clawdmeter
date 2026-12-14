@@ -82,6 +82,7 @@ const ASSETS: &[(&str, &[u8])] = bundled![
         "waveshare_amoled_143",
         "waveshare_amoled_132",
         "waveshare_amoled_175c",
+        "waveshare_amoled_175",
         "esp32_2432s024c",
         "esp32_2432s024c_landscape",
         "esp32_2432s028r",
