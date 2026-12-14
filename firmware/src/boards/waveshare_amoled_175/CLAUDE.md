@@ -14,5 +14,8 @@ from `waveshare_amoled_175c`; see `firmware/CLAUDE.md` for shared rules.
 - BOOT is the primary button; AXP2101 PKEY is PWR. ES8311 BCLK 9, LRCK 45,
   DOUT 8, DIN 10, amplifier enable 46; the 1.75 and 1.75-B ship without a
   speaker (MX1.25 2-pin connector).
-- The QMI8658 (0x6B) is fitted but unused; orientation is fixed, as on the
-  1.75C (the CO5300 cannot rotate in hardware).
+- Auto-rotation from the QMI8658 (0x6B), in 90° steps: `imu.cpp` is the
+  2.16's with the Y-axis quadrants (USB up / down) swapped, as this board's
+  IMU Y axis is reversed (checked on a 1.75-B). The CO5300 cannot rotate in
+  hardware, so `display.cpp` rotates LVGL's strips on the CPU (the 2.16's
+  `rotate_strip`) and `touch.cpp` maps touches back through the inverse.
