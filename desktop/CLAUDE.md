@@ -61,12 +61,7 @@ is faked behind `FlashHardware`.
   would fare better; only then, and if a retry on the same connection fails
   too (bluetoothd may just have come back), is the manager replaced and the
   loss counted. An adapter reading off is relisted on Linux/Windows and
-  replaced only by a different one. The watcher reopens on either. A
-  finished BlueZ stream (the watcher's, a dropped link's notifications) is
-  dropped once its connection answers a listing and leaked once it is known
-  dead; while bluetoothd doesn't answer over a live bus it asks again every
-  5 s (`MessageStream::drop` unwraps a `RemoveMatch`, which panics on a dead
-  connection and aborts release builds; upstream fixes in #271). Each
+  replaced only by a different one. The watcher reopens on either. Each
   link's notification forwarder stops when its `DeviceLink` drops (each
   holds a match rule, capped at 512 per connection). Windows clears the
   adapter's peripherals before each attempt; macOS never does (its clear

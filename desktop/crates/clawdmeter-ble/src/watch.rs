@@ -105,9 +105,9 @@ async fn watch_once(bluetooth: &Bluetooth, tx: &mpsc::UnboundedSender<Wake>) {
     let mut replaced = bluetooth.replaced();
     // Watch only an adapter that is still current once subscribed; a lookup
     // that raced a replacement is repeated.
-    let (adapter, opened_on) = loop {
+    let adapter = loop {
         match bluetooth.adapter_at().await {
-            Ok((a, at)) if *replaced.borrow_and_update() == at => break (a, at),
+            Ok((a, at)) if *replaced.borrow_and_update() == at => break a,
             Ok(_) => continue,
             Err(e) => {
                 log::debug!("wakeup watcher: {e}");
@@ -155,7 +155,6 @@ async fn watch_once(bluetooth: &Bluetooth, tx: &mpsc::UnboundedSender<Wake>) {
             break;
         }
     }
-    bluetooth.release(events, opened_on.lost_connections).await;
 }
 
 #[cfg(test)]
