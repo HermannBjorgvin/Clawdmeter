@@ -52,6 +52,7 @@ DISPLAY_NAMES = {
     "waveshare_amoled_143": "Waveshare ESP32-S3 AMOLED 1.43\" (round)",
     "waveshare_amoled_132": "Waveshare ESP32-S3 AMOLED 1.32\" (round)",
     "waveshare_amoled_175c": "Waveshare ESP32-S3 AMOLED 1.75\" C (round)",
+    "waveshare_amoled_175": "Waveshare ESP32-S3 AMOLED 1.75\" (round)",
     "esp32_2432s024c": "ESP32-2432S024C CYD 2.4\" (portrait)",
     "esp32_2432s024c_landscape": "ESP32-2432S024C CYD 2.4\" (landscape)",
     "esp32_2432s028r": "ESP32-2432S028R CYD 2.8\" (portrait)",
