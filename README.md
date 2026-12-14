@@ -116,6 +116,7 @@ Stable.
 | <img src="desktop/crates/clawdmeter-app/assets/boards/waveshare_lcd_28c.svg" height="90" alt=""> | [Waveshare ESP32-S3-Touch-LCD-2.8C](https://www.waveshare.com/esp32-s3-touch-lcd-2.8c.htm?sku=29086&aff_id=149786) | 480×480 round ST7701S RGB panel, GT911 touch, battery gauge, alert beeps. BOOT is the only button; pair by touch hold. Buy the touch version - the plain 2.8C will not work. |
 | <img src="desktop/crates/clawdmeter-app/assets/boards/waveshare_lcd_4.svg" height="90" alt=""> | [Waveshare ESP32-S3-Touch-LCD-4](https://www.waveshare.com/esp32-s3-touch-lcd-4.htm?&aff_id=149786) | 480×480 IPS, 4 inches, one button. V4.0 boards (CH32V003 IO expander) add alert beeps; battery level and brightness steps need a build with `BOARD_HAS_BATTERY 1` and a cell fitted. With a cell, plugging or unplugging USB resets the board. |
 | <img src="desktop/crates/clawdmeter-app/assets/boards/waveshare_amoled_175c.svg" height="90" alt=""> | [Waveshare ESP32-S3-Touch-AMOLED-1.75C](https://www.waveshare.com/esp32-s3-touch-amoled-1.75c.htm?aff_id=149786) | 466×466 round AMOLED, BOOT and PWR buttons, speaker. |
+| <img src="desktop/crates/clawdmeter-app/assets/boards/waveshare_amoled_175.svg" height="90" alt=""> | [Waveshare ESP32-S3-Touch-AMOLED-1.75](https://www.waveshare.com/esp32-s3-touch-amoled-1.75.htm?aff_id=149786) | 466×466 round AMOLED (1.75, or 1.75-B in a case), BOOT and PWR buttons, auto-rotation. Ships without a speaker; alert sounds need one on its MX1.25 connector. |
 
 ## Docs
 
