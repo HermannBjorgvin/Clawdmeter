@@ -1059,6 +1059,7 @@ dependencies = [
  "clawdmeter-core",
  "espflash",
  "log",
+ "semver",
  "serde",
  "serde_json",
  "serialport",

@@ -51,6 +51,7 @@ fn main() {
 
 fn run(dist: PathBuf, env_name: &str, port: &str) -> Result<(), Box<dyn std::error::Error>> {
     let manifest = Manifest::parse(&fs::read_to_string(dist.join("manifest.json"))?)?;
+    release::check_firmware(release::installer_version(), &manifest.version)?;
     let board = manifest.board(env_name).ok_or_else(|| format!("{env_name} is not in the manifest"))?;
     let image = fs::read(dist.join(&board.file))?;
     release::verify(board, &image)?;

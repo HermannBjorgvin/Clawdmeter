@@ -2,7 +2,8 @@ name: Release
 
 # Push a tag like v1.9.0 to publish a GitHub Release with:
 #   <env>-<tag>.bin           one merged image per hardware env, flashed at 0x0
-#   manifest.json             {version, boards: [{env, chip, flash_size,
+#   manifest.json (legacy desktop), manifest-v<major>.json (v3 onwards)
+#                             {version, boards: [{env, chip, flash_size,
 #                             display_name, file, offset, size, sha256}]}
 #   webtools-<env>.json       ESP Web Tools manifest per board (browser flasher)
 #   clawdmeter-<tag>-*.tar.gz / .zip   desktop app: Linux binary, macOS
@@ -113,7 +114,8 @@ jobs:
         working-directory: desktop
         run: |
           rustup toolchain install
-          rustup target add ${TARGETS//,/ }
+          IFS=, read -ra rust_targets <<< "$TARGETS"
+          rustup target add "${rust_targets[@]}"
         env:
           TARGETS: ${{ matrix.targets }}
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
@@ -260,8 +262,15 @@ jobs:
             --dist dist --expect '${{ needs.envs.outputs.names }}'
           python3 tools/ci/make_webtools_manifest.py --dist dist
           rm -f dist/*-"$TAG".json   # per-env sidecars, folded into manifest.json
-          (cd dist && sha256sum -- * > SHA256SUMS)
           cat dist/manifest.json
+      - name: Package current and legacy firmware
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # Pin the last dedicated release. Set to "" to retire legacy downloads.
+          LEGACY_FIRMWARE_TAG: "v2.9.0"
+        run: |
+          python3 tools/ci/package_firmware.py --dist dist --version "$TAG" --legacy-tag "$LEGACY_FIRMWARE_TAG"
+          (cd dist && sha256sum -- * > SHA256SUMS)
       - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           files: dist/*

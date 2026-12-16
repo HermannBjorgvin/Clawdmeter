@@ -1125,14 +1125,16 @@ fn spawn_update_checker(paths: Paths, latest: Arc<Mutex<Option<String>>>, now_fl
             if forced || (enabled && check.due(unix_now())) {
                 let repo =
                     settings.map(|s| s.release_repo).unwrap_or_else(|| clawdmeter_flash::DEFAULT_RELEASE_REPO.into());
-                let result = clawdmeter_flash::release::release_for_app(&repo, crate::version());
+                use clawdmeter_flash::release::{self, ReleaseError};
+                let result = release::release_for_app(&repo, release::installer_version());
                 match &result {
-                    Ok(r) => {
-                        log::info!("latest firmware release: {}", r.manifest.version);
+                    Ok(release::Release { tag, .. }) | Err(ReleaseError::NewerAppRequired(tag)) => {
+                        // Keep the desktop update available even if this app cannot install the firmware.
+                        log::info!("latest release: {tag}");
                         let _ = std::fs::create_dir_all(&paths.cache_dir);
-                        let _ = std::fs::write(ipc::latest_release_file(&paths), &r.manifest.version);
+                        let _ = std::fs::write(ipc::latest_release_file(&paths), tag);
                         if let Ok(mut l) = latest.lock() {
-                            *l = Some(r.manifest.version.clone());
+                            *l = Some(tag.clone());
                         }
                     }
                     Err(e) if e.is_transient() => {
@@ -1530,24 +1532,24 @@ mod tests {
     fn the_update_offer_puts_the_app_first() {
         let settings = Settings::from_config(&Default::default(), &Paths::under(std::path::Path::new("/home/u")), None);
         let both_behind = StatusSnapshot {
-            latest_firmware: Some("1.9.0".into()),
-            device_firmware: Some("1.8.0".into()),
+            latest_firmware: Some("2.9.0".into()),
+            device_firmware: Some("2.8.0".into()),
             ..Default::default()
         };
-        let app = Some(Update::App("v1.9.0".into()));
-        let firmware = Some(Update::Firmware("v1.9.0".into()));
-        assert_eq!(update_offer(&both_behind, &settings, true, "1.8.0"), app, "the app first");
-        assert_eq!(update_offer(&both_behind, &settings, true, "1.9.0"), firmware, "then the board");
-        assert_eq!(update_offer(&both_behind, &settings, false, "1.8.0"), firmware, "dev builds get no app offer");
-        let skipped = Settings { skipped_update: Some("1.9.0".into()), ..settings.clone() };
-        assert_eq!(update_offer(&both_behind, &skipped, true, "1.8.0"), None, "the firmware waits for the app");
+        let app = Some(Update::App("v2.9.0".into()));
+        let firmware = Some(Update::Firmware("v2.9.0".into()));
+        assert_eq!(update_offer(&both_behind, &settings, true, "2.8.0"), app, "the app first");
+        assert_eq!(update_offer(&both_behind, &settings, true, "2.9.0"), firmware, "then the board");
+        assert_eq!(update_offer(&both_behind, &settings, false, "2.8.0"), firmware, "dev builds get no app offer");
+        let skipped = Settings { skipped_update: Some("2.9.0".into()), ..settings.clone() };
+        assert_eq!(update_offer(&both_behind, &skipped, true, "2.8.0"), None, "the firmware waits for the app");
         let no_checks = Settings { update_check: false, ..settings.clone() };
-        assert_eq!(update_offer(&both_behind, &no_checks, true, "1.8.0"), None);
-        assert_eq!(update_offer(&both_behind, &no_checks, true, "1.9.0"), firmware, "as the Overview's nudge does");
-        let board_current = StatusSnapshot { device_firmware: Some("1.9.0".into()), ..both_behind.clone() };
-        assert_eq!(update_offer(&board_current, &settings, true, "1.8.0"), app, "the board flashed elsewhere");
-        assert_eq!(update_offer(&board_current, &settings, true, "1.9.0"), None);
-        assert_eq!(Update::App("v1.9.0".into()).label(), "Update Clawdmeter to v1.9.0");
-        assert_eq!(Update::Firmware("v1.9.0".into()).label(), "Update firmware to v1.9.0");
+        assert_eq!(update_offer(&both_behind, &no_checks, true, "2.8.0"), None);
+        assert_eq!(update_offer(&both_behind, &no_checks, true, "2.9.0"), firmware, "as the Overview's nudge does");
+        let board_current = StatusSnapshot { device_firmware: Some("2.9.0".into()), ..both_behind.clone() };
+        assert_eq!(update_offer(&board_current, &settings, true, "2.8.0"), app, "the board flashed elsewhere");
+        assert_eq!(update_offer(&board_current, &settings, true, "2.9.0"), None);
+        assert_eq!(Update::App("v2.9.0".into()).label(), "Update Clawdmeter to v2.9.0");
+        assert_eq!(Update::Firmware("v2.9.0".into()).label(), "Update firmware to v2.9.0");
     }
 }

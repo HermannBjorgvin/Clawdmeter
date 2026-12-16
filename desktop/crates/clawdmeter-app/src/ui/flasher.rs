@@ -82,7 +82,7 @@ impl Source {
 }
 
 /// Read a local release folder's manifest.json.
-fn load_local(path: &std::path::Path) -> Result<Source, (String, bool)> {
+fn load_local(path: &std::path::Path, app_version: &str) -> Result<Source, (String, bool)> {
     std::fs::read_to_string(path)
         .map_err(|e| format!("Couldn't open {}. {}", path.display(), crate::errors::io_message(&e)))
         .and_then(|s| {
@@ -90,6 +90,10 @@ fn load_local(path: &std::path::Path) -> Result<Source, (String, bool)> {
                 log::warn!("{}: {e}", path.display());
                 "This file isn't a valid Clawdmeter release manifest.".to_string()
             })
+        })
+        .and_then(|manifest| {
+            release::check_firmware(app_version, &manifest.version).map_err(|e| e.to_string())?;
+            Ok(manifest)
         })
         .map(|manifest| Source::Local { dir: path.parent().map(PathBuf::from).unwrap_or_default(), manifest })
         .map_err(|m| (m, false))
@@ -334,7 +338,7 @@ impl FlasherView {
             show_all: false,
         };
         if let Some(m) = manifest {
-            v.source = Some(load_local(&m));
+            v.source = Some(load_local(&m, release::installer_version()));
             v.requested = true;
         }
         v
@@ -441,7 +445,7 @@ impl FlasherView {
         run_blocking(
             cx,
             move || {
-                release::release_for_app(&repo, crate::version()).map_err(|e| {
+                release::release_for_app(&repo, release::installer_version()).map_err(|e| {
                     log::warn!("release check for {repo}: {e} ({})", e.detail().unwrap_or_default());
                     let custom = repo != clawdmeter_flash::DEFAULT_RELEASE_REPO;
                     let none_yet = matches!(e, release::ReleaseError::NoRelease);
@@ -476,7 +480,7 @@ impl FlasherView {
             if let Ok(Ok(Some(mut paths))) = rx.await {
                 let Some(path) = paths.pop() else { return };
                 let _ = this.update(cx, |v, cx| {
-                    v.source = Some(load_local(&path));
+                    v.source = Some(load_local(&path, release::installer_version()));
                     v.error = None;
                     if v.port.is_some() {
                         v.step = Step::Identify;
@@ -1693,12 +1697,12 @@ pub(crate) mod tests {
         let rel = root.join("release");
         std::fs::create_dir_all(&rel).unwrap();
         let image = vec![0xA5u8; 4096];
-        std::fs::write(rel.join("waveshare_amoled_18-v1.9.0.bin"), &image).unwrap();
+        std::fs::write(rel.join("waveshare_amoled_18-v2.9.0.bin"), &image).unwrap();
         let sha = release::sha256_hex(&image);
         let manifest = format!(
-            r#"{{"version":"1.9.0","boards":[
-              {{"env":"waveshare_amoled_216","chip":"esp32s3","flash_size":"8MB","display_name":"2.16","file":"waveshare_amoled_216-v1.9.0.bin","sha256":"00"}},
-              {{"env":"waveshare_amoled_18","chip":"esp32s3","flash_size":"16MB","display_name":"1.8","file":"waveshare_amoled_18-v1.9.0.bin","sha256":"{sha}"}},
+            r#"{{"version":"2.9.0","boards":[
+              {{"env":"waveshare_amoled_216","chip":"esp32s3","flash_size":"8MB","display_name":"2.16","file":"waveshare_amoled_216-v2.9.0.bin","sha256":"00"}},
+              {{"env":"waveshare_amoled_18","chip":"esp32s3","flash_size":"16MB","display_name":"1.8","file":"waveshare_amoled_18-v2.9.0.bin","sha256":"{sha}"}},
               {{"env":"waveshare_amoled_216_c6","chip":"esp32c6","flash_size":"16MB","display_name":"C6","file":"c6.bin","sha256":"00"}}]}}"#
         );
         std::fs::write(rel.join("manifest.json"), manifest).unwrap();
@@ -1710,6 +1714,15 @@ pub(crate) mod tests {
         let b = cx.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} isn't on screen"));
         cx.simulate_click(b.center(), Modifiers::none());
         cx.run_until_parked();
+    }
+
+    #[test]
+    fn local_release_cannot_bypass_the_version_check() {
+        let (path, _) = release_dir("incompatible");
+        std::fs::write(&path, r#"{"version":"v3.0.0","boards":[]}"#).unwrap();
+        assert!(matches!(load_local(&path, "2.9.0"), Err((msg, false)) if msg.contains("Update Clawdmeter first")));
+        std::fs::write(&path, r#"{"version":"2.bad.0","boards":[]}"#).unwrap();
+        assert!(load_local(&path, "2.9.0").is_err());
     }
 
     #[gpui::test]
@@ -1756,7 +1769,7 @@ pub(crate) mod tests {
             Some(("/dev/fake0".to_string(), 4096, "waveshare_amoled_18".to_string()))
         );
         let rec = ipc::load_firmware_record(&paths).unwrap();
-        assert_eq!((rec.env.as_str(), rec.ver.as_str()), ("waveshare_amoled_18", "1.9.0"));
+        assert_eq!((rec.env.as_str(), rec.ver.as_str()), ("waveshare_amoled_18", "2.9.0"));
         let _ = std::fs::remove_dir_all(&paths.home);
     }
 
@@ -1779,7 +1792,7 @@ pub(crate) mod tests {
             link: "connected".into(),
             device_name: Some("Clawdmeter".into()),
             device_env: Some("waveshare_amoled_18".into()),
-            device_ver: Some("v1.8.0".into()),
+            device_ver: Some("v2.9.0".into()),
             device_ota: Some(true),
             firmware_update: update,
             ..Default::default()
@@ -1788,13 +1801,13 @@ pub(crate) mod tests {
     }
 
     #[gpui::test]
-    fn updates_a_connected_board_over_bluetooth(cx: &mut TestAppContext) {
+    fn v3_desktop_updates_a_v2_9_board_over_bluetooth(cx: &mut TestAppContext) {
         let (manifest, paths) = release_dir("bluetooth");
         let app: Vec<u8> = std::iter::once(0xE9).chain((0..5000u32).map(|i| i as u8)).collect();
         let merged = merged_image(&app);
         let rel = manifest.parent().unwrap();
-        std::fs::write(rel.join("waveshare_amoled_18-v1.9.0.bin"), &merged).unwrap();
-        let text = std::fs::read_to_string(&manifest).unwrap();
+        std::fs::write(rel.join("waveshare_amoled_18-v3.0.0.bin"), &merged).unwrap();
+        let text = std::fs::read_to_string(&manifest).unwrap().replace("2.9.0", "3.0.0");
         let old_sha = release::sha256_hex(&vec![0xA5u8; 4096]);
         std::fs::write(&manifest, text.replace(&old_sha, &release::sha256_hex(&merged))).unwrap();
         write_live(&paths, None);
@@ -1823,11 +1836,18 @@ pub(crate) mod tests {
         }
         let p = paths.clone();
         let (view, cx) = cx.add_window_view(move |_, cx| {
-            let mut v = FlasherView::with_hardware(p, Some(manifest.clone()), Arc::new(NoUsb), cx);
+            let mut v = FlasherView::with_hardware(p, None, Arc::new(NoUsb), cx);
+            v.source = Some(load_local(&manifest, "3.0.0"));
+            v.requested = true;
             v.set_active(true, cx);
             v
         });
         cx.executor().advance_clock(REFRESH * 2);
+        view.read_with(cx, |v, _| {
+            let (_, installed) = v.bluetooth_board().unwrap();
+            assert_eq!(installed, "v2.9.0");
+            assert_eq!(release_offer("v3.0.0", &installed), Offer::Update);
+        });
         click(cx, "bluetooth-update");
         view.read_with(cx, |v, _| {
             assert!(v.step == Step::Firmware);
@@ -1844,7 +1864,7 @@ pub(crate) mod tests {
         let req = ipc::load_firmware_request(&paths).expect("request left for the tray");
         assert_eq!(std::fs::read(&req.image).unwrap(), app, "the app image, not the merged one");
         assert_eq!(req.sha256, release::sha256_hex(&app));
-        assert_eq!((req.env.as_str(), req.version.as_str()), ("waveshare_amoled_18", "v1.9.0"));
+        assert_eq!((req.env.as_str(), req.version.as_str()), ("waveshare_amoled_18", "v3.0.0"));
         assert_eq!(ipc::take_commands(&paths), vec![AppCommand::FirmwareUpdate]);
         view.read_with(cx, |v, _| assert!(v.step == Step::Flash && v.flashing()));
 
@@ -1852,7 +1872,7 @@ pub(crate) mod tests {
         let snap = |id: u64, state: &str, done: u32| ipc::UpdateSnapshot {
             id,
             state: state.into(),
-            version: "v1.9.0".into(),
+            version: "v3.0.0".into(),
             done,
             total: 100,
             error: None,
@@ -1889,7 +1909,7 @@ pub(crate) mod tests {
         let running = |state: &str, done: u32| ipc::UpdateSnapshot {
             id: 77,
             state: state.into(),
-            version: "v1.9.0".into(),
+            version: "v2.9.0".into(),
             done,
             total: 100,
             error: None,
@@ -1923,7 +1943,7 @@ pub(crate) mod tests {
         let app = vec![0xE9u8, 1, 2, 3];
         let merged = merged_image(&app);
         let rel = manifest.parent().unwrap();
-        std::fs::write(rel.join("waveshare_amoled_18-v1.9.0.bin"), &merged).unwrap();
+        std::fs::write(rel.join("waveshare_amoled_18-v2.9.0.bin"), &merged).unwrap();
         let text = std::fs::read_to_string(&manifest).unwrap();
         let old_sha = release::sha256_hex(&vec![0xA5u8; 4096]);
         std::fs::write(&manifest, text.replace(&old_sha, &release::sha256_hex(&merged))).unwrap();
@@ -1945,7 +1965,7 @@ pub(crate) mod tests {
             Some(ipc::UpdateSnapshot {
                 id: req.id,
                 state: "failed".into(),
-                version: "v1.9.0".into(),
+                version: "v2.9.0".into(),
                 error: Some("The firmware arrived damaged (checksum mismatch).".into()),
                 ..Default::default()
             }),
@@ -1973,7 +1993,7 @@ pub(crate) mod tests {
         click(cx, "board-1");
         click(cx, "continue");
         view.read_with(cx, |v, _| match &v.image {
-            Some(Err(e)) => assert_eq!(e, "Place waveshare_amoled_216-v1.9.0.bin in the same folder as manifest.json."),
+            Some(Err(e)) => assert_eq!(e, "Place waveshare_amoled_216-v2.9.0.bin in the same folder as manifest.json."),
             other => {
                 panic!("expected a missing-file error, got {:?}", other.as_ref().map(|r| r.as_ref().map(Vec::len)))
             }

@@ -217,6 +217,9 @@ struct UpdateRun {
 
 /// Check a request against the link and start sending it.
 fn start_update(link: Option<&DeviceLink>, req: &FirmwareRequest) -> Result<UpdateRun, String> {
+    use clawdmeter_flash::release;
+    // The tray and window are separate processes and can span an app upgrade.
+    release::check_firmware(release::installer_version(), &req.version).map_err(|e| e.to_string())?;
     let link = link.ok_or("The board isn't connected over Bluetooth.")?;
     let updater = link.updater().ok_or(match link.info() {
         Some(i) if i.ota_slot > 0 => {
@@ -1056,12 +1059,14 @@ mod tests {
         let req = FirmwareRequest {
             image: "/nonexistent".into(),
             env: "waveshare_amoled_216".into(),
-            version: "v1.10.0".into(),
+            version: "v2.10.0".into(),
             sha256: String::new(),
             id: 1,
         };
         let err = start_update(None, &req).err().unwrap();
         assert_eq!(err, "The board isn't connected over Bluetooth.");
+        let future = FirmwareRequest { version: "v3.0.0".into(), ..req };
+        assert!(start_update(None, &future).err().unwrap().contains("Update Clawdmeter first"));
     }
 
     // The board's "Next account" button: each press saves the next choice,
