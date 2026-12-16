@@ -98,6 +98,9 @@ def main() -> int:
     manifest = json.loads((args.manifest or args.dist / "manifest.json").read_text())
     base = args.base_url.rstrip("/") + "/" if args.base_url else ""
     for board in manifest["boards"]:
+        # Custom wiring needs the desktop app's USB configuration step.
+        if board["env"] == "diy_esp32":
+            continue
         family = CHIP_FAMILIES.get(board["chip"])
         if family is None:
             print(f"error: no ESP Web Tools family for chip {board['chip']}", file=sys.stderr)

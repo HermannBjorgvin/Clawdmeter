@@ -37,7 +37,7 @@ env:
 
 jobs:
   envs:
-    name: List hardware envs
+    name: List hardware profiles
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.envs.outputs.matrix }}
@@ -54,15 +54,15 @@ jobs:
           fi
       - id: envs
         run: |
-          echo "matrix=$(python3 tools/ci/hardware_envs.py --matrix)" >> "$GITHUB_OUTPUT"
+          echo "matrix=$(python3 tools/ci/hardware_envs.py --profiles)" >> "$GITHUB_OUTPUT"
           echo "names=$(python3 tools/ci/hardware_envs.py)" >> "$GITHUB_OUTPUT"
 
   firmware:
-    name: Firmware ${{ matrix.env }}
+    name: Firmware ${{ matrix.profile }}
     needs: envs
     runs-on: ubuntu-latest
     strategy:
-      # One board's failure shouldn't hide the others'; publish needs all.
+      # Each profile can report its own failures. Publish needs them all.
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.envs.outputs.matrix) }}
@@ -75,14 +75,13 @@ jobs:
       - uses: ./.github/actions/setup-pio
         with:
           cache-key: ${{ matrix.board }}
-      - run: pio run -d firmware -e "${{ matrix.env }}"
-      - name: Merge bootloader + partitions + boot_app0 + app
-        run: >-
-          python tools/ci/merge_firmware.py --env "${{ matrix.env }}"
-          --version "$TAG" --out-dir dist
+      - name: Build and merge each board in the profile
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: python tools/ci/build_profile.py "$PROFILE" --version "$TAG" --out-dir dist
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: firmware-${{ matrix.env }}
+          name: firmware-${{ matrix.profile }}
           path: dist/
           if-no-files-found: error
 

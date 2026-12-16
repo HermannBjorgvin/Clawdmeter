@@ -184,3 +184,20 @@ with none, or when another update is allowed on it (ESP-IDF won't write the
 other slot from an unconfirmed image); a reset before then (a crash, an image that crashes on its first
 payload, the power button) makes the bootloader boot the previous firmware.
 A USB flash leaves no pending state.
+
+### Custom display setup over USB
+
+Only `diy_esp32` accepts `profile <value>\n` at 115200 baud. A board without
+valid wiring answers `info` with an empty `rev` and `link: "setup"`. It waits
+without configuring the display pins. A valid write replies `{"profile":true}`
+and restarts. A rejected write replies `{"profile":false}`. The app checks
+both `env` and `rev` after restart. Reinstalling identical wiring skips the
+write, so a later Device orientation choice survives.
+
+The value is `spi1-` followed by nine bytes in lowercase hexadecimal.
+The first byte selects ST7789 170×320, ST7789 240×240, ST7789 240×320,
+or ILI9341 240×320 (0–3). In byte two, bits 0–1 are the initial clockwise
+quarter turns and bit 2 is inversion. Other bits must be zero. Six GPIOs
+follow in SCK, MOSI, CS, DC, RST, BL order. Only RST and BL may be `ff`
+(unwired). The last byte is CRC-8/SMBUS over the first eight.
+For example, `spi1-000612170f020420ab` describes the uPesy 1.9″ preset.

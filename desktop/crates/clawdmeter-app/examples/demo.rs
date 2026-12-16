@@ -6,13 +6,17 @@
 //! ```text
 //! HOME=/tmp/cm XDG_CACHE_HOME=/tmp/cm/.cache \
 //!   cargo run -p clawdmeter-app --example demo -- [--page PAGE] [--status connected|searching|off]
-//!   [--board none|fresh|current|old] [--env ENV] [--setup welcome|board|flash|pair|hooks|done] [--hooks-preview]
-//!   [--flash-to identify|firmware|flash|done] [--shop] [--accounts retrying] [--refresh wait|checking]
+//!   [--board none|fresh|current|old|custom] [--env ENV] [--setup welcome|board|flash|pair|hooks|done] [--hooks-preview]
+//!   [--flash-to identify|ports|wiring|firmware|flash|done] [--shop] [--accounts retrying] [--refresh wait|checking]
 //!   [--app-update download|downloading|ready|failed|none|linux|linux-menu]
 //!   [--advanced] [--session idle|week] [--buttons custom] [--edit primary|secondary|pwr] [--record]
 //!   [--firmware-skipped] [--codex week|5h|listed] [--resets N] [--fable PCT] [--week PCT]
 //!   [--account-menu] [--bluetooth on|same|newer|usb-only|old] [--width PX] [--height PX]
 //! ```
+//!
+//! `--board custom` attaches a fresh USB serial adapter. Add `--flash-to
+//! ports` for the chooser or `--flash-to wiring` to open the editor.
+//! `--board old --env diy_esp32` reports a configured uPesy board.
 //!
 //! `--bluetooth` gives the connected board an INFO characteristic: `on`, a
 //! board that takes firmware updates over Bluetooth (with `--board none` the
@@ -64,6 +68,7 @@ use clawdmeter_app::ui::setup::Step as SetupStep;
 use clawdmeter_app::Page;
 use clawdmeter_core::{unix_now, Paths};
 use clawdmeter_flash::device::{ChipInfo, DeviceError, FirmwareInfo, FlashProgress};
+use clawdmeter_flash::diy::{self, Profile};
 use clawdmeter_flash::release::sha256_hex;
 use clawdmeter_flash::BoardImage;
 use gpui::AppContext as _;
@@ -84,10 +89,17 @@ struct FakeBoard {
 
 impl FlashHardware for FakeBoard {
     fn ports(&self) -> Vec<String> {
-        if self.kind == "none" {
+        if matches!(self.kind.as_str(), "none" | "custom") {
             vec![]
         } else {
             vec!["/dev/ttyACM0".into()]
+        }
+    }
+    fn custom_ports(&self) -> Vec<String> {
+        if self.kind == "custom" {
+            vec!["/dev/ttyUSB0".into()]
+        } else {
+            self.ports()
         }
     }
     fn probe_info(&self, _port: &str) -> Option<FirmwareInfo> {
@@ -97,10 +109,18 @@ impl FlashHardware for FakeBoard {
             "old" => OLD_VERSION,
             _ => return None,
         };
-        Some(FirmwareInfo { env: self.env.clone(), ver: ver.into(), rev: String::new(), link: String::new() })
+        Some(FirmwareInfo {
+            env: self.env.clone(),
+            ver: ver.into(),
+            rev: if self.env == diy::ENV { Profile::upesy().encode() } else { String::new() },
+            link: String::new(),
+        })
     }
     fn probe_chip(&self, _port: &str) -> Result<ChipInfo, DeviceError> {
         std::thread::sleep(Duration::from_millis(600));
+        if self.kind == "custom" || self.env == diy::ENV {
+            return Ok(ChipInfo { chip: "esp32".into(), flash_mb: Some(4), mac: Some("aa".into()), features: vec![] });
+        }
         Ok(ChipInfo { chip: "esp32s3".into(), flash_mb: Some(16), mac: None, features: vec!["PSRAM".into()] })
     }
     fn flash(
@@ -108,6 +128,8 @@ impl FlashHardware for FakeBoard {
         _port: &str,
         image: &[u8],
         _board: &BoardImage,
+        _profile: Option<Profile>,
+        _expected_mac: Option<&str>,
         progress: &mut dyn FnMut(FlashProgress),
     ) -> Result<(), DeviceError> {
         progress(FlashProgress::Start { total: image.len() });
@@ -126,7 +148,7 @@ fn arg(args: &[String], name: &str) -> Option<String> {
 }
 
 /// A local release with every board, so the picker and flasher have
-/// something to show. Only the 2.16's image exists.
+/// something to show. The 2.16 and custom board have images.
 fn release(paths: &Paths) -> std::path::PathBuf {
     let dir = paths.cache_dir.join("demo-release");
     std::fs::create_dir_all(&dir).unwrap();
@@ -143,7 +165,7 @@ fn release(paths: &Paths) -> std::path::PathBuf {
     let file = format!("{ENV}-v{VERSION}.bin");
     std::fs::write(dir.join(&file), &image).unwrap();
     let sha = sha256_hex(&image);
-    let boards: Vec<String> = clawdmeter_app::boards::BOARDS
+    let mut boards: Vec<String> = clawdmeter_app::boards::BOARDS
         .iter()
         .map(|b| {
             let chip = if b.chip.contains("C6") { "esp32c6" } else { "esp32s3" };
@@ -155,6 +177,8 @@ fn release(paths: &Paths) -> std::path::PathBuf {
             )
         })
         .collect();
+    std::fs::write(dir.join("custom.bin"), &image).unwrap();
+    boards.push(format!(r#"{{"env":"{}","chip":"esp32","flash_size":"4MB","display_name":"Custom ESP32","file":"custom.bin","sha256":"{sha}"}}"#,diy::ENV));
     let manifest = format!(r#"{{"version":"{VERSION}","boards":[{}]}}"#, boards.join(","));
     std::fs::write(dir.join("manifest.json"), manifest).unwrap();
     dir.join("manifest.json")
@@ -399,6 +423,7 @@ fn main() {
     clawdmeter_app::ui::open_with_size(width, height, move |window, cx| {
         let p = paths.clone();
         let env = arg(&args, "--env").unwrap_or_else(|| ENV.into());
+        let custom = board == "custom";
         let hw: Arc<dyn FlashHardware> = Arc::new(FakeBoard { kind: board, env });
         let overview = cx.new(|cx| OverviewView::new(p.clone(), cx));
         let settings = cx.new(|cx| SettingsView::with_usb(p.clone(), Page::Device, false, cx));
@@ -464,7 +489,23 @@ fn main() {
                             f.update_over_bluetooth(cx);
                             false
                         }
+                        (_, FlashStep::Connect) if custom => {
+                            f.custom_setup(cx);
+                            if target == "ports" {
+                                return true;
+                            }
+                            f.choose_port("/dev/ttyUSB0", cx);
+                            false
+                        }
                         ("identify", FlashStep::Identify) => true,
+                        (_, FlashStep::Identify) if f.picked() == Some(diy::ENV) => {
+                            if target == "wiring" {
+                                f.edit_wiring(cx);
+                                return true;
+                            }
+                            f.choose(diy::ENV, cx);
+                            false
+                        }
                         (_, FlashStep::Identify) if !f.candidates().is_empty() => {
                             f.choose(ENV, cx);
                             false

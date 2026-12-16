@@ -47,6 +47,7 @@ Nested `CLAUDE.md` files load when you read or edit a file in their folder.
 | `waveshare_amoled_175` | Waveshare ESP32-S3-Touch-AMOLED-1.75 / 1.75-B | CO5300 466×466 round, CST9217 touch, AXP2101, IMU rotation, 16 MB flash |
 | `esp32_2432s024c` | Sunton ESP32-2432S024C | classic ESP32, no PSRAM, ST7789 SPI 240×320, CST820 touch; portrait or landscape live (`ro` 0 / 1) |
 | `esp32_2432s028r` | Sunton ESP32-2432S028R (CYD) | classic ESP32, no PSRAM, ILI9341 SPI 240×320, resistive XPT2046 touch; portrait or landscape live (`ro` 0 / 1) |
+| `diy_esp32` | Custom ESP32-WROOM + SPI display | 4 MB, no PSRAM, ST7789 or ILI9341, no touch. Flash configures wiring over USB. BOOT for brightness and pairing. |
 | `m5sticks3` | M5Stack M5StickS3 | ST7789P3 SPI 135×240, no touch, M5PM1 PMIC, ES8311 chime |
 | `m5stack_fire` | M5Stack FIRE | ESP32 (classic, no S3), ILI9342C SPI 320×240, no touch, 3 buttons, IP5306 |
 | `m5stack_core2` | M5Stack Core2 (v1.0 / v1.1) | ESP32 (classic), ILI9342C SPI 320×240, FT6336U touch + 3 touch buttons, AXP192 or AXP2101 detected at boot, NS4168 I2S speaker |

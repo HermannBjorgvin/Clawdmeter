@@ -137,6 +137,7 @@ def sha256(path: Path) -> str:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--env", required=True)
+    ap.add_argument("--build-env", help="PlatformIO environment used for a grouped build")
     ap.add_argument("--version", required=True, help="release tag, e.g. v1.9.0")
     ap.add_argument("--project-dir", type=Path, default=REPO / "firmware")
     ap.add_argument("--out-dir", type=Path, default=REPO / "dist")
@@ -147,10 +148,14 @@ def main() -> int:
     project_dir = args.project_dir.resolve()
     out_dir = args.out_dir.resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
-    build_dir = project_dir / ".pio" / "build" / args.env
+    from platformio.project.config import ProjectConfig
+    build_env = args.build_env or args.env
+    os.chdir(project_dir)
+    cfg = ProjectConfig.get_instance(str(project_dir / "platformio.ini"))
+    build_dir = Path(cfg.get("platformio", "build_dir")) / build_env
 
     meta = run_json([args.pio, "project", "metadata", "-d", str(project_dir),
-                     "-e", args.env, "--json-output"], cwd=project_dir)[args.env]
+                     "-e", build_env, "--json-output"], cwd=project_dir)[build_env]
     images = [(int(i["offset"], 16), Path(i["path"])) for i in meta["extra"]["flash_images"]]
     app = build_dir / "firmware.bin"
     partitions = next((p for _, p in images if p.name == "partitions.bin"),
@@ -161,6 +166,9 @@ def main() -> int:
             print(f"missing build output: {p} (run `pio run -e {args.env}` first)",
                   file=sys.stderr)
             return 1
+
+    if args.env.encode() + b"\0" not in app.read_bytes():
+        raise ValueError(f"{app} is missing the requested board identity {args.env}")
 
     app_offset = app_offset_from_partitions(partitions)
     chip = chip_from_bootloader(bootloader)

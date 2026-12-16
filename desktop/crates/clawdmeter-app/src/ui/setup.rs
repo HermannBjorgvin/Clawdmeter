@@ -393,6 +393,7 @@ impl SetupView {
 /// How to clear a pairing to another computer, for the board at hand.
 fn unpair_hint(board: Option<&crate::boards::BoardInfo>) -> &'static str {
     match board {
+        Some(b) if b.env == clawdmeter_flash::diy::ENV => "To clear the pairing, hold BOOT for 3 seconds and release.",
         Some(b) if b.pwr_button => {
             "Paired with another computer before? Hold PWR for 3 seconds, then release to clear the old pairing."
         }

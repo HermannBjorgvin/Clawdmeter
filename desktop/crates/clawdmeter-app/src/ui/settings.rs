@@ -611,10 +611,15 @@ impl SettingsView {
             });
         };
         let control = div().flex().items_center().gap(px(10.));
-        // Two fixed orientations and nothing else (the CYDs): name them.
-        if o.auto == AutoSource::None && choices.len() == 2 {
-            let names: Vec<(Option<Rotation>, String)> =
-                choices.iter().map(|&q| (Some(Rotation::Fixed(q)), turn_name(b, q))).collect();
+        // Boards without Auto need a first choice even before a turn is saved.
+        if o.auto == AutoSource::None && choices.len() >= 2 {
+            let names: Vec<(Option<Rotation>, String)> = choices
+                .iter()
+                .map(|&q| {
+                    let label = if choices.len() == 2 { turn_name(b, q) } else { format!("{}°", u32::from(q) * 90) };
+                    (Some(Rotation::Fixed(q)), label)
+                })
+                .collect();
             let opts: Vec<(Option<Rotation>, &str)> = names.iter().map(|(r, n)| (*r, n.as_str())).collect();
             let save = save.clone();
             let pick = segmented(t, "rotation-pick", &opts, &current, true, move |r, _, cx| {
@@ -714,6 +719,9 @@ impl SettingsView {
         let usb: SharedString = match (&self.device.port, self.device.probing) {
             (_, true) => "Checking USB…".into(),
             (Some(p), _) => format!("USB: {p}").into(),
+            (None, _) if env.as_deref() == Some(clawdmeter_flash::diy::ENV) => {
+                "Choose the USB port in Flash to change wiring.".into()
+            }
             (None, _) if board.is_none() => "Connect USB to identify the board.".into(),
             (None, _) => "USB not connected".into(),
         };
@@ -1010,7 +1018,9 @@ impl SettingsView {
         pane = pane.child(field(
             t,
             "Clear the board's pairing",
-            if on_usb {
+            if !on_usb && env.as_deref() == Some(clawdmeter_flash::diy::ENV) {
+                "Hold BOOT for 3 seconds and release to clear the board’s pairing."
+            } else if on_usb {
                 "Makes the board forget every computer it was paired with, so it can pair again."
             } else {
                 "Makes the board forget every computer it was paired with. Connect USB to use this."
@@ -3219,6 +3229,28 @@ mod tests {
     }
 
     #[gpui::test]
+    fn custom_board_can_turn_without_auto_or_a_prior_choice(cx: &mut TestAppContext) {
+        let paths = home("custom-rotation");
+        ipc::save_firmware_record(
+            &paths,
+            &FirmwareRecord { env: clawdmeter_flash::diy::ENV.into(), ver: "1.9.0".into() },
+        )
+        .unwrap();
+        let p = paths.clone();
+        let (view, cx) = cx.add_window_view(move |_, cx| SettingsView::with_usb(p, Page::Device, false, cx));
+        // Standalone, without the app’s page-width constraint, the settings
+        // column takes its intrinsic width. Keep the controls inside the window.
+        cx.simulate_resize(gpui::size(px(2400.), px(1600.)));
+        for (turn, id) in
+            ["rotation-pick-0", "rotation-pick-1", "rotation-pick-2", "rotation-pick-3"].into_iter().enumerate()
+        {
+            click(cx, id);
+            view.read_with(cx, |v, _| assert_eq!(v.settings.rotation, Some(Rotation::Fixed(turn as u8))));
+        }
+        let _ = std::fs::remove_dir_all(&paths.home);
+    }
+
+    #[gpui::test]
     fn keycaps_follow_the_board(cx: &mut TestAppContext) {
         // Primary, secondary, PWR: BOOT + GPIO 18 + PWR; BOOT + PWR; none;
         // BOOT is the PWR role (CYD, SenseCap); BOOT, PWR a hardware reset.
@@ -3227,6 +3259,7 @@ mod tests {
             ("waveshare_amoled_18", [true, false, true]),
             ("waveshare_lcd_2", [false, false, false]),
             ("esp32_2432s028r", [false, false, true]),
+            (clawdmeter_flash::diy::ENV, [false, false, true]),
             ("sensecap_indicator_d1l", [false, false, true]),
             ("waveshare_lcd_4", [true, false, false]),
         ] {

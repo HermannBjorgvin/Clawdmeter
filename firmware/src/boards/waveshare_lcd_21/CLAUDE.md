@@ -2,7 +2,7 @@
 
 Hardware notes for this board. Shared firmware rules are in `firmware/CLAUDE.md`.
 
-This folder also builds the Waveshare ESP32-S3-Touch-LCD-2.8C: env `waveshare_lcd_28c` `extends` `waveshare_lcd_21` and adds `-DBOARD_LCD28C`. Its differences are under `#ifdef BOARD_LCD28C`; see "LCD-2.8C variant" below. With the flag off the image is the 2.1's (checked: byte-identical apart from the build timestamp and image hashes).
+This folder also builds the Waveshare ESP32-S3-Touch-LCD-2.8C: env `waveshare_lcd_28c` shares the `s3_16_rgb` profile and adds `BOARD_LCD28C` to this HAL. Its differences are under `#ifdef BOARD_LCD28C`; see "LCD-2.8C variant" below. With the flag off the image is the 2.1's (checked: byte-identical apart from the build timestamp and image hashes).
 
 Waveshare ESP32-S3-Touch-LCD-2.1 (ST7701S RGB parallel, 480×480 **round**, CST820 touch). The 2.1B is the same board with 2.5D curved cover glass; one env serves both. Build env: `waveshare_lcd_21`. **RGB-panel port** on the LCD-4 scheme: Arduino_ESP32RGBPanel + bounce buffers, PSRAM frame buffer. Module is ESP32-S3R8 (8 MB OPI PSRAM) with 16 MB flash. Pins are from Waveshare's schematic and ESP-IDF demo; they agree.
 

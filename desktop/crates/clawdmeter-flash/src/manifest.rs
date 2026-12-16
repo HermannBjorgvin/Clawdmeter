@@ -115,7 +115,8 @@ impl Manifest {
             .boards
             .iter()
             .enumerate()
-            .filter(|(_, b)| b.chip_id() == chip)
+            // Hand-wired boards require explicit USB setup, even when the chip matches.
+            .filter(|(_, b)| b.env != crate::diy::ENV && b.chip_id() == chip)
             .filter_map(|(i, b)| match (flash_mb, b.flash_mb()) {
                 (Some(have), Some(need)) if need == have => Some((0, 0, i, b)),
                 (Some(have), Some(need)) if need < have => Some((1, have - need, i, b)),

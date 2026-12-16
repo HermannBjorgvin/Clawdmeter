@@ -13,8 +13,10 @@ pins and hardware gotchas, which loads when you work in that folder.
 - **Board folders** hold `board.h` (pins, I2C addresses, `BOARD_HAS_*`),
   `board_init.cpp` (Wire, IO expanders, power rails), the HAL sources,
   `caps.cpp` (the `BoardCaps` instance), private drivers and `CLAUDE.md`.
-  Each env's `build_src_filter` compiles the shared code plus exactly one
-  board folder. Start new ports from `boards/template/`. `boards/sim/` is the
+  Each public env extends a hardware profile and selects one board folder
+  via `build_src_filter`. CI reuses common objects and links a separate image
+  for each board (`hardware_profile.py`, `tools/ci/build_profile.py`). See
+  `docs/porting/adding-a-board.md`. Start new ports from `boards/template/`. `boards/sim/` is the
   SDL2 simulator (HAL against SDL2, Arduino shims in `shim/`, BLE playback
   from `firmware/sim/*.jsonl`).
 - **Data path** (`main.cpp`): BLE payload → `payload.cpp` (JSON → `UsageData`)

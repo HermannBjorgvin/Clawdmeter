@@ -109,7 +109,24 @@ impl Orientation {
     }
 }
 
-/// Every hardware env in `firmware/platformio.ini` (not `sim` / `native`).
+/// A user-wired board has no fixed size or shop entry. The panel is
+/// described by its on-device profile. Device settings use angles here.
+/// The illustration and link show the uPesy preset as an example.
+pub(crate) const CUSTOM: BoardInfo = BoardInfo {
+    env: clawdmeter_flash::diy::ENV,
+    name: "Custom ESP32",
+    product: "ESP32-WROOM with SPI display",
+    width: 0,
+    height: 0,
+    buy_url: "https://www.upesy.com/products/upesy-esp32-wroom-devkit-board",
+    summary: "SPI display · BOOT button",
+    chip: "ESP32",
+    pwr_button: true,
+    orientation: Orientation::fixed(0b1111),
+    buttons: &[(Button::Pwr, "BOOT")],
+};
+
+/// The ready-made boards shown in the shop.
 pub const BOARDS: [BoardInfo; 33] = [
     BoardInfo {
         env: "waveshare_amoled_216",
@@ -546,7 +563,7 @@ pub const BOARDS: [BoardInfo; 33] = [
 /// A retired env (a CYD `_landscape` image) finds its board.
 pub fn board(env: &str) -> Option<&'static BoardInfo> {
     let env = clawdmeter_flash::manifest::current_env(env);
-    BOARDS.iter().find(|b| b.env == env)
+    BOARDS.iter().chain([&CUSTOM]).find(|b| b.env == env)
 }
 
 /// The firmware board folder an env builds from. Variant envs share their
@@ -572,6 +589,10 @@ impl BoardInfo {
 mod tests {
     use super::*;
 
+    fn all_boards() -> impl Iterator<Item = BoardInfo> {
+        BOARDS.into_iter().chain([CUSTOM])
+    }
+
     /// `firmware_folder` agrees with the folder each env's `build_src_filter`
     /// includes in platformio.ini (following `extends`), so a new variant
     /// can't be missed or a family split by accident.
@@ -593,7 +614,7 @@ mod tests {
                 }
             }
         }
-        for b in BOARDS {
+        for b in all_boards() {
             let mut e = b.env;
             while !folder.contains_key(e) {
                 e = extends.get(e).unwrap_or_else(|| panic!("{}: no board folder in platformio.ini", b.env));
@@ -626,7 +647,7 @@ mod tests {
                 l.trim().strip_prefix("#define ")?.strip_prefix(name)?.split_whitespace().next()?.parse().ok()
             })
         };
-        for b in BOARDS {
+        for b in all_boards() {
             let dir = boards.join(firmware_folder(b.env));
             let caps = std::fs::read_to_string(dir.join("caps.cpp")).unwrap();
             let value = caps.split(".button_count").nth(1).and_then(|r| r.split(',').next()).unwrap();
@@ -652,7 +673,7 @@ mod tests {
     #[test]
     fn pwr_buttons_match_the_firmware() {
         let boards = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../firmware/src/boards");
-        for b in BOARDS {
+        for b in all_boards() {
             let caps = std::fs::read_to_string(boards.join(firmware_folder(b.env)).join("caps.cpp")).unwrap();
             let value = caps.split(".has_pwr_button").nth(1).and_then(|r| r.split(',').next()).unwrap();
             let firmware = match value.trim_start_matches([' ', '=']).trim() {
@@ -676,7 +697,7 @@ mod tests {
                 rest.starts_with(char::is_whitespace).then(|| rest.trim().to_owned())
             })
         };
-        for b in BOARDS {
+        for b in all_boards() {
             let dir = boards.join(firmware_folder(b.env));
             let caps = std::fs::read_to_string(dir.join("caps.cpp")).unwrap();
             let board_h = std::fs::read_to_string(dir.join("board.h")).unwrap_or_default();
@@ -739,7 +760,7 @@ mod tests {
     /// retired ones still find their board.
     #[test]
     fn no_orientation_envs() {
-        for b in BOARDS {
+        for b in all_boards() {
             assert!(!b.env.ends_with("_landscape"), "{}", b.env);
         }
         assert_eq!(board("esp32_2432s028r_landscape").map(|b| b.env), Some("esp32_2432s028r"));
@@ -751,7 +772,7 @@ mod tests {
     /// `button_count`).
     #[test]
     fn button_layouts_are_consistent() {
-        for b in BOARDS {
+        for b in all_boards() {
             let has = |k: Button| b.buttons.iter().filter(|(x, _)| *x == k).count();
             for k in Button::ALL {
                 assert!(has(k) <= 1, "{}: {k:?} listed twice", b.env);
@@ -764,7 +785,7 @@ mod tests {
 
     #[test]
     fn every_board_has_art_and_a_shop() {
-        for b in BOARDS {
+        for b in all_boards() {
             assert!(crate::ui::Assets::get(&b.illustration()).is_some(), "{} has no illustration", b.env);
             assert!(b.buy_url.starts_with("https://"), "{}", b.env);
         }

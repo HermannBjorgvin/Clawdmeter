@@ -38,10 +38,11 @@ the corresponding capabilities accurately.
 3. Implement `board_init.cpp` and the display, touch, input, power, IMU,
    sound, and capability sources. Release reset lines and enable power
    rails before initializing the display or touch controller.
-4. Copy a compatible PlatformIO environment. Keep its shared build settings,
-   exclude `boards/`, then include only your board folder. Set the identity
-   and `CLAWD_ENV` definitions using the existing environments as examples.
-   Choose flash size, partitions, and PSRAM settings from the actual hardware.
+4. Add an `[env:my_board]` entry in `firmware/platformio.ini`, include it in
+   `default_envs`, and select a compatible [hardware profile](#hardware-profiles).
+   Filter the sources to include only shared code and your HAL. Register the
+   public ID and display name in the desktop board catalog and
+   `tools/ci/make_manifest.py`.
 5. Build with `pio run -d firmware -e my_board`. Resolve missing or duplicate
    HAL symbols before flashing.
 6. Flash the target and inspect startup diagnostics. The device should boot
@@ -52,6 +53,54 @@ the corresponding capabilities accurately.
    as a PNG. C6 builds disable
    snapshots; inspect the physical display. Simulator captures supplement
    hardware checks but do not replace them.
+
+## Hardware profiles
+
+An environment names one public board. A profile groups boards that can
+reuse a compiler invocation's outputs. For example, the LCD-2.8C shares a
+profile with the LCD-4 and a HAL folder with the LCD-2.1.
+
+```ini
+[env:waveshare_lcd_28c]
+extends = profile:s3_16_rgb
+custom_hal_defines = BOARD_LCD28C
+build_src_filter =
+    +<*>
+    -<boards/>
+    +<boards/waveshare_lcd_21/>
+```
+
+Match the SoC and Arduino variant, flash and partitions, PSRAM, display bus,
+USB or UART mode, libraries and BLE settings. Give incompatible settings a
+separate `[profile:...]` section. For example, the M5Stack FIRE needs a PSRAM
+cache workaround, and the C6 e-paper board rebuilds the SDK for light sleep.
+Keep panel setup, GPIO assignments and power sequencing in the HAL. List a
+variant's preprocessor symbols in `custom_hal_defines` only if the HAL
+consumes them. Library compile flags belong in the profile.
+
+Build a single board with the usual `pio run -d firmware -e my_board`.
+To reproduce a CI profile job, use the Python environment with PlatformIO
+and esptool installed, from the repository root.
+
+```sh
+python tools/ci/hardware_envs.py --profiles
+PLATFORMIO_BUILD_FLAGS='-DCLAWD_VERSION=\"v1.9.0\"' \
+  python tools/ci/build_profile.py s3_16_rgb --version v1.9.0 --out-dir dist
+```
+
+The profile builder keeps one PlatformIO environment and a separate build
+directory under `firmware/.pio/profiles/`. For each member,
+`firmware/hardware_profile.py` selects the HAL before dependency discovery and
+binds its public ID to `src/build_info.cpp`. SCons reuses unchanged application,
+library and framework objects. Each link includes exactly one HAL. CI checks
+the ID in the application and saves the board's factory image and SHA-256
+sidecar before the next link.
+
+The USB and BLE identity, OTA target check, release filename and desktop
+manifest key all use that same public ID. A stock board updating over BLE
+boots straight into its linked HAL, even from firmware that cannot supply
+configuration during the update. The desktop app handles custom wiring
+separately via USB on `diy_esp32`. That image has no browser-flasher manifest.
 
 ## The meters layout
 

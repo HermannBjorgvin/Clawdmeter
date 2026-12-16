@@ -96,6 +96,33 @@ The web flasher does not check that the image matches the chip on your board.
 Pick the image for your exact board. For example, the S3 and C6 ePaper-1.54
 boards look alike but need different images.
 
+### Wire your own display
+
+For a classic ESP32-WROOM with at least 4 MB of flash and a separate SPI display,
+open **Flash → Set up a custom board**. Select the board’s USB port. The app
+only checks a USB serial adapter after you select it.
+
+1. Choose the controller and size printed on your module. ST7789 supports
+   170×320, 240×240 and 240×320. ILI9341 supports 240×320.
+2. Match the GPIOs to your wiring. SCK and MOSI may be labelled SCL and SDA.
+   Choose **No GPIO connection** for reset or backlight if you haven’t wired that signal
+   to a GPIO. BL expects an active-high PWM backlight control input.
+   The **uPesy 1.9″** preset uses [alexscemo’s wiring](https://github.com/HermannBjorgvin/Clawdmeter/pull/242).
+3. Check the orientation, colors and pin map, then select **Review firmware**.
+   Keep USB connected until the app reads the saved settings back from the board.
+
+![Custom ESP32 wiring editor](../desktop/docs/screenshots/flash-wiring.png)
+
+A rotation chosen in **Device** takes precedence when Bluetooth reconnects.
+The board stores its wiring across USB updates. Select the same port to
+reinstall or change it. If setup was interrupted, open custom setup again.
+If the board won’t enter the bootloader, hold **BOOT**, tap **EN**, then
+release **BOOT** when the write starts.
+
+To clear Bluetooth pairings, hold **BOOT** for 3 seconds and release. Tap it for
+brightness if you wired the backlight. This profile has no touch input and
+uses USB for firmware updates.
+
 ### Update over Bluetooth
 
 Once a board runs firmware that supports it, later updates need no cable.

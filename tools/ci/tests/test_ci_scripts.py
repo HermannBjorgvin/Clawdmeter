@@ -11,11 +11,14 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 CI = Path(__file__).resolve().parents[1]
 REPO = CI.parents[1]
 sys.path.insert(0, str(CI))
 
+import build_profile  # noqa: E402
+import hardware_envs  # noqa: E402
 import merge_firmware  # noqa: E402
 import restore_pio_build_scripts  # noqa: E402
 
@@ -167,6 +170,19 @@ class ManifestTest(unittest.TestCase):
 
 
 class WebToolsManifestTest(unittest.TestCase):
+    def test_custom_wiring_is_available_only_through_the_desktop_manifest(self):
+        with tempfile.TemporaryDirectory() as d:
+            dist = Path(d)
+            write_release(dist, "diy_esp32", "v2.0.0", chip="esp32")
+            write_release(dist, "esp32_2432s028r", "v2.0.0", chip="esp32")
+            self.assertEqual(run("make_manifest.py", "--version", "v2.0.0",
+                                 "--dist", d).returncode, 0)
+            boards = json.loads((dist / "manifest.json").read_text())["boards"]
+            self.assertEqual({b["env"] for b in boards}, {"diy_esp32", "esp32_2432s028r"})
+            self.assertEqual(run("make_webtools_manifest.py", "--dist", d).returncode, 0)
+            self.assertTrue((dist / "webtools-esp32_2432s028r.json").exists())
+            self.assertFalse((dist / "webtools-diy_esp32.json").exists())
+
     def test_one_single_build_manifest_per_board(self):
         with tempfile.TemporaryDirectory() as d:
             dist = Path(d)
@@ -211,6 +227,46 @@ class WebToolsManifestTest(unittest.TestCase):
 
 
 class HardwareEnvsTest(unittest.TestCase):
+    def test_profile_matrix_covers_each_public_board_once(self):
+        cp = hardware_envs.read_ini(hardware_envs.DEFAULT_INI)
+        matrix = json.loads(run("hardware_envs.py", "--profiles").stdout)
+        groups = hardware_envs.profiles(cp)
+        names = [name for row in matrix for name in groups[row["profile"]]]
+        self.assertCountEqual(names, json.loads(run("hardware_envs.py").stdout))
+        self.assertCountEqual(names + ["sim"], cp["platformio"]["default_envs"].split())
+        self.assertTrue(all(row["board"] for row in matrix))
+        self.assertLess(len(matrix), len(names))
+        for name in names:
+            pattern = cp["env:" + name]["build_src_filter"].split()
+            folder = "waveshare_lcd_21" if name == "waveshare_lcd_28c" else name
+            self.assertEqual(pattern, ["+<*>", "-<boards/>", f"+<boards/{folder}/>"])
+            self.assertTrue((REPO / "firmware" / "src" / "boards" / folder).is_dir())
+
+    def test_incompatible_builds_cannot_be_silently_grouped(self):
+        cp = hardware_envs.read_ini(hardware_envs.DEFAULT_INI)
+        cp["env:waveshare_lcd_35_c"]["board_build.partitions"] = "huge_app.csv"
+        with self.assertRaisesRegex(ValueError, "board_build.partitions"):
+            hardware_envs.profiles(cp)
+
+    def test_profile_build_links_and_merges_each_variant_in_order(self):
+        cp = hardware_envs.read_ini(hardware_envs.DEFAULT_INI)
+        boards = hardware_envs.profiles(cp)["s3_16_rgb"]
+        self.assertIn("waveshare_lcd_21", boards)
+        self.assertIn("waveshare_lcd_28c", boards)
+        self.assertEqual(cp["env:waveshare_lcd_28c"]["custom_hal_defines"], "BOARD_LCD28C")
+        self.assertNotIn("custom_hal_defines", cp["env:waveshare_lcd_21"])
+        with patch.object(sys, "argv", ["build_profile.py", "s3_16_rgb", "--version", "v1.0.0"]), \
+                patch("subprocess.run") as invoke, patch("builtins.print"):
+            build_profile.main()
+        self.assertEqual(invoke.call_count, 2 * len(boards))
+        for i, name in enumerate(boards):
+            build, merge = invoke.call_args_list[2*i:2*i+2]
+            self.assertEqual(build.args[0][-2:], ["-e", boards[0]])
+            self.assertEqual(build.kwargs["env"]["CLAWD_BUILD_BOARD"], name)
+            self.assertEqual(merge.kwargs["env"], build.kwargs["env"])
+            self.assertEqual(merge.args[0][2:6], ["--env", name, "--build-env", boards[0]])
+            self.assertTrue(build.kwargs["check"] and merge.kwargs["check"])
+
     def test_native_envs_are_excluded_from_the_hardware_matrix(self):
         ini = ("[env:board_a]\nplatform = https://x/p.zip ; comment\nboard = esp32-s3-devkitc-1\n\n"
                "[env:sim]\nplatform = native\n\n"

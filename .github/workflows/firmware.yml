@@ -27,17 +27,17 @@ concurrency:
 
 jobs:
   envs:
-    name: List hardware envs
+    name: List hardware profiles
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.envs.outputs.matrix }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - id: envs
-        run: echo "matrix=$(python3 tools/ci/hardware_envs.py --matrix)" >> "$GITHUB_OUTPUT"
+        run: echo "matrix=$(python3 tools/ci/hardware_envs.py --profiles)" >> "$GITHUB_OUTPUT"
 
   build:
-    name: Build ${{ matrix.env }}
+    name: Build ${{ matrix.profile }}
     needs: envs
     runs-on: ubuntu-latest
     strategy:
@@ -49,19 +49,14 @@ jobs:
       - uses: ./.github/actions/setup-pio
         with:
           cache-key: ${{ matrix.board }}
-      - name: pio run
+      - name: Build and merge each board in the profile
         env:
+          PROFILE: ${{ matrix.profile }}
           PLATFORMIO_BUILD_FLAGS: -DCLAWD_VERSION=\"ci-${{ github.sha }}\"
-        run: pio run -d firmware -e "${{ matrix.env }}"
-      - name: Merge flashable image
-        env:
-          PLATFORMIO_BUILD_FLAGS: -DCLAWD_VERSION=\"ci-${{ github.sha }}\"
-        run: >-
-          python tools/ci/merge_firmware.py --env "${{ matrix.env }}"
-          --version "ci-${GITHUB_SHA::7}" --out-dir dist
+        run: python tools/ci/build_profile.py "$PROFILE" --version "ci-${GITHUB_SHA::7}" --out-dir dist
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: firmware-${{ matrix.env }}
+          name: firmware-${{ matrix.profile }}
           path: dist/
           retention-days: 7
 

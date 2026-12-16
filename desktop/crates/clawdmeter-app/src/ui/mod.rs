@@ -63,6 +63,8 @@ macro_rules! bundled {
 
 const ASSETS: &[(&str, &[u8])] = bundled![
     "boards": [
+        "diy_esp32",
+        "wroom",
         "waveshare_amoled_216",
         "waveshare_amoled_216_c6",
         "waveshare_amoled_18",

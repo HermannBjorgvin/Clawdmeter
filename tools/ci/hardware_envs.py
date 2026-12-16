@@ -1,17 +1,9 @@
 #!/usr/bin/env python3
-"""Print the PlatformIO hardware envs as a JSON array, for CI build matrices.
+"""Read the public board catalog and CI build matrix without installing PlatformIO.
 
-Reads firmware/platformio.ini directly (no PlatformIO install needed) and
-keeps every [env:*] whose platform is not `native`, so the desktop simulator
-and any host-side test envs never end up in the firmware matrix. Adding a
-board is a new [env:...] block; CI picks it up without a workflow edit.
-
-    python3 tools/ci/hardware_envs.py [--ini firmware/platformio.ini]
-    python3 tools/ci/hardware_envs.py --native   # host envs instead
-    python3 tools/ci/hardware_envs.py --matrix   # [{"env": ..., "board": ...}]
-
---matrix emits objects for a `matrix.include`, so a job can key its
-toolchain cache on the board (all S3 envs share one cache, all C6 envs another).
+    python3 tools/ci/hardware_envs.py             # public IDs for the manifest
+    python3 tools/ci/hardware_envs.py --native    # host envs instead
+    python3 tools/ci/hardware_envs.py --profiles  # one job per compiler profile
 """
 
 import argparse
@@ -23,44 +15,67 @@ from pathlib import Path
 DEFAULT_INI = Path(__file__).resolve().parents[2] / "firmware" / "platformio.ini"
 
 
-def read_envs(ini_path: Path) -> list[tuple[str, dict]]:
-    cp = configparser.ConfigParser(
-        inline_comment_prefixes=(";", "#"),
-        comment_prefixes=(";", "#"),
-        interpolation=None,
-        strict=False,
-    )
-    cp.read(ini_path, encoding="utf-8")
-    envs = []
-    for section in cp.sections():
-        if section.startswith("env:"):
-            envs.append((section[len("env:"):], dict(cp[section])))
-    return envs
+def read_ini(path: Path) -> configparser.ConfigParser:
+    cp = configparser.ConfigParser(inline_comment_prefixes=(";", "#"), interpolation=None)
+    with path.open(encoding="utf-8") as ini:
+        cp.read_file(ini)
+    return cp
 
 
-def is_native(opts: dict) -> bool:
-    return opts.get("platform", "").strip() == "native"
+def envs(cp: configparser.ConfigParser, native: bool = False) -> list[str]:
+    return [section.removeprefix("env:") for section in cp.sections()
+            if section.startswith("env:") and (cp[section].get("platform") == "native") == native]
+
+
+def board_id(cp: configparser.ConfigParser, section: str) -> str | None:
+    """Find a literal board ID, following PlatformIO's last-parent-first order."""
+    if board := cp[section].get("board"):
+        return board
+    for parent in reversed(cp[section].get("extends", "").split(",")):
+        if parent.strip() and (board := board_id(cp, parent.strip())):
+            return board
+    return None
+
+
+def profiles(cp: configparser.ConfigParser) -> dict[str, list[str]]:
+    groups = {}
+    for name in envs(cp):
+        opts = cp["env:" + name]
+        profile = opts.get("extends", "")
+        if not profile.startswith("profile:") or profile not in cp:
+            raise ValueError(f"{name} must extend one hardware profile")
+        # The first member provides the PlatformIO environment for every build
+        # in a group. Reject any per-board setting that wouldn't carry over.
+        extra = set(opts) - {"extends", "build_src_filter", "custom_hal_defines"}
+        if extra:
+            raise ValueError(f"{name}: move {sorted(extra)} into a hardware profile")
+        if not opts.get("build_src_filter"):
+            raise ValueError(f"{name} needs a HAL source filter")
+        groups.setdefault(profile.removeprefix("profile:"), []).append(name)
+    return groups
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--ini", type=Path, default=DEFAULT_INI)
-    ap.add_argument("--native", action="store_true",
-                    help="list native (host) envs instead of hardware envs")
-    ap.add_argument("--matrix", action="store_true",
-                    help="emit [{env, board}] objects instead of bare names")
+    ap.add_argument("--native", action="store_true")
+    ap.add_argument("--matrix", action="store_true", help="emit env and board pairs")
+    ap.add_argument("--profiles", action="store_true", help="emit profile and board pairs")
     args = ap.parse_args()
 
-    envs = read_envs(args.ini)
-    picked = [(n, o) for n, o in envs if is_native(o) == args.native]
-    if not picked:
+    cp = read_ini(args.ini)
+    names = envs(cp, args.native)
+    if not names:
         print(f"no matching envs in {args.ini}", file=sys.stderr)
         return 1
-    if args.matrix:
-        print(json.dumps([{"env": n, "board": o.get("board", "native").strip()}
-                          for n, o in picked]))
+    if args.profiles:
+        print(json.dumps([{"profile": name, "board": board_id(cp, "profile:" + name)}
+                          for name in profiles(cp)]))
+    elif args.matrix:
+        print(json.dumps([{"env": name, "board": board_id(cp, "env:" + name) or "native"}
+                          for name in names]))
     else:
-        print(json.dumps([n for n, _ in picked]))
+        print(json.dumps(names))
     return 0
 
 
