@@ -16,7 +16,7 @@
 //!
 //! `--board custom` attaches a fresh USB serial adapter. Add `--flash-to
 //! ports` for the chooser or `--flash-to wiring` to open the editor.
-//! `--board old --env diy_esp32` reports a configured uPesy board.
+//! `--board old --env diy_esp32` reports a configured custom board.
 //!
 //! `--bluetooth` gives the connected board an INFO characteristic: `on`, a
 //! board that takes firmware updates over Bluetooth (with `--board none` the
@@ -112,7 +112,11 @@ impl FlashHardware for FakeBoard {
         Some(FirmwareInfo {
             env: self.env.clone(),
             ver: ver.into(),
-            rev: if self.env == diy::ENV { Profile::upesy().encode() } else { String::new() },
+            rev: if self.env == diy::ENV {
+                Profile { rotation: 2, ..Profile::default() }.encode()
+            } else {
+                String::new()
+            },
             link: String::new(),
         })
     }

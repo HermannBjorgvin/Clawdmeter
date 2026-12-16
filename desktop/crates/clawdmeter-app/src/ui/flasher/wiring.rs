@@ -143,14 +143,6 @@ impl FlasherView {
     }
 
     pub(super) fn ports_view(&self, t: &Theme, cx: &mut Context<Self>) -> gpui::Div {
-        let example = div()
-            .id("upesy-link")
-            .text_size(px(13.))
-            .text_color(t.accent)
-            .cursor_pointer()
-            .hover(|s| s.text_color(t.focus))
-            .on_click(|_, _, cx| cx.open_url(boards::CUSTOM.buy_url))
-            .child("View the uPesy DevKit ↗");
         let hardware =
             "Use an ESP32-WROOM with at least 4 MB of flash and an ST7789 or ILI9341 display wired over SPI.";
         let mut body = div()
@@ -159,16 +151,12 @@ impl FlasherView {
             .gap(px(14.))
             .child(div().font_family(FONT_DISPLAY).text_size(px(20.)).child("Connect a custom board"))
             .child(
-                div().flex().items_center().gap(px(20.)).child(board_art(&boards::CUSTOM, 116., 120.)).child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(8.))
-                        .flex_1()
-                        .min_w_0()
-                        .child(para(t, hardware))
-                        .child(div().flex().child(example)),
-                ),
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(20.))
+                    .child(board_art(&boards::CUSTOM, 116., 120.))
+                    .child(div().flex_1().min_w_0().child(para(t, hardware))),
             )
             .child(div().text_size(px(14.)).child("Choose your board’s USB port"));
         if let Some(problem) = self.source_problem(t, cx) {
@@ -260,27 +248,6 @@ impl FlasherView {
             true,
             cx.listener(|v, _, _, cx| v.change_wiring(cx, |w| w.profile.inverted = !w.profile.inverted)),
         );
-        let presets = div()
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .child(caption(t, "Presets"))
-            .child(button(
-                t,
-                "standard",
-                "Standard",
-                ButtonKind::Small,
-                p != Profile::default(),
-                cx.listener(|v, _, _, cx| v.change_wiring(cx, |w| w.profile = Profile::default())),
-            ))
-            .child(button(
-                t,
-                "upesy",
-                "uPesy 1.9″",
-                ButtonKind::Small,
-                p != Profile::upesy(),
-                cx.listener(|v, _, _, cx| v.change_wiring(cx, |w| w.profile = Profile::upesy())),
-            ));
         let mut rows = div().flex().flex_col().flex_1().gap(px(4.));
         for i in 0..SIGNALS.len() {
             rows = rows.child(editor.wire(t, i, window, cx));
@@ -289,14 +256,7 @@ impl FlasherView {
             .flex()
             .flex_col()
             .gap(px(12.))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(div().font_family(FONT_DISPLAY).text_size(px(20.)).child("Custom ESP32"))
-                    .child(presets),
-            )
+            .child(div().font_family(FONT_DISPLAY).text_size(px(20.)).child("Custom ESP32"))
             .child(panels)
             .child(
                 card(t)

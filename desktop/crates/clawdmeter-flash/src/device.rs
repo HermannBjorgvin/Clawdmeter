@@ -963,8 +963,12 @@ mod tests {
 
     fn exchange(input: &str) -> (Result<FirmwareInfo, DeviceError>, String) {
         let mut port = Transcript { input: std::io::Cursor::new(input.as_bytes().to_vec()), output: vec![] };
-        let result =
-            confirm_serial(&mut port, crate::diy::ENV, Some(crate::diy::Profile::upesy()), Duration::from_millis(100));
+        let result = confirm_serial(
+            &mut port,
+            crate::diy::ENV,
+            Some(crate::diy::Profile::test_wiring()),
+            Duration::from_millis(100),
+        );
         (result, String::from_utf8(port.output).unwrap())
     }
 
@@ -974,7 +978,7 @@ mod tests {
     #[test]
     fn setup_requires_a_matching_readback_and_reinstall_leaves_settings_alone() {
         let (result, output) = exchange(&format!("boot\n{SETUP}{SETUP}{{\"profile\":true}}\nrestart\n{WIRED}"));
-        assert_eq!(result.unwrap().rev, crate::diy::Profile::upesy().encode());
+        assert_eq!(result.unwrap().rev, crate::diy::Profile::test_wiring().encode());
         assert_eq!(output, "\ninfo\nprofile spi1-000612170f020420ab\n");
         let (result, output) = exchange(WIRED);
         assert!(result.is_ok());

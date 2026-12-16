@@ -107,15 +107,20 @@ only checks a USB serial adapter after you select it.
 2. Match the GPIOs to your wiring. SCK and MOSI may be labelled SCL and SDA.
    Choose **No GPIO connection** for reset or backlight if you haven’t wired that signal
    to a GPIO. BL expects an active-high PWM backlight control input.
-   The **uPesy 1.9″** preset uses [alexscemo’s wiring](https://github.com/HermannBjorgvin/Clawdmeter/pull/242).
 3. Check the orientation, colors and pin map, then select **Review firmware**.
    Keep USB connected until the app reads the saved settings back from the board.
+
+For example, [alexscemo’s 1.9″ ST7789 build](https://github.com/HermannBjorgvin/Clawdmeter/pull/242)
+uses 170×320, CS on GPIO 15, DC on GPIO 2 and an initial rotation of 180°.
+The other settings match the editor defaults.
 
 ![Custom ESP32 wiring editor](../desktop/docs/screenshots/flash-wiring.png)
 
 A rotation chosen in **Device** takes precedence when Bluetooth reconnects.
-The board stores its wiring across USB updates. Select the same port to
-reinstall or change it. If setup was interrupted, open custom setup again.
+For updates, choose **Set up a custom board** and select the board’s USB port.
+The app reads the display and wiring from the board, even on another computer.
+Select **Continue** to keep them or **Change display or wiring** to edit them.
+If setup was interrupted or the saved settings were erased, enter the wiring again.
 If the board won’t enter the bootloader, hold **BOOT**, tap **EN**, then
 release **BOOT** when the write starts.
 

@@ -1987,8 +1987,6 @@ pub(crate) mod tests {
             assert_eq!(v.profile(), Some(Profile::default()));
             assert!(!v.candidates().iter().any(|env| env == diy::ENV));
         });
-        click(cx, "upesy");
-        view.read_with(cx, |v, _| assert_eq!(v.profile(), Some(Profile::upesy())));
         click(cx, "panel-3");
         click(cx, "mount-1");
         click(cx, "pin-0");
@@ -1997,8 +1995,12 @@ pub(crate) mod tests {
         click(cx, "gpio-19");
         click(cx, "pin-5");
         click(cx, "unwired");
-        let expected =
-            Profile { panel: diy::Panel::Ili9341_240x320, pins: [19, 23, 15, 2, 4, 255], rotation: 1, inverted: false };
+        let expected = Profile {
+            panel: diy::Panel::Ili9341_240x320,
+            pins: [19, 23, 27, 26, 4, 255],
+            rotation: 1,
+            inverted: false,
+        };
         click(cx, "review");
         view.read_with(cx, |v, _| {
             assert_eq!(v.step(), Step::Firmware);
@@ -2053,6 +2055,35 @@ pub(crate) mod tests {
     }
 
     #[gpui::test]
+    fn updating_over_a_usb_bridge_reads_the_wiring_without_opening_the_editor(cx: &mut TestAppContext) {
+        let (manifest, paths) = release_dir("wired-update");
+        let hw = Arc::new(FakeBoard { bridge: true, ..Default::default() });
+        // A different PC can update the board with only its USB info reply.
+        let revision = "spi1-000612170f020420ab";
+        *hw.reports.lock().unwrap() =
+            Some(FirmwareInfo { env: diy::ENV.into(), ver: "1.8.0".into(), rev: revision.into(), link: "ble".into() });
+        let fake = hw.clone();
+        let p = paths.clone();
+        let (view, cx) = cx.add_window_view(move |_, cx| {
+            let mut v = FlasherView::with_hardware(p, Some(manifest), fake, cx);
+            v.set_active(true, cx);
+            v
+        });
+        click(cx, "custom-setup");
+        click(cx, "port-0");
+        view.read_with(cx, |v, _| {
+            assert_eq!(v.picked(), Some(diy::ENV));
+            assert!(!v.up_to_date() && v.wiring.is_none());
+            assert_eq!(v.profile().unwrap().encode(), revision);
+        });
+        click(cx, "continue");
+        click(cx, "flash");
+        view.read_with(cx, |v, _| assert_eq!(v.step(), Step::Done));
+        assert_eq!(hw.profile.lock().unwrap().unwrap().encode(), revision);
+        let _ = std::fs::remove_dir_all(&paths.home);
+    }
+
+    #[gpui::test]
     fn reinstall_uses_the_profile_on_the_device_even_after_cancelled_edits(cx: &mut TestAppContext) {
         let (manifest, paths) = release_dir("preserve");
         let hw = Arc::new(FakeBoard::default());
@@ -2075,8 +2106,9 @@ pub(crate) mod tests {
         });
         click(cx, "custom-setup");
         view.read_with(cx, |v, _| assert_eq!(v.profile(), Some(saved)));
-        click(cx, "standard");
-        view.read_with(cx, |v, _| assert_eq!(v.profile(), Some(Profile::default())));
+        click(cx, "pin-0");
+        click(cx, "gpio-18");
+        view.read_with(cx, |v, _| assert_eq!(v.profile().unwrap().pins[0], 18));
         click(cx, "custom-back");
         click(cx, "continue");
         click(cx, "flash");
@@ -2106,10 +2138,14 @@ pub(crate) mod tests {
             assert!(v.profile().is_none());
         });
         click(cx, "configure");
-        click(cx, "upesy");
+        click(cx, "pin-2");
+        click(cx, "gpio-15");
+        click(cx, "pin-3");
+        click(cx, "gpio-2");
+        click(cx, "mount-2");
         click(cx, "review");
         click(cx, "flash");
-        assert_eq!(*hw.profile.lock().unwrap(), Some(Profile::upesy()));
+        assert_eq!(hw.profile.lock().unwrap().unwrap().encode(), "spi1-000612170f020420ab");
         let _ = std::fs::remove_dir_all(&paths.home);
     }
 

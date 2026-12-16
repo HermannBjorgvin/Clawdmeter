@@ -111,7 +111,7 @@ impl Orientation {
 
 /// A user-wired board has no fixed size or shop entry. The panel is
 /// described by its on-device profile. Device settings use angles here.
-/// The illustration and link show the uPesy preset as an example.
+/// The illustration and link show an example ESP32-WROOM development kit.
 pub(crate) const CUSTOM: BoardInfo = BoardInfo {
     env: clawdmeter_flash::diy::ENV,
     name: "Custom ESP32",

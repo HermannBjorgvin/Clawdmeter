@@ -63,8 +63,9 @@ impl Default for Profile {
 }
 
 impl Profile {
-    /// alexscemo's uPesy WROOM with a 1.9-inch ST7789 mounted upside down.
-    pub fn upesy() -> Self {
+    // Shared wire-format fixture with firmware/test/test_diy_profile.
+    #[cfg(test)]
+    pub(crate) fn test_wiring() -> Self {
         Self { pins: [18, 23, 15, 2, 4, 32], rotation: 2, ..Self::default() }
     }
 
@@ -143,7 +144,7 @@ mod tests {
                 }
             }
         }
-        let mut i = info(Profile::upesy());
+        let mut i = info(Profile::test_wiring());
         assert_eq!(i.rev, "spi1-000612170f020420ab");
         i.env = "esp32_2432s028r".into();
         assert_eq!(Profile::from_info(&i), None);

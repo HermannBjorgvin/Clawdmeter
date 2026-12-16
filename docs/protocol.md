@@ -200,4 +200,5 @@ or ILI9341 240×320 (0–3). In byte two, bits 0–1 are the initial clockwise
 quarter turns and bit 2 is inversion. Other bits must be zero. Six GPIOs
 follow in SCK, MOSI, CS, DC, RST, BL order. Only RST and BL may be `ff`
 (unwired). The last byte is CRC-8/SMBUS over the first eight.
-For example, `spi1-000612170f020420ab` describes the uPesy 1.9″ preset.
+For example, `spi1-000612170f020420ab` encodes a 170×320 ST7789 with 180° rotation,
+inversion enabled and GPIOs 18, 23, 15, 2, 4 and 32.
