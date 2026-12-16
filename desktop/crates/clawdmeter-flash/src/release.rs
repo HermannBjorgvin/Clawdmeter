@@ -19,7 +19,7 @@ use sha2::{Digest, Sha256};
 
 use crate::manifest::{BoardImage, Manifest};
 
-/// Asset name CI publishes.
+/// Manifest filename for releases through v2. Older installers only know this name.
 pub const MANIFEST_ASSET: &str = "manifest.json";
 /// Update checks run at most this often. Releases often come hours apart (a
 /// fix soon after a release), so a day was too long to hear of one. Settings
@@ -45,6 +45,8 @@ pub enum ReleaseError {
     Http(String),
     /// The release has no `manifest.json`, or it doesn't parse.
     Manifest(String),
+    /// The desktop can still offer this release as an app update.
+    NewerAppRequired(String),
     /// The manifest names a file the release doesn't have.
     MissingAsset(String),
     /// Downloaded bytes don't match the manifest's sha256.
@@ -68,6 +70,7 @@ impl ReleaseError {
         match self {
             ReleaseError::Offline(_) | ReleaseError::RateLimited | ReleaseError::Http(_) | ReleaseError::Io(_) => true,
             ReleaseError::NoRelease
+            | ReleaseError::NewerAppRequired(_)
             | ReleaseError::Manifest(_)
             | ReleaseError::MissingAsset(_)
             | ReleaseError::HashMismatch { .. } => false,
@@ -113,6 +116,9 @@ impl std::fmt::Display for ReleaseError {
             ReleaseError::Http(_) => write!(f, "Couldn't read the release response from GitHub. Try again later."),
             ReleaseError::Manifest(_) => {
                 write!(f, "Couldn't read this release's manifest.json. Check that the app supports this release.")
+            }
+            ReleaseError::NewerAppRequired(_) => {
+                write!(f, "Update Clawdmeter first to install this firmware.")
             }
             ReleaseError::MissingAsset(n) => write!(f, "This release is missing {n}."),
             ReleaseError::HashMismatch { file, .. } => {
@@ -346,10 +352,37 @@ fn open_download(url: &str) -> Result<(Box<dyn Read>, u64), ReleaseError> {
     Ok((Box::new(chunked), total))
 }
 
+/// Development builds have a placeholder Cargo version. They target the
+/// firmware line this checkout implements, just like a tagged desktop build.
+pub fn installer_version() -> &'static str {
+    option_env!("CLAWDMETER_VERSION").filter(|v| !v.trim().is_empty()).unwrap_or("2.9.0")
+}
+
+fn parse_version(raw: &str) -> Result<semver::Version, ReleaseError> {
+    let v = raw.trim();
+    semver::Version::parse(v.strip_prefix(['v', 'V']).unwrap_or(v))
+        .map_err(|_| ReleaseError::Manifest(format!("invalid version {raw:?}")))
+}
+
+/// Check the target firmware, independent of the version already on the board.
+/// A board can upgrade across majors once its desktop understands the target.
+pub fn check_firmware(app: &str, firmware: &str) -> Result<(), ReleaseError> {
+    let app = parse_version(app)?;
+    let target = parse_version(firmware)?;
+    if target.major > app.major {
+        return Err(ReleaseError::NewerAppRequired(format!("v{target}")));
+    }
+    if target.major != app.major || (app.major == 0 && target.minor != app.minor) {
+        return Err(ReleaseError::Manifest(format!("firmware {target} incompatible with desktop {app}")));
+    }
+    Ok(())
+}
+
 /// Turn a GitHub "latest release" API response into a [`Release`], given a
 /// fetcher for the manifest asset (split out for tests).
 fn release_from_api(
     api_json: &str,
+    app_version: &str,
     fetch: impl Fn(&str) -> Result<String, ReleaseError>,
 ) -> Result<Release, ReleaseError> {
     // A reply that isn't GitHub's JSON (a proxy's block page, say) says
@@ -357,8 +390,16 @@ fn release_from_api(
     let gh: GhRelease =
         serde_json::from_str(api_json).map_err(|e| ReleaseError::Http(format!("releases API reply: {e}")))?;
     let assets: HashMap<String, String> = gh.assets.into_iter().map(|a| (a.name, a.browser_download_url)).collect();
-    let url = assets.get(MANIFEST_ASSET).ok_or_else(|| ReleaseError::MissingAsset(MANIFEST_ASSET.into()))?;
+    // Check the tag before looking for a manifest. A future major can
+    // change both the filename and the schema without hiding desktop updates.
+    check_firmware(app_version, &gh.tag_name)?;
+    let tag = parse_version(&gh.tag_name)?;
+    let name = if tag.major >= 3 { format!("manifest-v{}.json", tag.major) } else { MANIFEST_ASSET.into() };
+    let url = assets.get(&name).ok_or(ReleaseError::MissingAsset(name))?;
     let manifest = Manifest::parse(&fetch(url)?).map_err(|e| ReleaseError::Manifest(e.to_string()))?;
+    if parse_version(&manifest.version)? != tag {
+        return Err(ReleaseError::Manifest(format!("manifest {} disagrees with tag {tag}", manifest.version)));
+    }
     Ok(Release { tag: gh.tag_name, manifest, assets })
 }
 
@@ -370,7 +411,7 @@ pub fn tag_url(repo: &str, tag: &str) -> String {
 /// Fetch the latest release of `repo` (`owner/name`).
 pub fn latest_release(repo: &str) -> Result<Release, ReleaseError> {
     let api = get_string(&latest_url(repo))?;
-    release_from_api(&api, get_string)
+    release_from_api(&api, installer_version(), get_string)
 }
 
 /// A version with a pre-release part (`2.0.0-rc.2`).
@@ -394,12 +435,12 @@ fn release_for_app_with(
     let v = app_version.trim().trim_start_matches(['v', 'V']);
     if is_prerelease(v) {
         match fetch(&tag_url(repo, &format!("v{v}"))) {
-            Ok(api) => return release_from_api(&api, &fetch),
+            Ok(api) => return release_from_api(&api, app_version, &fetch),
             Err(ReleaseError::NoRelease) => log::info!("no release tagged v{v} in {repo}; using the latest release"),
             Err(e) => return Err(e),
         }
     }
-    release_from_api(&fetch(&latest_url(repo))?, &fetch)
+    release_from_api(&fetch(&latest_url(repo))?, app_version, &fetch)
 }
 
 /// Hex SHA-256 of a byte slice.
@@ -836,8 +877,35 @@ mod tests {
       "display_name":"A","file":"a-v1.9.0.bin","sha256":"2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"}]}"#;
 
     #[test]
+    fn compatible_firmware_is_independent_of_the_desktop_minor() {
+        for fw in ["v2.8.0", "2.9.1", "v2.10.0", "2.11.0-rc.1", "v2.10.0+build.7"] {
+            check_firmware("v2.9.0", fw).unwrap();
+        }
+        for fw in ["1.9.0", "3.0.0", "v3.0.0-rc.1", "2.3", "v2.01.0", "dev", "vv2.9.0", ""] {
+            assert!(check_firmware("2.9.0", fw).is_err(), "{fw}");
+        }
+        assert!(check_firmware("dev", "2.9.0").is_err());
+        assert!(check_firmware("0.1.0", "0.2.0").is_err());
+    }
+
+    #[test]
+    fn a_major_upgrade_needs_the_app_before_any_asset_fetch() {
+        let future = api("v3.0.0").replace("manifest.json", "manifest-v3.json");
+        let result = release_from_api(&future, "2.9.0", |_| panic!("fetched a future manifest"));
+        assert!(matches!(result, Err(ReleaseError::NewerAppRequired(tag)) if tag == "v3.0.0"));
+        let rel = release_from_api(&future, "3.0.0", |url| {
+            assert!(url.ends_with("/manifest-v3.json"));
+            Ok(manifest("3.0.0"))
+        })
+        .unwrap();
+        assert_eq!(rel.manifest.version, "3.0.0");
+        let mismatch = release_from_api(&api("v2.10.0"), "2.9.0", |_| Ok(manifest("3.0.0")));
+        assert!(matches!(mismatch, Err(ReleaseError::Manifest(_))));
+    }
+
+    #[test]
     fn api_to_release() {
-        let r = release_from_api(API, |u| {
+        let r = release_from_api(API, "1.9.0", |u| {
             assert_eq!(u, "https://x/manifest.json");
             Ok(MANIFEST.to_owned())
         })
@@ -845,11 +913,14 @@ mod tests {
         assert_eq!(r.tag, "v1.9.0");
         assert_eq!(r.manifest.boards[0].env, "a");
         assert_eq!(r.assets["a-v1.9.0.bin"], "https://x/a.bin");
-        let no_manifest = r#"{"tag_name":"v1","assets":[]}"#;
-        assert!(matches!(release_from_api(no_manifest, |_| unreachable!()), Err(ReleaseError::MissingAsset(_))));
+        let no_manifest = r#"{"tag_name":"v1.9.0","assets":[]}"#;
+        assert!(matches!(
+            release_from_api(no_manifest, "1.9.0", |_| unreachable!()),
+            Err(ReleaseError::MissingAsset(_))
+        ));
         // A proxy's HTML instead of GitHub's JSON is retried soon, like any
         // other failed request.
-        let html = release_from_api("<html>Blocked</html>", |_| unreachable!());
+        let html = release_from_api("<html>Blocked</html>", "1.9.0", |_| unreachable!());
         assert!(matches!(&html, Err(e @ ReleaseError::Http(_)) if e.is_transient()));
     }
 
@@ -867,17 +938,17 @@ mod tests {
     fn a_prerelease_app_flashes_its_own_tag() {
         let fetch = |u: &str| -> Result<String, ReleaseError> {
             match u {
-                "https://api.github.com/repos/o/r/releases/tags/v2.0.0-rc.2" => Ok(api("v2.0.0-rc.2")),
+                "https://api.github.com/repos/o/r/releases/tags/v1.10.0-rc.2" => Ok(api("v1.10.0-rc.2")),
                 "https://api.github.com/repos/o/r/releases/latest" => Ok(api("v1.9.0")),
-                "https://x/v2.0.0-rc.2/manifest.json" => Ok(manifest("2.0.0-rc.2")),
+                "https://x/v1.10.0-rc.2/manifest.json" => Ok(manifest("1.10.0-rc.2")),
                 "https://x/v1.9.0/manifest.json" => Ok(manifest("1.9.0")),
                 _ => Err(ReleaseError::NoRelease),
             }
         };
-        assert_eq!(release_for_app_with("o/r", "2.0.0-rc.2", fetch).unwrap().tag, "v2.0.0-rc.2");
-        assert_eq!(release_for_app_with("o/r", "v2.0.0-rc.2", fetch).unwrap().tag, "v2.0.0-rc.2");
+        assert_eq!(release_for_app_with("o/r", "1.10.0-rc.2", fetch).unwrap().tag, "v1.10.0-rc.2");
+        assert_eq!(release_for_app_with("o/r", "v1.10.0-rc.2", fetch).unwrap().tag, "v1.10.0-rc.2");
         // Its tag isn't published: the latest release.
-        assert_eq!(release_for_app_with("o/r", "2.0.0-rc.3", fetch).unwrap().tag, "v1.9.0");
+        assert_eq!(release_for_app_with("o/r", "1.10.0-rc.3", fetch).unwrap().tag, "v1.9.0");
         // A stable app never asks for a tag.
         let stable = |u: &str| -> Result<String, ReleaseError> {
             assert!(!u.contains("/tags/"), "{u}");
@@ -913,7 +984,7 @@ mod tests {
     #[test]
     fn hashing_and_cached_image() {
         assert_eq!(sha256_hex(b"hello"), "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824");
-        let r = release_from_api(API, |_| Ok(MANIFEST.to_owned())).unwrap();
+        let r = release_from_api(API, "1.9.0", |_| Ok(MANIFEST.to_owned())).unwrap();
         let b = &r.manifest.boards[0];
         assert!(verify(b, b"hello").is_ok());
         assert!(matches!(verify(b, b"nope"), Err(ReleaseError::HashMismatch { .. })));

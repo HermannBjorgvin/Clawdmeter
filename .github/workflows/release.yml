@@ -2,7 +2,8 @@ name: Release
 
 # Push a tag like v1.9.0 to publish a GitHub Release with:
 #   <env>-<tag>.bin           one merged image per hardware env, flashed at 0x0
-#   manifest.json             {version, boards: [{env, chip, flash_size,
+#   manifest.json (manifest-v<major>.json from v3 onwards)
+#                             {version, boards: [{env, chip, flash_size,
 #                             display_name, file, offset, size, sha256}]}
 #   webtools-<env>.json       ESP Web Tools manifest per board (browser flasher)
 #   clawdmeter-<tag>-*.tar.gz / .zip   desktop app: Linux binary, macOS
@@ -260,8 +261,15 @@ jobs:
             --dist dist --expect '${{ needs.envs.outputs.names }}'
           python3 tools/ci/make_webtools_manifest.py --dist dist
           rm -f dist/*-"$TAG".json   # per-env sidecars, folded into manifest.json
-          (cd dist && sha256sum -- * > SHA256SUMS)
           cat dist/manifest.json
+          # Pre-2.9 installers follow any filename listed in manifest.json.
+          # Keep the catalog itself out of their reach for future majors.
+          major=${TAG#v}
+          major=${major%%.*}
+          if (( 10#$major >= 3 )); then
+            mv dist/manifest.json "dist/manifest-v$major.json"
+          fi
+          (cd dist && sha256sum -- * > SHA256SUMS)
       - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           files: dist/*

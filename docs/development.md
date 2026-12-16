@@ -46,8 +46,23 @@ Desktop reference images are in
 The [release workflow](../.github/workflows/release.yml) accepts tags in the
 form `vMAJOR.MINOR.PATCH`, with an optional prerelease suffix. It builds
 merged board images for address `0x0`, desktop archives, checksums, a
-`manifest.json` for the app, and ESP Web Tools manifests. Tags with a
+firmware manifest for the app, and ESP Web Tools manifests. Tags with a
 hyphen publish prereleases, which the normal update check ignores.
+
+The desktop can install firmware from the same SemVer major over USB or
+Bluetooth. The target version must match its release tag. The version
+already on the board can be older, so users can skip desktop releases.
+Keep minor and patch updates installable by earlier desktops in that major.
+In particular, only list images that can boot with the recorded board ID
+and existing flash layout in `boards`. Images requiring extra setup or a
+stored profile need a separate list that older installers ignore.
+
+Through v2 the published catalog is `manifest.json`. From v3, release
+packaging names it `manifest-v3.json`, `manifest-v4.json`, and so on.
+Pre-2.9 apps look only for `manifest.json` and stop if it is missing.
+They read binary filenames from that file, so changing the binary names
+alone would still let them flash incompatible firmware. The v2.9 app
+checks the release tag first and can still offer the desktop upgrade.
 
 See the [porting guide](porting/adding-a-board.md) for the full checklist.
 A new board needs a display-name entry in `tools/ci/make_manifest.py` as

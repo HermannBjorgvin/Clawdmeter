@@ -374,6 +374,8 @@ impl StatusSnapshot {
     /// An update is available for the device.
     pub fn update_available(&self) -> Option<&str> {
         let latest = self.latest_firmware.as_deref()?;
+        use clawdmeter_flash::release;
+        release::check_firmware(release::installer_version(), latest).ok()?;
         match self.device_firmware.as_deref() {
             // Local builds report `dev` (CLAWD_VERSION's default): not a
             // release, so nothing to compare against.
@@ -849,12 +851,16 @@ mod tests {
 
     #[test]
     fn update_available_needs_a_known_device_version() {
-        let mut s = StatusSnapshot { latest_firmware: Some("v1.9.0".into()), ..Default::default() };
+        let mut s = StatusSnapshot { latest_firmware: Some("v2.9.0".into()), ..Default::default() };
         assert_eq!(s.update_available(), None);
-        s.device_firmware = Some("1.8.2".into());
-        assert_eq!(s.update_available(), Some("v1.9.0"));
-        s.device_firmware = Some("1.9.0".into());
+        s.device_firmware = Some("2.8.2".into());
+        assert_eq!(s.update_available(), Some("v2.9.0"));
+        s.device_firmware = Some("2.9.0".into());
         assert_eq!(s.update_available(), None);
+        s.latest_firmware = Some("v3.0.0".into());
+        assert_eq!(s.update_available(), None, "only the desktop update is available");
+        assert_eq!(s.app_update("2.9.0").as_deref(), Some("v3.0.0"));
+        s.latest_firmware = Some("v2.9.0".into());
         s.device_firmware = Some("dev".into());
         assert_eq!(s.update_available(), None, "a local build is not offered a release");
     }
