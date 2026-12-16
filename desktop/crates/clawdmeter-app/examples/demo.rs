@@ -7,7 +7,7 @@
 //! HOME=/tmp/cm XDG_CACHE_HOME=/tmp/cm/.cache \
 //!   cargo run -p clawdmeter-app --example demo -- [--page PAGE] [--status connected|searching|off]
 //!   [--board none|fresh|current|old|custom] [--env ENV] [--setup welcome|board|flash|pair|hooks|done] [--hooks-preview]
-//!   [--flash-to identify|ports|wiring|firmware|flash|done] [--shop] [--accounts retrying] [--refresh wait|checking]
+//!   [--flash-to identify|controller|ports|wiring|firmware|flash|done] [--shop] [--accounts retrying] [--refresh wait|checking]
 //!   [--app-update download|downloading|ready|failed|none|linux|linux-menu]
 //!   [--advanced] [--session idle|week] [--buttons custom] [--edit primary|secondary|pwr] [--record]
 //!   [--firmware-skipped] [--codex week|5h|listed] [--resets N] [--fable PCT] [--week PCT]
@@ -432,6 +432,7 @@ fn main() {
         let env = arg(&args, "--env").unwrap_or_else(|| if board == "custom" { diy::ENV.into() } else { ENV.into() });
         let panel = arg(&args, "--panel").map(|id| diy::Panel::ALL[id.parse::<usize>().expect("panel ID")]);
         let custom = board == "custom";
+        let controller = diy::Controller::from_env(&env);
         let hw: Arc<dyn FlashHardware> = Arc::new(FakeBoard { kind: board, env });
         let overview = cx.new(|cx| OverviewView::new(p.clone(), cx));
         let settings = cx.new(|cx| SettingsView::with_usb(p.clone(), Page::Device, false, cx));
@@ -499,6 +500,10 @@ fn main() {
                         }
                         (_, FlashStep::Connect) if custom => {
                             f.custom_setup(cx);
+                            if target == "controller" {
+                                return true;
+                            }
+                            f.choose_controller(controller.expect("custom controller"), cx);
                             if target == "ports" {
                                 return true;
                             }

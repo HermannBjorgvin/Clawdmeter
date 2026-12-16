@@ -223,6 +223,9 @@ pub struct FlasherView {
     source: Option<Result<Source, (String, bool)>>,
     /// Some from explicitly entering the USB adapter chooser until restart.
     custom_ports: Option<Vec<String>>,
+    choosing_controller: bool,
+    profile_help: wiring::Help,
+    selected_controller: Option<diy::Controller>,
     another_port: bool,
     /// A draft never replaces the detected board or its saved wiring.
     wiring: Option<wiring::Editor>,
@@ -337,6 +340,9 @@ impl FlasherView {
             details: false,
             source: None,
             custom_ports: None,
+            choosing_controller: false,
+            profile_help: wiring::Help::Closed,
+            selected_controller: None,
             another_port: false,
             wiring: None,
             port: None,
@@ -564,7 +570,12 @@ impl FlasherView {
         if self.via == Via::Bluetooth && self.step == Step::Flash {
             self.follow_bluetooth(cx);
         }
-        if self.active && self.step == Step::Connect && !self.probing && self.ticks.is_multiple_of(2) {
+        if self.active
+            && self.step == Step::Connect
+            && !self.choosing_controller
+            && !self.probing
+            && self.ticks.is_multiple_of(2)
+        {
             if self.custom_ports.is_some() {
                 self.custom_ports = Some(self.hw.custom_ports());
             } else if let Some(p) = self.hw.ports().into_iter().next() {
@@ -589,6 +600,36 @@ impl FlasherView {
         if self.active {
             cx.notify();
         }
+    }
+
+    /// Start a new build. A controller choice never overrides the ROM probe.
+    pub fn choose_controller(&mut self, selected: diy::Controller, cx: &mut Context<Self>) {
+        if !self.choosing_controller
+            || !matches!(&self.source, Some(Ok(s)) if s.manifest().board(selected.env()).is_some())
+        {
+            return;
+        }
+        if self.controller() == Some(selected) {
+            self.choosing_controller = false;
+            self.selected_controller = Some(selected);
+            self.edit_wiring(cx);
+        } else {
+            self.open_custom_ports(Some(selected), cx);
+        }
+    }
+
+    /// A configured board can supply both its controller and display.
+    pub fn choose_existing(&mut self, cx: &mut Context<Self>) {
+        if self.choosing_controller {
+            self.open_custom_ports(None, cx);
+        }
+    }
+
+    fn open_custom_ports(&mut self, selected: Option<diy::Controller>, cx: &mut Context<Self>) {
+        self.restart();
+        self.selected_controller = selected;
+        self.custom_ports = Some(self.hw.custom_ports());
+        cx.notify();
     }
 
     fn identify(&mut self, cx: &mut Context<Self>) {
@@ -655,6 +696,13 @@ impl FlasherView {
                                 "The saved controller doesn’t match the USB device. Reconnect and try again.".into(),
                             );
                             return;
+                        }
+                        if let (Some(expected), Some(actual)) = (v.selected_controller, &chip) {
+                            if expected.chip() != actual.chip {
+                                v.error = Some(format!("This port has an {}. Choose the port for your {} or go back to change the controller.",
+                                    device::pretty_chip(&actual.chip), expected.name()));
+                                return;
+                            }
                         }
                         v.chip = chip;
                         if let Some(i) = &info {
@@ -999,15 +1047,32 @@ impl FlasherView {
 
     /// One step back (the wizard's Back). False at the first step.
     pub fn back(&mut self) -> bool {
+        self.profile_help = wiring::Help::Closed;
         match self.step {
-            Step::Connect if self.custom_ports.is_some() => self.restart(),
+            // An unconfigured adapter selected through Update has no board
+            // candidates. Back should return directly to its port list.
+            Step::Connect | Step::Identify
+                if self.choosing_controller && (self.custom_ports.is_none() || self.info.is_some()) =>
+            {
+                self.choosing_controller = false;
+            }
+            Step::Connect if self.custom_ports.is_some() => {
+                self.restart();
+                self.choosing_controller = true;
+            }
             Step::Connect => return false,
             Step::Identify if self.wiring.is_some() && (self.info.is_some() || self.custom_ports.is_none()) => {
                 self.wiring = None;
+                self.choosing_controller = self.custom_ports.is_none() && self.saved_profile().is_none();
+                if self.choosing_controller {
+                    self.selected_controller = None;
+                }
             }
             Step::Identify if self.custom_ports.is_some() => {
                 let ports = self.custom_ports.take();
+                let controller = self.selected_controller;
                 self.restart();
+                self.selected_controller = controller;
                 self.custom_ports = ports;
             }
             Step::Identify | Step::Done => self.restart(),
@@ -1023,6 +1088,9 @@ impl FlasherView {
     pub fn restart(&mut self) {
         self.step = Step::Connect;
         self.custom_ports = None;
+        self.profile_help = wiring::Help::Closed;
+        self.choosing_controller = false;
+        self.selected_controller = None;
         self.another_port = false;
         self.wiring = None;
         self.port = None;
@@ -1048,8 +1116,13 @@ impl FlasherView {
 
     fn steps(&self, t: &Theme) -> impl IntoElement {
         let mut row = div().flex().items_center().gap(px(6.)).flex_wrap();
-        for (i, s) in STEPS.iter().enumerate() {
-            let (done, on) = (i < self.step.index(), i == self.step.index());
+        let custom = self.choosing_controller
+            || (self.step == Step::Connect && self.selected_controller.is_some())
+            || self.wiring.is_some();
+        let steps = if custom { &["Controller", "Screen", "Review", "Flash", "Done"] } else { &STEPS };
+        let current = if self.choosing_controller { 0 } else { self.step.index() };
+        for (i, s) in steps.iter().enumerate() {
+            let (done, on) = (i < current, i == current);
             let c = if on {
                 t.accent
             } else if done {
@@ -1292,8 +1365,11 @@ impl FlasherView {
             ));
         }
         let latest = self.source.as_ref().and_then(|s| s.as_ref().ok()).map(Source::version).unwrap_or_default();
-        if self.custom_ports.is_some() && self.error.is_some() {
-            return d;
+        if self.error.is_some() && self.candidates.is_empty() {
+            if self.custom_ports.is_none() && self.another_port {
+                d = d.child(self.custom_link(t, cx, false));
+            }
+            return d.child(self.missing_profile(t, wiring::Missing::Connection(self.selected_controller), cx));
         }
         let up_to_date = self.up_to_date();
         let hint = match (&self.info, self.candidates.len()) {
@@ -1756,6 +1832,7 @@ impl Render for FlasherView {
         let t = Theme::for_appearance(window.appearance());
         let setup = self.mode == FlashMode::Setup;
         let view = match self.step {
+            Step::Connect | Step::Identify if self.choosing_controller => self.controller_view(&t, cx),
             Step::Connect if self.custom_ports.is_some() => self.ports_view(&t, cx),
             Step::Connect => self.connect_view(&t, cx),
             Step::Identify if self.wiring.is_some() => self.wiring_view(&t, window, cx),
@@ -2021,6 +2098,7 @@ pub(crate) mod tests {
         });
         cx.executor().advance_clock(REFRESH * 4);
         click(cx, "custom-setup");
+        click(cx, "controller-esp32");
         cx.executor().advance_clock(REFRESH * 4);
         cx.run_until_parked();
         view.read_with(cx, |v, _| {
@@ -2097,11 +2175,146 @@ pub(crate) mod tests {
         assert!(cx.debug_bounds("other-custom-port").is_none());
         click(cx, "show-all");
         click(cx, "other-custom-port");
+        click(cx, "controller-esp32");
         cx.executor().advance_clock(REFRESH * 4);
         view.read_with(cx, |v, _| {
             assert_eq!(v.step(), Step::Connect);
             assert!(v.custom_ports.is_some() && v.port.is_none());
         });
+        let _ = std::fs::remove_dir_all(&paths.home);
+    }
+
+    #[gpui::test]
+    fn unsupported_hardware_prompts_are_opt_in_and_match_the_step(cx: &mut TestAppContext) {
+        let (manifest, paths) = release_dir("profile-prompts");
+        let hw = Arc::new(FakeBoard { bridge: true, ..Default::default() });
+        let fake = hw.clone();
+        let p = paths.clone();
+        let (view, cx) = cx.add_window_view(move |_, cx| {
+            let mut v = FlasherView::with_hardware(p, Some(manifest), fake, cx);
+            v.set_active(true, cx);
+            v
+        });
+        cx.simulate_resize(gpui::size(px(440.), px(640.)));
+        click(cx, "custom-setup");
+        assert!(cx.debug_bounds("copy-profile-prompt").is_none());
+        click(cx, "profile-help");
+        assert!(cx.debug_bounds("copy-profile-prompt").unwrap().right() <= px(440.));
+        click(cx, "copy-profile-prompt");
+        let text = cx.read_from_clipboard().unwrap().text().unwrap();
+        assert!(text.contains("controller profile") && text.contains("catalog.def"));
+        click(cx, "controller-esp32");
+        click(cx, "profile-help");
+        click(cx, "copy-profile-prompt");
+        assert!(cx.read_from_clipboard().unwrap().text().unwrap().contains("USB detection"));
+        assert_eq!(*hw.probes.lock().unwrap(), 0);
+        click(cx, "port-0");
+        view.read_with(cx, |v, _| assert!(v.profile_help == wiring::Help::Closed));
+        click(cx, "profile-help");
+        assert!(cx.debug_bounds("copy-profile-prompt").unwrap().right() <= px(440.));
+        click(cx, "copy-profile-prompt");
+        let text = cx.read_from_clipboard().unwrap().text().unwrap();
+        assert!(text.contains("screen profile for my ESP32") && !text.contains("ttyUSB"));
+        assert!(hw.flashed.lock().unwrap().is_none());
+        let _ = std::fs::remove_dir_all(&paths.home);
+    }
+
+    #[gpui::test]
+    fn an_unconfigured_board_in_update_can_go_back_to_port_selection(cx: &mut TestAppContext) {
+        let (manifest, paths) = release_dir("update-blank");
+        let hw = Arc::new(FakeBoard { bridge: true, ..Default::default() });
+        let p = paths.clone();
+        let (view, cx) = cx.add_window_view(move |_, cx| {
+            let mut v = FlasherView::with_hardware(p, Some(manifest), hw, cx);
+            v.set_active(true, cx);
+            v
+        });
+        click(cx, "custom-setup");
+        click(cx, "existing-board");
+        click(cx, "port-0");
+        view.read_with(cx, |v, _| assert!(v.choosing_controller));
+        click(cx, "custom-back");
+        view.read_with(cx, |v, _| {
+            assert!(v.step == Step::Connect && !v.choosing_controller && v.custom_ports.is_some())
+        });
+        let _ = std::fs::remove_dir_all(&paths.home);
+    }
+
+    #[gpui::test]
+    fn controller_choice_cannot_override_a_different_chip(cx: &mut TestAppContext) {
+        let (manifest, paths) = release_dir("wrong-base");
+        let hw = Arc::new(FakeBoard { bridge: true, ..Default::default() });
+        let fake = hw.clone();
+        let p = paths.clone();
+        let (view, cx) = cx.add_window_view(move |_, cx| {
+            let mut v = FlasherView::with_hardware(p, Some(manifest), fake, cx);
+            v.set_active(true, cx);
+            v
+        });
+        click(cx, "custom-setup");
+        click(cx, "controller-esp32c6");
+        assert_eq!(*hw.probes.lock().unwrap(), 0);
+        click(cx, "port-0");
+        view.read_with(cx, |v, _| {
+            assert!(v.error.as_deref().unwrap().contains("ESP32-C6"));
+            assert!(v.wiring.is_none() && v.picked().is_none());
+        });
+        click(cx, "err-retry");
+        click(cx, "custom-back");
+        click(cx, "controller-esp32");
+        click(cx, "port-0");
+        view.read_with(cx, |v, _| assert_eq!(v.controller(), Some(diy::Controller::Esp32)));
+        assert!(hw.flashed.lock().unwrap().is_none());
+        let _ = std::fs::remove_dir_all(&paths.home);
+    }
+
+    #[gpui::test]
+    fn cancelling_edits_keeps_the_controller_for_port_retry(cx: &mut TestAppContext) {
+        let (manifest, paths) = release_dir("controller-retry");
+        let hw = Arc::new(FakeBoard { bridge: true, ..Default::default() });
+        *hw.reports.lock().unwrap() = Some(FirmwareInfo {
+            env: diy::ENV.into(),
+            ver: "dev".into(),
+            rev: Profile::default().encode(),
+            link: "ble".into(),
+        });
+        let p = paths.clone();
+        let (view, cx) = cx.add_window_view(move |_, cx| {
+            let mut v = FlasherView::with_hardware(p, Some(manifest), hw, cx);
+            v.set_active(true, cx);
+            v
+        });
+        click(cx, "custom-setup");
+        click(cx, "controller-esp32");
+        click(cx, "port-0");
+        click(cx, "custom-setup");
+        click(cx, "custom-back");
+        view.update(cx, |v, _| {
+            assert!(v.wiring.is_none() && v.back());
+            assert!(v.step == Step::Connect && v.custom_ports.is_some());
+            assert_eq!(v.selected_controller, Some(diy::Controller::Esp32));
+        });
+        let _ = std::fs::remove_dir_all(&paths.home);
+    }
+
+    #[gpui::test]
+    fn a_failed_automatic_probe_still_offers_other_adapters(cx: &mut TestAppContext) {
+        let (manifest, paths) = release_dir("failed-auto");
+        let hw = Arc::new(FakeBoard { controller: Some(diy::Controller::S3), ..Default::default() });
+        *hw.reports.lock().unwrap() =
+            Some(FirmwareInfo { env: diy::ENV.into(), ver: "dev".into(), rev: String::new(), link: "setup".into() });
+        let p = paths.clone();
+        let (view, cx) = cx.add_window_view(move |_, cx| {
+            let mut v = FlasherView::with_hardware(p, Some(manifest), hw, cx);
+            v.set_active(true, cx);
+            v
+        });
+        cx.executor().advance_clock(REFRESH * 4);
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| assert!(v.error.is_some()));
+        click(cx, "other-custom-port");
+        click(cx, "controller-esp32");
+        view.read_with(cx, |v, _| assert!(v.step == Step::Connect && v.custom_ports.is_some()));
         let _ = std::fs::remove_dir_all(&paths.home);
     }
 
@@ -2124,6 +2337,7 @@ pub(crate) mod tests {
         });
         assert!(cx.debug_bounds("other-custom-port").is_some());
         click(cx, "custom-setup");
+        click(cx, "controller-esp32s3");
         click(cx, "screen");
         cx.simulate_keystrokes("end enter");
         cx.run_until_parked();
@@ -2197,6 +2411,7 @@ pub(crate) mod tests {
             assert_eq!(v.shown, 1);
         });
         click(cx, "other-custom-port");
+        click(cx, "controller-esp32");
         view.read_with(cx, |v, _| assert!(v.custom_ports.is_some() && v.port.is_none()));
         let _ = std::fs::remove_dir_all(&paths.home);
     }
@@ -2217,6 +2432,7 @@ pub(crate) mod tests {
             v
         });
         click(cx, "custom-setup");
+        click(cx, "existing-board");
         click(cx, "port-0");
         view.read_with(cx, |v, _| {
             assert_eq!(v.picked(), Some(diy::ENV));
@@ -2285,6 +2501,7 @@ pub(crate) mod tests {
             assert!(v.profile().is_none());
         });
         click(cx, "configure");
+        click(cx, "controller-esp32");
         click(cx, "pin-2");
         click(cx, "gpio-15");
         click(cx, "pin-3");

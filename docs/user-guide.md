@@ -103,8 +103,9 @@ separately powered display module. For a board with a built-in display,
 choose its model in **Flash** to keep its buttons, power management and touch support.
 
 1. Connect a classic ESP32 through its USB serial adapter, or use the native USB
-   port on an S3 or C6. Open **Flash → Set up a custom board**. Select the port
-   if prompted. Flash reads the controller from the chip.
+   port on an S3 or C6. Open **Flash → Set up a custom board**.
+   Choose the controller, then select the USB port if prompted. Flash checks
+   your choice against the chip.
 2. Choose the screen by driver, resolution and bus. For a round CO5300
    with 466×466 pixels, also match the module size so the image is centered.
 3. Match the GPIOs to your wiring. On SPI screens, SCK and MOSI may be
@@ -121,6 +122,11 @@ choose its model in **Flash** to keep its buttons, power management and touch su
 | QSPI | CO5300 | 368×448, 410×502, 466×466 round (two variants), 480×480 |
 | QSPI | SH8601 or RM690B0 | 368×448 or 466×466 round for SH8601, 450×600 for RM690B0 |
 
+If your hardware is missing, expand **Controller not listed?**, **Board not detected?**
+or **Screen not listed?** and choose **Copy prompt**. Paste it into your coding
+agent with a product link or datasheet. The prompt includes the controller family
+when known. It omits USB paths, device addresses and wiring.
+
 QSPI modules stay upright. The 135×240 screen supports 0° and 180°.
 Other SPI screens support all four rotations. If you’re changing the wiring
 on an existing build, disconnect the old screen before setup. Power down
@@ -131,10 +137,13 @@ For example, [alexscemo’s 1.9″ ST7789 build](https://github.com/HermannBjorg
 uses 170×320, CS on GPIO 15, DC on GPIO 2 and an initial rotation of 180°.
 The other settings match the classic ESP32 defaults.
 
+![Choose a controller](../desktop/docs/screenshots/flash-controller.png)
+
 ![Custom ESP32 wiring editor](../desktop/docs/screenshots/flash-wiring.png)
 
 A rotation chosen in **Device** takes precedence when Bluetooth reconnects.
-For updates, reconnect over USB. On a classic ESP32, choose **Set up a custom board** and select the port.
+For updates, reconnect over USB. On a classic ESP32, choose **Set up a custom
+board → Update a configured board** and select the port.
 The app reads the display and wiring from the board, even on another computer.
 Select **Continue** to keep them or **Change display or wiring** to edit them.
 If setup was interrupted or the saved settings were erased, enter the wiring again.

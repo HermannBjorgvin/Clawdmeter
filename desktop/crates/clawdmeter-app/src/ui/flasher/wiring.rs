@@ -10,6 +10,41 @@ use crate::ui::widgets::{menu_button, menu_row, popover_menu, segmented, toggle}
 
 const SCREEN_WIDTH: f32 = 352.;
 
+#[derive(Default, PartialEq, Eq)]
+pub(super) enum Help {
+    #[default]
+    Closed,
+    Open,
+    Copied,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Missing {
+    Controller,
+    Connection(Option<Controller>),
+    Screen(Controller),
+}
+
+impl Missing {
+    fn prompt(self) -> String {
+        let request = match self {
+            Self::Controller => "Help me add a controller profile for my board. Ask for the exact board and chip, flash size, USB interface and a pinout or product link.".to_owned(),
+            Self::Connection(controller) => format!(
+                "Flash cannot identify my {}. Ask for its exact model, operating system, USB connection and the error I see. Check USB detection and existing support before proposing a controller profile.",
+                controller.map_or("board", Controller::name)
+            ),
+            Self::Screen(controller) => format!(
+                "Help me add a screen profile for my {}. Ask for the screen model, driver, resolution, bus and a datasheet or product link. Verify initialization, offsets and rotation.",
+                controller.name()
+            ),
+        };
+        format!("{request}\n\nUse https://github.com/HermannBjorgvin/Clawdmeter. Read docs/porting/adding-a-board.md and firmware/src/boards/diy_esp32/catalog.def. \
+            Check whether an existing profile works first. If a new one is needed, verify compatibility and pin constraints from the documentation. \
+            Ask me about missing details instead of guessing. Implement the smallest compatible change, preserve existing profile IDs, run the relevant tests and show me the diff. \
+            Leave flashing and publishing to me.")
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Menu {
     Screen,
@@ -55,7 +90,124 @@ fn pin_label(pin: u8) -> String {
     }
 }
 
+// The family identifies the chip. Module shapes and connectors vary by vendor.
+fn controller_symbol(c: Controller) -> gpui::Div {
+    let mark = match c {
+        Controller::Esp32 => "32",
+        Controller::S3 => "S3",
+        Controller::C6 => "C6",
+    };
+    let contacts = |vertical: bool| {
+        div().flex().gap(px(4.)).when(vertical, |d| d.flex_col()).children((0..8).map(|_| {
+            div().rounded(px(1.)).bg(rgb(0xc5a36a)).w(px(if vertical { 6. } else { 3. })).h(px(if vertical {
+                3.
+            } else {
+                6.
+            }))
+        }))
+    };
+    div()
+        .flex()
+        .flex_col()
+        .items_center()
+        .my(px(10.))
+        .child(contacts(false))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .child(contacts(true))
+                .child(
+                    div()
+                        .relative()
+                        .size(px(70.))
+                        .bg(rgb(0x23282c))
+                        .rounded(px(6.))
+                        .border_2()
+                        .border_color(rgb(0x454c52))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            div()
+                                .absolute()
+                                .left(px(6.))
+                                .top(px(6.))
+                                .size(px(5.))
+                                .rounded(px(R_PILL))
+                                .bg(rgb(0x747e82)),
+                        )
+                        .child(div().font_family(FONT_MONO).text_size(px(24.)).text_color(rgb(0xd8dcdb)).child(mark)),
+                )
+                .child(contacts(true)),
+        )
+        .child(contacts(false))
+}
+
 impl FlasherView {
+    pub(super) fn missing_profile(&self, t: &Theme, missing: Missing, cx: &mut Context<Self>) -> gpui::Div {
+        let (label, note) = match missing {
+            Missing::Controller => {
+                ("Controller not listed?", "Give your coding agent this prompt and a link to your board.")
+            }
+            Missing::Screen(_) => {
+                ("Screen not listed?", "Give your coding agent this prompt and a link to your screen.")
+            }
+            Missing::Connection(_) => {
+                ("Board not detected?", "Ask your coding agent to check USB and profile support.")
+            }
+        };
+        let open = self.profile_help != Help::Closed;
+        let me = cx.entity().downgrade();
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .child(
+                div().flex().child(
+                    div()
+                        .id("profile-help")
+                        .debug_selector(|| "profile-help".into())
+                        .flex()
+                        .items_center()
+                        .gap(px(4.))
+                        .cursor_pointer()
+                        .text_size(px(13.))
+                        .text_color(t.dim)
+                        .hover(|s| s.text_color(t.focus))
+                        .child(icon(if open { "chevron-down" } else { "chevron-right" }, 14., t.dim))
+                        .child(label)
+                        .on_click(cx.listener(move |v, _, _, cx| {
+                            v.profile_help = if open { Help::Closed } else { Help::Open };
+                            cx.notify();
+                        })),
+                ),
+            )
+            .when(open, |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(12.))
+                        .child(div().flex_1().min_w_0().max_w(px(300.)).child(para(t, note)))
+                        .child(button(
+                            t,
+                            "copy-profile-prompt",
+                            if self.profile_help == Help::Copied { "Copied" } else { "Copy prompt" },
+                            ButtonKind::Small,
+                            true,
+                            move |_, _, cx| {
+                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(missing.prompt()));
+                                let _ = me.update(cx, |v, cx| {
+                                    v.profile_help = Help::Copied;
+                                    cx.notify();
+                                });
+                            },
+                        )),
+                )
+            })
+    }
+
     pub(super) fn saved_profile(&self) -> Option<Profile> {
         let profile = Profile::from_info(self.info.as_ref()?)?;
         (profile.controller == self.controller()?).then_some(profile)
@@ -84,7 +236,8 @@ impl FlasherView {
         let image = self.source.as_ref()?.as_ref().ok()?.manifest().board(controller.env())?;
         (self.via == Via::Usb
             && chip.mac.as_deref().is_some_and(|mac| !mac.is_empty())
-            && chip.flash_mb? >= image.flash_mb()?.max(4)
+            && chip.flash_mb? >= 4
+            && image.flash_mb() == Some(4)
             && Controller::from_chip(&image.chip_id()) == Some(controller))
         .then_some(controller)
     }
@@ -93,13 +246,13 @@ impl FlasherView {
         self.controller().is_some()
     }
 
-    /// Enter the adapter chooser. Never probe a USB serial bridge automatically.
+    /// Choose a controller before configuring a new build.
     pub fn custom_setup(&mut self, cx: &mut Context<Self>) {
         if self.probing || !matches!(self.step, Step::Connect | Step::Identify) {
             return;
         }
         self.restart();
-        self.custom_ports = Some(self.hw.custom_ports());
+        self.choosing_controller = true;
         cx.notify();
     }
 
@@ -112,6 +265,7 @@ impl FlasherView {
         {
             return;
         }
+        self.profile_help = Help::Closed;
         self.port = Some(port.to_owned());
         self.step = Step::Identify;
         self.identify(cx);
@@ -122,6 +276,12 @@ impl FlasherView {
     pub fn edit_wiring(&mut self, cx: &mut Context<Self>) {
         let Some(controller) = self.controller() else { return };
         if self.step != Step::Identify || self.wiring.is_some() {
+            return;
+        }
+        self.profile_help = Help::Closed;
+        if self.selected_controller.is_none() && self.saved_profile().is_none() {
+            self.choosing_controller = true;
+            cx.notify();
             return;
         }
         let mut screens: Vec<_> = controller.panels().collect();
@@ -188,14 +348,97 @@ impl FlasherView {
         })
     }
 
+    pub(super) fn controller_view(&self, t: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+        let detected = self.controller();
+        let heading = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .child(div().font_family(FONT_DISPLAY).text_size(px(20.)).child("Choose a controller"))
+            .when_some(detected, |d, c| d.child(pill(t, format!("{} detected", c.name()), Tone::Ok)));
+        let mut body = div().flex().flex_col().gap(px(14.)).child(heading);
+        if let Some(problem) = self.source_problem(t, cx) {
+            body = body.child(problem);
+        } else if !self.has_custom_image() {
+            body = body.child(notice(t, Tone::Warn, "This release has no firmware for custom boards."));
+        } else if let Some(Ok(source)) = &self.source {
+            let hint = if detected.is_some() {
+                "Choose a different controller to switch USB ports."
+            } else {
+                "Your board needs at least 4 MB of flash."
+            };
+            let mut cards = div().grid().grid_cols(3).gap(px(10.));
+            for controller in Controller::ALL {
+                let id = format!("controller-{}", controller.chip());
+                let available = source
+                    .manifest()
+                    .board(controller.env())
+                    .is_some_and(|image| image.chip_id() == controller.chip() && image.flash_mb() == Some(4));
+                let current = detected == Some(controller);
+                let detail = match (available, controller) {
+                    (false, _) => "No firmware",
+                    (true, Controller::Esp32) => "USB serial",
+                    (true, _) => "Native USB",
+                };
+                cards = cards.child(
+                    div()
+                        .id(SharedString::from(id.clone()))
+                        .debug_selector(move || id)
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .min_w_0()
+                        .gap(px(4.))
+                        .py(px(16.))
+                        .rounded(px(R_M))
+                        .border_1()
+                        .border_color(if current { t.accent } else { t.line })
+                        .when(current, |d| d.bg(t.panel))
+                        .child(controller_symbol(controller))
+                        .child(div().text_size(px(15.)).child(controller.name()))
+                        .child(div().text_size(px(12.5)).text_color(t.dim).child(detail))
+                        .when(!available, |d| d.opacity(0.5))
+                        .when(available, |d| {
+                            d.cursor_pointer()
+                                .hover(|s| s.bg(t.selected))
+                                .on_click(cx.listener(move |v, _, _, cx| v.choose_controller(controller, cx)))
+                        }),
+                );
+            }
+            body = body.child(para(t, hint)).child(cards);
+        }
+        body.child(self.missing_profile(t, Missing::Controller, cx)).child(
+            div().flex().items_center().justify_between().child(self.custom_back(t, cx)).when(
+                detected.is_none(),
+                |d| {
+                    d.child(button(
+                        t,
+                        "existing-board",
+                        "Update a configured board",
+                        ButtonKind::Small,
+                        self.has_custom_image(),
+                        cx.listener(|v, _, _, cx| v.choose_existing(cx)),
+                    ))
+                },
+            ),
+        )
+    }
+
     pub(super) fn ports_view(&self, t: &Theme, cx: &mut Context<Self>) -> gpui::Div {
-        let hardware = "Use a USB serial adapter for ESP32 or native USB for ESP32-S3 and ESP32-C6. \
-                        Your board needs at least 4 MB of flash.";
+        let title = self.selected_controller.map_or_else(
+            || "Connect a configured board".to_owned(),
+            |controller| format!("Connect your {}", controller.name()),
+        );
+        let hardware = match self.selected_controller {
+            Some(Controller::Esp32) => "Use the board’s USB serial adapter.",
+            Some(Controller::S3 | Controller::C6) => "Use the board’s native USB port, usually marked USB or USB-JTAG.",
+            None => "Choose the board’s USB port to read its saved display and wiring.",
+        };
         let mut body = div()
             .flex()
             .flex_col()
             .gap(px(14.))
-            .child(div().font_family(FONT_DISPLAY).text_size(px(20.)).child("Connect a custom board"))
+            .child(div().font_family(FONT_DISPLAY).text_size(px(20.)).child(title))
             .child(
                 div()
                     .flex()
@@ -204,7 +447,7 @@ impl FlasherView {
                     .child(board_art(boards::board(diy::ENV).unwrap(), 116., 120.))
                     .child(div().flex_1().min_w_0().child(para(t, hardware))),
             )
-            .child(div().text_size(px(14.)).child("Choose your board’s USB port"));
+            .child(div().text_size(px(14.)).child("Choose a USB port"));
         if let Some(problem) = self.source_problem(t, cx) {
             body = body.child(problem);
         } else if !self.has_custom_image() {
@@ -234,7 +477,8 @@ impl FlasherView {
                 "Unplug and reconnect your board to see which port appears. Checking it may restart the board.",
             ));
         }
-        body.child(self.custom_back(t, cx))
+        body.child(self.missing_profile(t, Missing::Connection(self.selected_controller), cx))
+            .child(self.custom_back(t, cx))
     }
 
     fn change_wiring(&mut self, cx: &mut Context<Self>, edit: impl FnOnce(&mut Editor)) {
@@ -313,6 +557,7 @@ impl FlasherView {
                     .child(display(p)),
             )
             .when(!p.panel.qspi(), |d| d.child(editor.orientation(t, cx)))
+            .child(self.missing_profile(t, Missing::Screen(p.controller), cx))
             .child(div().flex().items_center().justify_between().child(self.custom_back(t, cx)).child(button(
                 t,
                 "review",
