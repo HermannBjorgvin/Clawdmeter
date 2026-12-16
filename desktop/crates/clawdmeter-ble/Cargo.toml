@@ -19,6 +19,3 @@ sha2.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 dbus = "0.9"
-
-[dev-dependencies]
-tokio = { workspace = true, features = ["rt", "macros", "test-util"] }

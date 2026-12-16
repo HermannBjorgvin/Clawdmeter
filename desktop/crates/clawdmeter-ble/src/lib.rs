@@ -472,8 +472,7 @@ impl DeviceLink {
         cache: &AddressCache,
         opts: &LinkOptions,
     ) -> Result<(DeviceLink, DeviceEvents), LinkError> {
-        let (adapter, at) = bluetooth.adapter_at().await?;
-        let adapter = &adapter;
+        let adapter = &bluetooth.adapter().await?;
         // The adapter is kept for the app's lifetime, and WinRT keeps every
         // peripheral it handed out, with its device session, connected flag
         // and discovered services. Start each attempt from fresh ones, as a
@@ -503,7 +502,7 @@ impl DeviceLink {
         }
         let mut last_err = LinkError::NotFound;
         for cand in connect_order(&cands, cached.as_deref()) {
-            match Self::connect(cand.clone(), opts, bluetooth, at.lost_connections).await {
+            match Self::connect(cand.clone(), opts).await {
                 Ok(ok) => {
                     if cached.as_deref() != Some(cand.key.as_str()) {
                         let _ = cache.save(&cand.key);
@@ -539,14 +538,8 @@ impl DeviceLink {
         Err(last_err)
     }
 
-    /// Connect to a specific candidate, found on `bluetooth`'s adapter when
-    /// `lost_at` connections had been lost.
-    async fn connect(
-        cand: Candidate,
-        opts: &LinkOptions,
-        bluetooth: &Bluetooth,
-        lost_at: u64,
-    ) -> Result<(DeviceLink, DeviceEvents), LinkError> {
+    /// Connect to a specific candidate.
+    async fn connect(cand: Candidate, opts: &LinkOptions) -> Result<(DeviceLink, DeviceEvents), LinkError> {
         let p = cand.peripheral;
         if !p.is_connected().await.unwrap_or(false) {
             let r = match tokio::time::timeout(opts.connect_timeout, p.connect()).await {
@@ -590,9 +583,7 @@ impl DeviceLink {
             // Listen before subscribing: the device fires its REQ notify
             // inside the subscribe (it asks only when it has no data yet).
             match p.notifications().await {
-                Ok(stream) => {
-                    forwarder = Some(spawn_event_forwarder(stream, tx, replies.clone(), bluetooth.clone(), lost_at))
-                }
+                Ok(stream) => forwarder = Some(spawn_event_forwarder(stream, tx, replies.clone())),
                 Err(e) => log::warn!("no notification stream: {e}"),
             }
         }
@@ -1162,8 +1153,6 @@ fn spawn_event_forwarder(
     mut stream: Pin<Box<dyn Stream<Item = btleplug::api::ValueNotification> + Send>>,
     tx: mpsc::UnboundedSender<DeviceEvent>,
     replies: ReplyTap,
-    bluetooth: Bluetooth,
-    lost_at: u64,
 ) -> oneshot::Sender<()> {
     let (stop, mut stopped) = oneshot::channel::<()>();
     tokio::spawn(async move {
@@ -1189,7 +1178,6 @@ fn spawn_event_forwarder(
                 }
             }
         }
-        bluetooth.release(stream, lost_at).await;
     });
     stop
 }
