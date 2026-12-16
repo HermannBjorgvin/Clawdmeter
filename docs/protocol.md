@@ -187,18 +187,23 @@ A USB flash leaves no pending state.
 
 ### Custom display setup over USB
 
-Only `diy_esp32` accepts `profile <value>\n` at 115200 baud. A board without
+The `diy_esp32`, `diy_esp32s3` and `diy_esp32c6` images accept `profile <value>\n` at 115200 baud. A board without
 valid wiring answers `info` with an empty `rev` and `link: "setup"`. It waits
 without configuring the display pins. A valid write replies `{"profile":true}`
 and restarts. A rejected write replies `{"profile":false}`. The app checks
 both `env` and `rev` after restart. Reinstalling identical wiring skips the
 write, so a later Device orientation choice survives.
 
-The value is `spi1-` followed by nine bytes in lowercase hexadecimal.
-The first byte selects ST7789 170×320, ST7789 240×240, ST7789 240×320,
-or ILI9341 240×320 (0–3). In byte two, bits 0–1 are the initial clockwise
-quarter turns and bit 2 is inversion. Other bits must be zero. Six GPIOs
-follow in SCK, MOSI, CS, DC, RST, BL order. Only RST and BL may be `ff`
-(unwired). The last byte is CRC-8/SMBUS over the first eight.
+The value has a bus prefix followed by lowercase hexadecimal bytes. The first
+byte is the stable panel ID from [the shared catalog](../firmware/src/boards/diy_esp32/catalog.def).
+The second byte holds the initial clockwise quarter turns in bits 0–1 and
+inversion in bit 2. All other bits must be zero. GPIOs follow in the order
+below. The last byte is CRC-8/SMBUS over all preceding bytes, excluding the prefix.
+
+| Prefix | Bytes including CRC | GPIO order | Constraints |
+| --- | --- | --- | --- |
+| `spi1-` | 9 | SCK, MOSI, CS, DC, RST, BL | Only RST and BL may be `ff` (unwired). |
+| `qspi1-` | 10 | SCK, D0, CS, D1, RST, D2, D3 | All pins required, flags zero. |
+
 For example, `spi1-000612170f020420ab` encodes a 170×320 ST7789 with 180° rotation,
 inversion enabled and GPIOs 18, 23, 15, 2, 4 and 32.

@@ -16,6 +16,7 @@
 //!
 //! `--board custom` attaches a fresh USB serial adapter. Add `--flash-to
 //! ports` for the chooser or `--flash-to wiring` to open the editor.
+//! Add --env diy_esp32s3 or diy_esp32c6 and --panel 0..18 to choose a custom pairing.
 //! `--board old --env diy_esp32` reports a configured custom board.
 //!
 //! `--bluetooth` gives the connected board an INFO characteristic: `on`, a
@@ -112,8 +113,8 @@ impl FlashHardware for FakeBoard {
         Some(FirmwareInfo {
             env: self.env.clone(),
             ver: ver.into(),
-            rev: if self.env == diy::ENV {
-                Profile { rotation: 2, ..Profile::default() }.encode()
+            rev: if let Some(c) = diy::Controller::from_env(&self.env) {
+                Profile { rotation: 2, ..Profile::new(c) }.encode()
             } else {
                 String::new()
             },
@@ -122,8 +123,8 @@ impl FlashHardware for FakeBoard {
     }
     fn probe_chip(&self, _port: &str) -> Result<ChipInfo, DeviceError> {
         std::thread::sleep(Duration::from_millis(600));
-        if self.kind == "custom" || self.env == diy::ENV {
-            return Ok(ChipInfo { chip: "esp32".into(), flash_mb: Some(4), mac: Some("aa".into()), features: vec![] });
+        if let Some(c) = diy::Controller::from_env(&self.env) {
+            return Ok(ChipInfo { chip: c.chip().into(), flash_mb: Some(4), mac: Some("aa".into()), features: vec![] });
         }
         Ok(ChipInfo { chip: "esp32s3".into(), flash_mb: Some(16), mac: None, features: vec!["PSRAM".into()] })
     }
@@ -172,7 +173,7 @@ fn release(paths: &Paths) -> std::path::PathBuf {
     let mut boards: Vec<String> = clawdmeter_app::boards::BOARDS
         .iter()
         .map(|b| {
-            let chip = if b.chip.contains("C6") { "esp32c6" } else { "esp32s3" };
+            let chip = b.chip.replace('-', "").to_ascii_lowercase();
             let flash = if matches!(b.env, "waveshare_amoled_206" | "waveshare_amoled_175c") { "32MB" } else { "16MB" };
             let (f, s) = if b.env == ENV { (file.clone(), sha.clone()) } else { (format!("{}.bin", b.env), "00".into()) };
             format!(
@@ -182,7 +183,9 @@ fn release(paths: &Paths) -> std::path::PathBuf {
         })
         .collect();
     std::fs::write(dir.join("custom.bin"), &image).unwrap();
-    boards.push(format!(r#"{{"env":"{}","chip":"esp32","flash_size":"4MB","display_name":"Custom ESP32","file":"custom.bin","sha256":"{sha}"}}"#,diy::ENV));
+    for c in diy::Controller::ALL {
+        boards.push(format!(r#"{{"env":"{}","chip":"{}","flash_size":"4MB","display_name":"Custom {}","file":"custom.bin","sha256":"{sha}"}}"#,c.env(),c.chip(),c.name()));
+    }
     let manifest = format!(r#"{{"version":"{VERSION}","boards":[{}]}}"#, boards.join(","));
     std::fs::write(dir.join("manifest.json"), manifest).unwrap();
     dir.join("manifest.json")
@@ -426,7 +429,8 @@ fn main() {
 
     clawdmeter_app::ui::open_with_size(width, height, move |window, cx| {
         let p = paths.clone();
-        let env = arg(&args, "--env").unwrap_or_else(|| ENV.into());
+        let env = arg(&args, "--env").unwrap_or_else(|| if board == "custom" { diy::ENV.into() } else { ENV.into() });
+        let panel = arg(&args, "--panel").map(|id| diy::Panel::ALL[id.parse::<usize>().expect("panel ID")]);
         let custom = board == "custom";
         let hw: Arc<dyn FlashHardware> = Arc::new(FakeBoard { kind: board, env });
         let overview = cx.new(|cx| OverviewView::new(p.clone(), cx));
@@ -502,12 +506,16 @@ fn main() {
                             false
                         }
                         ("identify", FlashStep::Identify) => true,
-                        (_, FlashStep::Identify) if f.picked() == Some(diy::ENV) => {
+                        (_, FlashStep::Identify) if f.picked().is_some_and(diy::is_custom) => {
+                            let env = f.picked().unwrap().to_owned();
+                            if let Some(panel) = panel {
+                                f.set_display(panel, cx);
+                            }
                             if target == "wiring" {
                                 f.edit_wiring(cx);
                                 return true;
                             }
-                            f.choose(diy::ENV, cx);
+                            f.choose(&env, cx);
                             false
                         }
                         (_, FlashStep::Identify) if !f.candidates().is_empty() => {

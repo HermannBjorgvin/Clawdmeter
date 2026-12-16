@@ -5,19 +5,22 @@
 #include <Preferences.h>
 
 static diy::Profile profile;
-static char revision[diy::WIRE_LEN + 1];
+static bool waiting_for_profile;
+static char revision[diy::MAX_WIRE_LEN + 1];
 
 const diy::Profile& diy_profile(void) { return profile; }
-const char* board_hal_rev(void) { return revision; }
+const char* board_hal_rev(void) { return waiting_for_profile ? "" : revision; }
 
 static bool save(const char* text) {
     diy::Profile next{};
-    if (!diy::decode(text, next)) return false;
-    if (strcmp(text, revision) == 0) return true;  // keep Device page rotation on an update
+    if (!diy::decode(controller, text, next)) return false;
+    // Preserve a working profile's live rotation on update. A profile whose
+    // driver failed to start must not cause an endless configure/restart loop.
+    if (strcmp(text, revision) == 0) return !waiting_for_profile;
     Preferences prefs;
     if (!prefs.begin("clawdmeter", false)) return false;
     const bool ok = prefs.putChar("rotation", (int8_t)next.rotation) == 1 &&
-                    prefs.putString("spi_profile", text) == diy::WIRE_LEN;
+                    prefs.putString("spi_profile", text) == strlen(text);
     prefs.end();
     return ok;
 }
@@ -33,7 +36,8 @@ bool board_serial_command(const char* command) {
 
 // A fresh or damaged profile must leave every display pin alone. The flasher
 // can always identify and configure this board over USB, even with no screen.
-static void wait_for_profile(void) {
+[[noreturn]] void diy_wait_for_profile(void) {
+    waiting_for_profile = true;
     char line[48];
     size_t n = 0;
     for (;;) {
@@ -59,11 +63,11 @@ extern "C" void board_init(void) {
         prefs.getString("spi_profile", revision, sizeof(revision));
         prefs.end();
     }
-    if (!diy::decode(revision, profile)) {
+    if (!diy::decode(controller, revision, profile)) {
         revision[0] = 0;
-        wait_for_profile();
+        diy_wait_for_profile();
     }
-    const uint8_t bl = profile.pins[diy::BACKLIGHT_PIN];
+    const uint8_t bl = profile.backlight();
     if (bl != diy::NC) {
         pinMode(bl, OUTPUT);
         digitalWrite(bl, LOW);

@@ -563,7 +563,7 @@ pub fn flash_and_confirm(
     board: &BoardImage,
     progress: impl FnMut(FlashProgress),
 ) -> Result<FirmwareInfo, DeviceError> {
-    if board.env == crate::diy::ENV {
+    if crate::diy::is_custom(&board.env) {
         return Err(DeviceError::Profile("Choose your display and wiring in custom setup first.".into()));
     }
     write_and_confirm(port, image, board, None, None, progress)
@@ -581,11 +581,11 @@ pub fn flash_selected(
     progress: impl FnMut(FlashProgress),
 ) -> Result<FirmwareInfo, DeviceError> {
     if let Some(p) = profile {
-        if board.env != crate::diy::ENV || board.chip_id() != "esp32" || board.flash_mb() != Some(4) {
-            return Err(DeviceError::Profile("Select the custom ESP32 firmware.".into()));
+        if board.env != p.controller.env() || board.chip_id() != p.controller.chip() || board.flash_mb() != Some(4) {
+            return Err(DeviceError::Profile("Select the custom firmware for the connected controller.".into()));
         }
         p.validate().map_err(DeviceError::Profile)?;
-    } else if board.env == crate::diy::ENV {
+    } else if crate::diy::is_custom(&board.env) {
         return Err(DeviceError::Profile("Choose your display and wiring in custom setup first.".into()));
     }
     write_and_confirm(port, image, board, Some(expected_mac), profile, progress)
@@ -607,6 +607,15 @@ fn write_and_confirm(
     mut progress: impl FnMut(FlashProgress),
 ) -> Result<FirmwareInfo, DeviceError> {
     let usb = usb_info(port)?;
+    let native = profile.is_some_and(|p| p.controller != crate::diy::Controller::Esp32);
+    if native
+        && ((usb.vid, usb.pid) != (ESPRESSIF_VID, USB_JTAG_PID)
+            || usb.serial_number.as_deref().is_none_or(str::is_empty))
+    {
+        return Err(DeviceError::Profile(
+            "Use the controller’s native USB port so Flash can recognize it after restart.".into(),
+        ));
+    }
     // NoResetNoStub: espflash's own end-of-write reset is skipped, so the
     // chip is reset exactly once, by `restart_into_app`.
     let mut f = connect(port, ResetAfterOperation::NoResetNoStub)?;
@@ -648,6 +657,9 @@ fn write_and_confirm(
     // Close the port so the restarted board's USB device is free to
     // re-enumerate (and nothing holds the old node open).
     drop(f);
+    if native {
+        return confirm_native(&usb, &board.env, profile);
+    }
     if profile.is_some() || bridge(usb.vid, usb.pid) {
         // A WROOM uses a USB-UART bridge. It stays on this path across a chip reset.
         // Keep the port open while querying and configuring to avoid DTR resets.
@@ -705,6 +717,39 @@ fn restart_into_app(f: &mut Flasher) -> Result<(), DeviceError> {
     f.connection().reset().map_err(|e| DeviceError::Flash(e.to_string()))
 }
 
+// Native USB may disappear twice, once after flashing and once after the
+// wiring is saved. Only follow the same chip, even if its port path changes.
+fn native_port(ports: &[EspPort], serial: &str) -> Option<String> {
+    ports
+        .iter()
+        .find(|p| {
+            (p.vid, p.pid) == (ESPRESSIF_VID, USB_JTAG_PID)
+                && !serial.is_empty()
+                && p.serial_number.as_deref() == Some(serial)
+        })
+        .map(|p| p.path.clone())
+}
+
+fn confirm_native(
+    usb: &UsbPortInfo,
+    expected: &str,
+    profile: Option<crate::diy::Profile>,
+) -> Result<FirmwareInfo, DeviceError> {
+    let serial = usb.serial_number.as_deref().ok_or(DeviceError::Disconnected)?;
+    let end = Instant::now() + BOOT_CONFIRM_TIMEOUT;
+    while Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(300));
+        let Some(path) = native_port(&list_ports(), serial) else { continue };
+        let Ok(mut port) = serialport::new(&path, 115_200).timeout(Duration::from_millis(150)).open() else { continue };
+        let _ = port.clear(serialport::ClearBuffer::Input);
+        match confirm_serial(&mut port, expected, profile, end.saturating_duration_since(Instant::now())) {
+            Err(DeviceError::Disconnected | DeviceError::Serial(_)) => continue,
+            result => return result,
+        }
+    }
+    Err(DeviceError::NotConfirmed { expected: expected.into(), found: None })
+}
+
 fn confirm_serial(
     port: &mut (impl Read + Write),
     expected: &str,
@@ -722,6 +767,7 @@ fn confirm_serial(
             next_probe = Instant::now() + Duration::from_millis(600);
         }
         let n = match port.read(&mut buf) {
+            Ok(0) => return Err(DeviceError::Disconnected),
             Ok(n) => n,
             Err(e) if e.kind() == std::io::ErrorKind::TimedOut => continue,
             Err(e) => return Err(DeviceError::from_io(e)),
@@ -983,8 +1029,10 @@ mod tests {
         let (result, output) = exchange(WIRED);
         assert!(result.is_ok());
         assert_eq!(output, "\ninfo\n");
+        // The acknowledgement alone is insufficient. Native USB can drop
+        // here, in which case the caller must reconnect and read the profile.
         let (result, _) = exchange(&format!("{SETUP}{{\"profile\":true}}\n"));
-        assert!(matches!(result, Err(DeviceError::Profile(_))));
+        assert!(matches!(result, Err(DeviceError::Disconnected)));
     }
 
     #[test]
@@ -1005,6 +1053,19 @@ mod tests {
         let (result, output) = exchange("{\"env\":\"esp32_2432s028r\",\"ver\":\"dev\"}\n");
         assert!(matches!(result, Err(DeviceError::NotConfirmed { .. })));
         assert_eq!(output, "\ninfo\n");
+    }
+
+    #[test]
+    fn native_setup_tracks_the_same_chip_across_port_changes() {
+        let ports = ["other", "same"].map(|s| EspPort {
+            path: format!("/dev/{s}"),
+            serial_number: Some(s.into()),
+            vid: ESPRESSIF_VID,
+            pid: USB_JTAG_PID,
+        });
+        assert_eq!(native_port(&ports, "same").as_deref(), Some("/dev/same"));
+        assert!(native_port(&ports[..1], "same").is_none());
+        assert!(native_port(&ports, "").is_none());
     }
 
     #[test]

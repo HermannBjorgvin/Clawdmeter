@@ -33,7 +33,9 @@ SCHEMA = 1
 # env -> human name shown in the flasher's board picker. Keep in sync with the
 # [env:...] blocks in firmware/platformio.ini.
 DISPLAY_NAMES = {
-    "diy_esp32": "Custom ESP32 · SPI display",
+    "diy_esp32": "Custom ESP32 · SPI or QSPI display",
+    "diy_esp32s3": "Custom ESP32-S3 · SPI or QSPI display",
+    "diy_esp32c6": "Custom ESP32-C6 · SPI or QSPI display",
     "waveshare_amoled_216": "Waveshare ESP32-S3 AMOLED 2.16\"",
     "waveshare_amoled_18": "Waveshare ESP32-S3 AMOLED 1.8\"",
     "waveshare_amoled_216_c6": "Waveshare ESP32-C6 AMOLED 2.16\"",

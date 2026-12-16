@@ -1,24 +1,44 @@
-# Custom ESP32-WROOM with an SPI display
+# Custom ESP32 displays
 
-The `diy_esp32` image uses a classic ESP32 with at least 4 MB flash, no
-PSRAM, 40 MHz write-only VSPI and a single 3 MB app slot. Firmware updates
-require USB. Bluetooth carries normal data. GPIO 0 (BOOT) has the PWR role.
-No touch, battery monitor, motion sensor or audio.
+All three controller images use the same HAL, internal SRAM and a single
+3 MB application slot in 4 MB of flash. Bluetooth carries usage data.
+Setup and firmware updates require USB. BOOT is the PWR key for brightness
+and hold-to-pair. There is no touch, battery monitor, motion sensor or audio.
 
-| Example | SCK | MOSI | CS | DC | RST | BL | Orientation |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| Editor defaults | 18 | 23 | 27 | 26 | 4 | 32 | 0° |
-| uPesy 1.9″ | 18 | 23 | 15 | 2 | 4 | 32 | 180° |
+| Environment | Setup port | BOOT |
+| --- | --- | --- |
+| `diy_esp32` | UART0 via USB bridge | GPIO 0 |
+| `diy_esp32s3` | Native USB Serial/JTAG | GPIO 0 |
+| `diy_esp32c6` | Native USB Serial/JTAG | GPIO 9 |
 
-The second row shows [alexscemo’s WROOM build](https://github.com/HermannBjorgvin/Clawdmeter/pull/242).
-The ST7789 170×320 window starts at column 35. The 240×240 glass
-has 80 hidden rows. Also supports ST7789 and ILI9341 at 240×320.
-All four rotations use the shared live layout. Backlight PWM is active high.
+`catalog.def` supplies controller pin lists, defaults, stable panel IDs,
+address windows and supported turns to both `profile.h` and the Rust
+flasher. Append panel IDs and keep each macro on one line. The controller
+comes from the build target. Only the panel and wiring travel over USB.
 
-`board_init` reads `clawdmeter/spi_profile` from NVS before any display
+- SPI TFTs use 40 MHz write-only SPI. RST and active-high PWM backlight
+  are optional. The 135×240 ST7789 supports only 0° and 180° since the
+  layout needs more than 135 rows in landscape.
+- JD9853 uses the LCD-1.47 vendor initialization from `common/jd9853.h`
+  after ST7789 startup. For ILI9342 modules select C or E explicitly.
+  Their gamma and VCOM settings differ, and the custom bus is write-only.
+- QSPI AMOLEDs use four data lines, a reset GPIO and panel brightness
+  commands. All are fixed upright with even-aligned writes and no rotation
+  buffer. CO5300 466×466 starts at column 6 on the 1.32″ and 1.75″
+  panels and at 0 on the 1.43″. CO5300 480×480 uses standard initialization
+  as on the S3 AMOLED-2.16. The C6 kit's panel voltage sequence remains
+  specific to that integrated board.
+- Screen profiles describe standalone displays with their power supplied
+  externally. Integrated board power rails, IO expanders and touch controllers
+  belong to the stock board HALs.
+
+`board_init` validates `clawdmeter/spi_profile` from NVS before any display
 access. A missing or invalid value leaves the board waiting for USB setup.
-Keep `profile.h` and `desktop/crates/clawdmeter-flash/src/diy.rs` in sync
-with the [wire format](../../../../docs/protocol.md#custom-display-setup-over-usb).
-No arbitrary init scripts. Reserve UART, flash, PSRAM, BOOT, GPIO 12 and
-input-only pins. When wiring boot strapping pins, avoid external pulls
-that change boot mode.
+If driver startup or PWM setup fails, the board stays in setup with a blank
+revision and accepts a different profile. Write-only buses cannot verify
+that the glass is connected.
+Keep the [wire format](../../../../docs/protocol.md#custom-display-setup-over-usb)
+compatible with existing installations. In particular the original
+[WROOM wiring](https://github.com/HermannBjorgvin/Clawdmeter/pull/242)
+uses `spi1-000612170f020420ab`. Avoid external pulls on classic GPIOs 2,
+5 and 15 that change boot strapping.

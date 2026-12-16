@@ -1,25 +1,50 @@
 //! Opt-in USB setup for a hand-wired display. The draft only lives here.
 //! The board's own profile is the starting point for edits and reinstalls.
 
-use clawdmeter_flash::diy::Panel;
-use gpui::{canvas, fill, point, rgb, size, Bounds, Corner, FocusHandle, Pixels};
+use clawdmeter_flash::diy::{Controller, Panel};
+use gpui::{canvas, fill, point, rgb, size, Bounds, Corner, FocusHandle, KeyDownEvent, Pixels, ScrollHandle};
 
 use super::*;
 use crate::art::{cell_rgb, idle_cell, IDLE_H, IDLE_W};
-use crate::ui::widgets::{menu_button, popover_menu, segmented, toggle};
+use crate::ui::widgets::{menu_button, menu_row, popover_menu, segmented, toggle};
 
-const SIGNALS: [&str; 6] = ["SCK", "MOSI", "CS", "DC", "RST", "BL"];
-const SIGNAL_NAMES: [&str; 6] = ["Clock · SCL", "Data · SDA", "Chip select", "Data / command", "Reset", "Backlight"];
+const SCREEN_WIDTH: f32 = 352.;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Menu {
+    Screen,
+    Pin(usize),
+}
 
 pub(super) struct Editor {
-    profile: Profile,
-    signal: Option<usize>,
+    pub(super) profile: Profile,
+    menu: Option<Menu>,
+    screens: Vec<Panel>,
+    screen_row: usize,
+    scroll: ScrollHandle,
     focus: FocusHandle,
 }
 
 pub(super) fn panel_label(p: Profile) -> String {
     let (w, h) = p.panel.size();
-    format!("{} · {w}×{h}", p.panel.name())
+    let label = format!("{} · {w}×{h}", p.panel.name());
+    match p.panel.variant() {
+        Some(size) => format!("{label} · {size}"),
+        None => label,
+    }
+}
+
+fn bus(panel: Panel) -> &'static str {
+    if panel.qspi() {
+        "QSPI"
+    } else {
+        "SPI"
+    }
+}
+
+fn screen_label(p: Profile) -> String {
+    let shape = if p.panel.round() && p.panel.variant().is_none() { " round" } else { "" };
+    format!("{}{shape} · {}", panel_label(p), bus(p.panel))
 }
 
 fn pin_label(pin: u8) -> String {
@@ -32,29 +57,40 @@ fn pin_label(pin: u8) -> String {
 
 impl FlasherView {
     pub(super) fn saved_profile(&self) -> Option<Profile> {
-        self.info.as_ref().and_then(Profile::from_info)
+        let profile = Profile::from_info(self.info.as_ref()?)?;
+        (profile.controller == self.controller()?).then_some(profile)
     }
 
     pub(super) fn profile(&self) -> Option<Profile> {
-        if self.picked() != Some(diy::ENV) || self.via != Via::Usb {
+        let controller = self.controller()?;
+        if self.picked()? != controller.env() {
             return None;
         }
-        self.wiring.as_ref().map(|w| w.profile).or_else(|| self.saved_profile()).filter(|p| p.validate().is_ok())
+        self.wiring
+            .as_ref()
+            .map(|w| w.profile)
+            .or_else(|| self.saved_profile())
+            .filter(|p| p.controller == controller && p.validate().is_ok())
     }
 
     pub(super) fn has_custom_image(&self) -> bool {
-        matches!(&self.source, Some(Ok(source)) if source.manifest().board(diy::ENV).is_some())
+        matches!(&self.source, Some(Ok(source)) if source.manifest().boards.iter().any(|b| diy::is_custom(&b.env)))
+    }
+
+    /// The ROM identifies the controller. Never infer it from a selected screen or saved profile.
+    pub(super) fn controller(&self) -> Option<Controller> {
+        let chip = self.chip.as_ref()?;
+        let controller = Controller::from_chip(&chip.chip)?;
+        let image = self.source.as_ref()?.as_ref().ok()?.manifest().board(controller.env())?;
+        (self.via == Via::Usb
+            && chip.mac.as_deref().is_some_and(|mac| !mac.is_empty())
+            && chip.flash_mb? >= image.flash_mb()?.max(4)
+            && Controller::from_chip(&image.chip_id()) == Some(controller))
+        .then_some(controller)
     }
 
     pub(super) fn can_wire(&self) -> bool {
-        if !self.has_custom_image() || self.via != Via::Usb {
-            return false;
-        }
-        self.chip.as_ref().is_some_and(|chip| {
-            chip.chip == "esp32"
-                && chip.flash_mb.is_some_and(|n| n >= 4)
-                && chip.mac.as_deref().is_some_and(|mac| !mac.is_empty())
-        })
+        self.controller().is_some()
     }
 
     /// Enter the adapter chooser. Never probe a USB serial bridge automatically.
@@ -84,19 +120,29 @@ impl FlasherView {
 
     /// Start an edit without changing the detected board.
     pub fn edit_wiring(&mut self, cx: &mut Context<Self>) {
-        if self.step != Step::Identify || !self.can_wire() || self.wiring.is_some() {
+        let Some(controller) = self.controller() else { return };
+        if self.step != Step::Identify || self.wiring.is_some() {
             return;
         }
-        self.wiring =
-            Some(Editor { profile: self.saved_profile().unwrap_or_default(), signal: None, focus: cx.focus_handle() });
+        let mut screens: Vec<_> = controller.panels().collect();
+        screens.sort_by_key(|panel| (panel.qspi(), panel.name(), panel.size(), panel.variant()));
+        self.wiring = Some(Editor {
+            profile: self.saved_profile().unwrap_or_else(|| Profile::new(controller)),
+            menu: None,
+            screens,
+            screen_row: 0,
+            scroll: ScrollHandle::new(),
+            focus: cx.focus_handle(),
+        });
         cx.notify();
     }
 
     pub(super) fn custom_link(&self, t: &Theme, cx: &mut Context<Self>, edit: bool) -> gpui::Div {
         let other_port = !edit && self.step == Step::Identify;
+        let id = if other_port { "other-custom-port" } else { "custom-setup" };
         let label = if other_port {
             "Set up a custom board on another USB port"
-        } else if edit && self.info.as_ref().is_some_and(|i| i.env == diy::ENV) {
+        } else if edit && self.info.as_ref().is_some_and(|i| diy::is_custom(&i.env)) {
             "Change display or wiring"
         } else {
             "Set up a custom board"
@@ -110,8 +156,8 @@ impl FlasherView {
             .when(!other_port && (!edit || self.info.is_none()), |d| d.child("Wired your own display?"))
             .child(
                 div()
-                    .id("custom-setup")
-                    .debug_selector(move || if other_port { "other-custom-port".into() } else { "custom-setup".into() })
+                    .id(id)
+                    .debug_selector(move || id.into())
                     .cursor_pointer()
                     .text_color(t.accent)
                     .hover(|s| s.text_color(t.focus))
@@ -143,8 +189,8 @@ impl FlasherView {
     }
 
     pub(super) fn ports_view(&self, t: &Theme, cx: &mut Context<Self>) -> gpui::Div {
-        let hardware =
-            "Use an ESP32-WROOM with at least 4 MB of flash and an ST7789 or ILI9341 display wired over SPI.";
+        let hardware = "Use a USB serial adapter for ESP32 or native USB for ESP32-S3 and ESP32-C6. \
+                        Your board needs at least 4 MB of flash.";
         let mut body = div()
             .flex()
             .flex_col()
@@ -155,7 +201,7 @@ impl FlasherView {
                     .flex()
                     .items_center()
                     .gap(px(20.))
-                    .child(board_art(&boards::CUSTOM, 116., 120.))
+                    .child(board_art(boards::board(diy::ENV).unwrap(), 116., 120.))
                     .child(div().flex_1().min_w_0().child(para(t, hardware))),
             )
             .child(div().text_size(px(14.)).child("Choose your board’s USB port"));
@@ -165,7 +211,7 @@ impl FlasherView {
             body = body.child(notice(t, Tone::Warn, "This release has no firmware for custom boards."));
         } else if let Some(ports) = &self.custom_ports {
             if ports.is_empty() {
-                body = body.child(div().flex().child(pill(t, "Waiting for a USB adapter", Tone::Accent)));
+                body = body.child(div().flex().child(pill(t, "Waiting for a USB port", Tone::Accent)));
             }
             for (index, port) in ports.iter().enumerate() {
                 let port = port.clone();
@@ -198,66 +244,64 @@ impl FlasherView {
         }
     }
 
+    /// Select a compatible display in the current wiring draft.
+    pub fn set_display(&mut self, panel: Panel, cx: &mut Context<Self>) {
+        if self.step != Step::Identify {
+            return;
+        }
+        self.change_wiring(cx, |editor| {
+            if editor.profile.controller.supports(panel) {
+                editor.profile = editor.profile.with_panel(panel);
+                editor.menu = None;
+            }
+        });
+    }
+
+    fn screen_key(&mut self, e: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let Some(editor) = self.wiring.as_mut().filter(|w| w.menu == Some(Menu::Screen)) else { return };
+        let last = editor.screens.len() - 1;
+        let row = match e.keystroke.key.as_str() {
+            "up" => editor.screen_row.saturating_sub(1),
+            "down" => (editor.screen_row + 1).min(last),
+            "home" => 0,
+            "end" => last,
+            "enter" => {
+                let panel = editor.screens[editor.screen_row];
+                self.set_display(panel, cx);
+                cx.stop_propagation();
+                return;
+            }
+            _ => return,
+        };
+        editor.screen_row = row;
+        editor.scroll.scroll_to_item(row);
+        cx.stop_propagation();
+        cx.notify();
+    }
+
     pub(super) fn wiring_view(&self, t: &Theme, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
         let editor = self.wiring.as_ref().unwrap();
         let p = editor.profile;
-        let mut panels = div().grid().grid_cols(4).gap(px(8.));
-        for (i, panel) in Panel::ALL.into_iter().enumerate() {
-            let on = p.panel == panel;
-            let (w, h) = panel.size();
-            panels = panels.child(
-                div()
-                    .id(("panel", i))
-                    .debug_selector(|| format!("panel-{i}"))
-                    .rounded(px(R_M))
-                    .border_1()
-                    .border_color(if on { t.accent } else { t.line })
-                    .py(px(7.))
-                    .text_center()
-                    .text_size(px(13.5))
-                    .when(on, |d| d.bg(t.panel))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(t.panel))
-                    .child(div().child(panel.name()))
-                    .child(div().text_size(px(12.)).text_color(t.dim).child(format!("{w} × {h}")))
-                    .on_click(cx.listener(move |v, _, _, cx| {
-                        v.change_wiring(cx, |w| {
-                            if w.profile.panel.name() != panel.name() {
-                                w.profile.inverted = !matches!(panel, Panel::Ili9341_240x320);
-                            }
-                            w.profile.panel = panel;
-                        })
-                    })),
-            );
-        }
-        let me = cx.entity().downgrade();
-        let rotation = segmented(
-            t,
-            "mount",
-            &[(0, "0°"), (1, "90°"), (2, "180°"), (3, "270°")],
-            &p.rotation,
-            true,
-            move |r, _, cx| {
-                let _ = me.update(cx, |v, cx| v.change_wiring(cx, |w| w.profile.rotation = r));
-            },
-        );
-        let invert = toggle(
-            t,
-            "invert",
-            p.inverted,
-            true,
-            cx.listener(|v, _, _, cx| v.change_wiring(cx, |w| w.profile.inverted = !w.profile.inverted)),
-        );
-        let mut rows = div().flex().flex_col().flex_1().gap(px(4.));
-        for i in 0..SIGNALS.len() {
-            rows = rows.child(editor.wire(t, i, window, cx));
-        }
+        let screen = editor.picker(t, Menu::Screen, window, cx);
+        let rows = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .gap(px(4.))
+            .children((0..p.panel.signals().len()).map(|i| editor.wire(t, i, window, cx)));
         div()
             .flex()
             .flex_col()
             .gap(px(12.))
-            .child(div().font_family(FONT_DISPLAY).text_size(px(20.)).child("Custom ESP32"))
-            .child(panels)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(div().font_family(FONT_DISPLAY).text_size(px(20.)).child("Display & wiring"))
+                    .child(pill(t, format!("{} detected", p.controller.name()), Tone::Ok)),
+            )
+            .child(div().flex().items_center().justify_between().text_size(px(14.)).child("Screen").child(screen))
             .child(
                 card(t)
                     .p(px(12.))
@@ -268,17 +312,7 @@ impl FlasherView {
                     .child(rows)
                     .child(display(p)),
             )
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(8.))
-                    .text_size(px(13.))
-                    .child(div().flex().items_center().gap(px(8.)).child("Initial rotation").child(rotation))
-                    .child(div().flex().items_center().gap(px(8.)).child("Invert colors").child(invert)),
-            )
+            .when(!p.panel.qspi(), |d| d.child(editor.orientation(t, cx)))
             .child(div().flex().items_center().justify_between().child(self.custom_back(t, cx)).child(button(
                 t,
                 "review",
@@ -291,43 +325,136 @@ impl FlasherView {
 }
 
 impl Editor {
-    fn wire(&self, t: &Theme, i: usize, window: &Window, cx: &mut Context<FlasherView>) -> gpui::Div {
-        let pin = self.profile.pins[i];
-        let color = rgb([0xd89e51, 0x6696cc, 0x9678b7, 0x66a890, 0xcb796b, 0xbd8fa2][i]);
-        let mut gpio = div().flex().flex_col().w(px(102.)).flex_shrink_0().child(menu_button(
+    fn orientation(&self, t: &Theme, cx: &mut Context<FlasherView>) -> gpui::Div {
+        let p = self.profile;
+        let me = cx.entity().downgrade();
+        let turns: Vec<_> = [(0, "0°"), (1, "90°"), (2, "180°"), (3, "270°")]
+            .into_iter()
+            .filter(|&(turn, _)| p.panel.supports_rotation(turn))
+            .collect();
+        let rotation = segmented(t, "mount", &turns, &p.rotation, true, move |r, _, cx| {
+            let _ = me.update(cx, |v, cx| v.change_wiring(cx, |w| w.profile.rotation = r));
+        });
+        let invert = toggle(
             t,
-            SharedString::from(format!("pin-{i}")),
+            "invert",
+            p.inverted,
+            true,
+            cx.listener(|v, _, _, cx| v.change_wiring(cx, |w| w.profile.inverted = !w.profile.inverted)),
+        );
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap(px(8.))
+            .text_size(px(13.))
+            .child(div().flex().items_center().gap(px(8.)).child("Initial rotation").child(rotation))
+            .child(div().flex().items_center().gap(px(8.)).child("Invert colors").child(invert))
+    }
+
+    fn picker(&self, t: &Theme, menu: Menu, window: &Window, cx: &mut Context<FlasherView>) -> gpui::Div {
+        let (id, label, width, kind) = match menu {
+            Menu::Screen => ("screen".to_owned(), screen_label(self.profile), SCREEN_WIDTH, ButtonKind::Normal),
+            Menu::Pin(i) => (format!("pin-{i}"), pin_label(self.profile.pins[i]), 102., ButtonKind::Small),
+        };
+        let mut picker = div().flex().flex_col().flex_shrink_0().w(px(width)).child(menu_button(
+            t,
+            SharedString::from(id),
             None,
-            pin_label(pin),
-            ButtonKind::Small,
+            label,
+            kind,
             true,
             cx.listener(move |v, _, window, cx| {
                 v.change_wiring(cx, |w| {
-                    w.signal = Some(i);
+                    if menu == Menu::Screen {
+                        w.screen_row = w.screens.iter().position(|&panel| panel == w.profile.panel).unwrap();
+                        w.scroll.scroll_to_item(w.screen_row);
+                    }
+                    w.menu = Some(menu);
                     window.focus(&w.focus);
                 })
             }),
         ));
-        if self.signal == Some(i) {
+        if self.menu == Some(menu) {
+            let (name, content) = match menu {
+                Menu::Screen => {
+                    picker = picker.on_key_down(cx.listener(FlasherView::screen_key));
+                    ("screen-menu", self.screen_menu(t, window, cx))
+                }
+                Menu::Pin(i) => ("gpio-menu", self.pin_menu(t, i, cx).into_any_element()),
+            };
             let me = cx.entity().downgrade();
-            gpio = gpio.children(popover_menu(
+            picker = picker.children(popover_menu(
                 t,
-                "gpio-menu",
+                name,
                 &self.focus,
                 window.viewport_size(),
                 Corner::TopLeft,
-                [self.pin_menu(t, i, cx).into_any_element()],
+                [content],
                 move |_, cx| {
-                    let _ = me.update(cx, |v, cx| v.change_wiring(cx, |w| w.signal = None));
+                    let _ = me.update(cx, |v, cx| v.change_wiring(cx, |w| w.menu = None));
                 },
             ));
         }
+        picker
+    }
+
+    fn screen_menu(&self, t: &Theme, window: &Window, cx: &mut Context<FlasherView>) -> gpui::AnyElement {
+        let rows = self.screens.iter().enumerate().map(|(row, &panel)| {
+            let active = panel == self.profile.panel;
+            let (w, h) = panel.size();
+            let scale = 17. / f32::from(w.max(h));
+            let silhouette = div()
+                .w(px(f32::from(w) * scale))
+                .h(px(f32::from(h) * scale))
+                .rounded(px(if panel.round() { R_PILL } else { 2. }))
+                .border_1()
+                .border_color(if active { t.accent } else { t.dim });
+            let label = div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .text_size(px(13.))
+                .child(div().flex().w(px(18.)).justify_center().child(silhouette))
+                .child(div().w(px(70.)).child(panel.name()))
+                .child(div().text_color(t.dim).child(format!("{w} × {h}")))
+                .when_some(panel.variant(), |d, variant| d.child(div().text_size(px(12.)).child(variant)))
+                .when(active, |d| d.child(icon("check", 14., t.accent)));
+            menu_row(
+                t,
+                format!("panel-{}", panel as usize),
+                label,
+                bus(panel),
+                t.dim,
+                cx.listener(move |v, _, _, cx| v.set_display(panel, cx)),
+            )
+            .h(px(30.))
+            .gap(px(10.))
+            .flex_shrink_0()
+            .when(row == self.screen_row, |d| d.bg(t.selected))
+        });
+        div()
+            .id("screens")
+            .flex()
+            .flex_col()
+            .w(px(SCREEN_WIDTH - 10.))
+            .max_h(window.viewport_size().height - px(36.))
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .children(rows)
+            .into_any_element()
+    }
+
+    fn wire(&self, t: &Theme, i: usize, window: &Window, cx: &mut Context<FlasherView>) -> gpui::Div {
+        let pin = self.profile.pins[i];
+        let color = rgb([0xd89e51, 0x6696cc, 0x9678b7, 0x66a890, 0xcb796b, 0xbd8fa2, 0x65b6c0][i]);
         let end = || div().size(px(6.)).rounded(px(R_PILL)).bg(color);
         div()
             .flex()
             .items_center()
             .gap(px(8.))
-            .child(gpio)
+            .child(self.picker(t, Menu::Pin(i), window, cx))
             .child(
                 div()
                     .flex()
@@ -335,14 +462,28 @@ impl Editor {
                     .flex_1()
                     .when(pin != 255, |d| d.child(end()).child(div().h(px(2.)).flex_1().bg(color)).child(end())),
             )
-            .child(div().font_family(FONT_MONO).text_size(px(13.)).w(px(34.)).child(SIGNALS[i]))
+            .child(div().font_family(FONT_MONO).text_size(px(13.)).w(px(34.)).child(self.profile.panel.signals()[i]))
     }
 
     fn pin_menu(&self, t: &Theme, i: usize, cx: &mut Context<FlasherView>) -> gpui::Div {
+        let panel = self.profile.panel;
+        let signals = panel.signals();
+        let name = match signals[i] {
+            "SCK" => "Clock · SCL",
+            "MOSI" => "Data · SDA",
+            "CS" => "Chip select",
+            "DC" => "Data / command",
+            "RST" => "Reset",
+            "BL" => "Backlight",
+            _ => "QSPI data",
+        };
         let mut pins = div().grid().grid_cols(4).gap(px(4.));
-        for &pin in diy::PINS {
-            let taken = self.profile.pins.iter().position(|&p| p == pin).filter(|&j| j != i);
+        for &pin in self.profile.controller.pins() {
             let on = self.profile.pins[i] == pin;
+            let taken = signals
+                .iter()
+                .zip(self.profile.pins)
+                .find_map(|(&signal, gpio)| (!on && gpio == pin).then_some(signal));
             pins = pins.child(
                 div()
                     .id(("gpio", pin as usize))
@@ -356,13 +497,13 @@ impl Editor {
                     .text_size(px(14.))
                     .bg(if on { t.selected } else { t.panel })
                     .child(pin.to_string())
-                    .when_some(taken, |d, j| d.text_color(t.mute).child(div().text_size(px(10.)).child(SIGNALS[j])))
+                    .when_some(taken, |d, signal| d.text_color(t.mute).child(div().text_size(px(10.)).child(signal)))
                     .when(taken.is_none(), |d| {
                         d.cursor_pointer().hover(|s| s.bg(t.selected).text_color(t.accent)).on_click(cx.listener(
                             move |v, _, _, cx| {
                                 v.change_wiring(cx, |w| {
                                     w.profile.pins[i] = pin;
-                                    w.signal = None;
+                                    w.menu = None;
                                 })
                             },
                         ))
@@ -374,10 +515,12 @@ impl Editor {
             .flex_col()
             .p(px(6.))
             .gap(px(8.))
-            .child(div().text_size(px(13.)).child(format!("{} · {}", SIGNALS[i], SIGNAL_NAMES[i])))
+            .child(div().text_size(px(13.)).child(format!("{} · {name}", signals[i])))
             .child(pins)
-            .child(caption(t, "GPIO 2, 5 and 15 can affect startup."))
-            .when(i >= 4, |d| {
+            .when(self.profile.controller == Controller::Esp32, |d| {
+                d.child(caption(t, "GPIO 2, 5 and 15 can affect startup."))
+            })
+            .when(panel.optional(i), |d| {
                 d.child(button(
                     t,
                     "unwired",
@@ -387,7 +530,7 @@ impl Editor {
                     cx.listener(move |v, _, _, cx| {
                         v.change_wiring(cx, |w| {
                             w.profile.pins[i] = 255;
-                            w.signal = None;
+                            w.menu = None;
                         })
                     }),
                 ))
@@ -398,14 +541,16 @@ impl Editor {
 /// Keep the panel stationary. Turn the picture relative to the connector.
 fn display(profile: Profile) -> gpui::Div {
     let (w, h) = profile.panel.size();
-    let (w, h) = (f32::from(w) * 0.425, f32::from(h) * 0.425);
+    let scale = (102. / f32::from(w)).min(136. / f32::from(h));
+    let (w, h) = ((f32::from(w) * scale).round(), (f32::from(h) * scale).round());
+    let radius = if profile.panel.round() { w / 2. } else { 1. };
     let rotation = profile.rotation;
     div().w(px(114.)).flex_shrink_0().flex().items_center().justify_center().child(
-        div().flex().flex_col().items_center().p(px(5.)).rounded(px(R_S)).bg(rgb(0x344052)).child(
+        div().flex().flex_col().items_center().p(px(5.)).rounded(px(radius + 5.)).bg(rgb(0x344052)).child(
             canvas(
                 |_, _, _| (),
                 move |bounds: Bounds<Pixels>, _, window, _| {
-                    window.paint_quad(fill(bounds, rgb(0x0d0e10)));
+                    window.paint_quad(fill(bounds, rgb(0x0d0e10)).corner_radii(px(radius)));
                     let mut rect = |x: f32, y: f32, a: f32, b: f32, c| {
                         let (x, y, a, b) = match rotation {
                             1 => (-y - b, x, b, a),
@@ -432,7 +577,7 @@ fn display(profile: Profile) -> gpui::Div {
                     }
                 },
             )
-            .w(px(w.round()))
+            .w(px(w))
             .h(px(h)),
         ),
     )
@@ -440,7 +585,7 @@ fn display(profile: Profile) -> gpui::Div {
 
 pub(super) fn summary(t: &Theme, p: Profile) -> gpui::Div {
     let mut pins = div().grid().grid_cols(3).gap(px(6.));
-    for (signal, pin) in SIGNALS.into_iter().zip(p.pins) {
+    for (&signal, pin) in p.panel.signals().iter().zip(p.pins) {
         pins = pins.child(
             div()
                 .flex()
@@ -456,14 +601,18 @@ pub(super) fn summary(t: &Theme, p: Profile) -> gpui::Div {
             .flex_col()
             .flex_1()
             .gap(px(8.))
-            .child(div().text_size(px(14.)).child(panel_label(p)))
+            .child(div().text_size(px(14.)).child(screen_label(p)))
             .child(caption(
                 t,
-                format!(
-                    "{}° · Inversion {} · BOOT button",
-                    u16::from(p.rotation) * 90,
-                    if p.inverted { "on" } else { "off" }
-                ),
+                if p.panel.qspi() {
+                    "BOOT button".to_owned()
+                } else {
+                    format!(
+                        "{}° · Inversion {} · BOOT button",
+                        u16::from(p.rotation) * 90,
+                        if p.inverted { "on" } else { "off" }
+                    )
+                },
             ))
             .child(pins),
     )

@@ -156,6 +156,9 @@ __attribute__((unused)) static const char* ili9342_variant_name(Ili9342Variant v
     }
 }
 
+// Only boards with fixed SPI wiring probe the panel. A standalone module
+// must have the exact C or E variant selected in the wiring profile.
+#ifdef LCD_MOSI
 // ---- C / E probe (M5GFX board_detect's), bit-banged before the SPI bus starts ----
 // D9h (0x10 | n) selects which parameter of the next read comes out. The panel
 // answers on its bidirectional data line, i.e. MOSI (M5GFX reads there too;
@@ -251,3 +254,4 @@ __attribute__((unused)) static Ili9342Variant ili9342_probe(uint32_t poll_ms) {
         delay(1);
     }
 }
+#endif // LCD_MOSI

@@ -1,55 +1,132 @@
-//! Hand-wired four-wire SPI displays on a classic ESP32 WROOM.
-//! Keep the wire format in sync with firmware/src/boards/diy_esp32/profile.h.
+//! Hand-wired displays. Wire IDs, pins and display capabilities come from the firmware catalog.
 
 use crate::FirmwareInfo;
 
-/// One image for every supported combination of panel and wiring.
-pub const ENV: &str = "diy_esp32";
+struct ControllerSpec {
+    env: &'static str,
+    chip: &'static str,
+    pins: &'static [u8],
+    defaults: [u8; 7],
+    qspi: bool,
+}
 
-/// Available output pins. Exclude flash, UART, BOOT, flash voltage, PSRAM and input-only pins.
-pub const PINS: &[u8] = &[2, 4, 5, 13, 14, 15, 18, 19, 21, 22, 23, 25, 26, 27, 32, 33];
+struct PanelSpec {
+    driver: &'static str,
+    size: (u16, u16),
+    qspi: bool,
+    round: bool,
+    turns: u8,
+}
 
-/// The panel fixes the driver, address window and offsets for each rotation.
-#[allow(non_camel_case_types, missing_docs)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[repr(u8)]
-pub enum Panel {
-    St7789_170x320 = 0,
-    St7789_240x240 = 1,
-    St7789_240x320 = 2,
-    Ili9341_240x320 = 3,
+include!(concat!(env!("OUT_DIR"), "/catalog.rs"));
+
+/// Original classic ESP32 profile.
+pub const ENV: &str = Controller::Esp32.env();
+
+/// Custom images are never stock board candidates.
+pub fn is_custom(env: &str) -> bool {
+    Controller::from_env(env).is_some()
+}
+
+impl Controller {
+    /// Controller matching the firmware environment.
+    pub fn from_env(env: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|c| c.env() == env)
+    }
+    /// Controller matching the chip detected by the ROM.
+    pub fn from_chip(chip: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|c| c.chip() == chip)
+    }
+    /// Unique image name for this family.
+    pub const fn env(self) -> &'static str {
+        self.spec().env
+    }
+    /// Canonical chip identifier.
+    pub const fn chip(self) -> &'static str {
+        self.spec().chip
+    }
+    /// Name for the wiring editor.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Esp32 => "ESP32",
+            Self::S3 => "ESP32-S3",
+            Self::C6 => "ESP32-C6",
+        }
+    }
+    /// Outputs available for the display.
+    pub fn pins(self) -> &'static [u8] {
+        self.spec().pins
+    }
+    /// Whether this image has a driver for the display bus.
+    pub fn supports(self, panel: Panel) -> bool {
+        !panel.qspi() || self.spec().qspi
+    }
+    /// Compatible screens in catalog order.
+    pub fn panels(self) -> impl Iterator<Item = Panel> {
+        Panel::ALL.into_iter().filter(move |panel| self.supports(*panel))
+    }
 }
 
 impl Panel {
-    /// Stable protocol order.
-    pub const ALL: [Self; 4] =
-        [Self::St7789_170x320, Self::St7789_240x240, Self::St7789_240x320, Self::Ili9341_240x320];
-
-    /// Controller printed on the module.
+    /// Display driver.
     pub fn name(self) -> &'static str {
+        self.spec().driver
+    }
+    /// Distinguish modules with the same driver and geometry but different offsets.
+    pub fn variant(self) -> Option<&'static str> {
         match self {
-            Self::Ili9341_240x320 => "ILI9341",
-            _ => "ST7789",
+            Self::Co5300_466x466 => Some("1.32″/1.75″"),
+            Self::Co5300_466x466_143 => Some("1.43″"),
+            _ => None,
         }
     }
-
-    /// Visible area in the upright orientation.
+    /// Upright resolution.
     pub fn size(self) -> (u16, u16) {
-        match self {
-            Self::St7789_170x320 => (170, 320),
-            Self::St7789_240x240 => (240, 240),
-            Self::St7789_240x320 | Self::Ili9341_240x320 => (240, 320),
+        self.spec().size
+    }
+    /// Quad data lines instead of a DC pin.
+    pub fn qspi(self) -> bool {
+        self.spec().qspi
+    }
+    /// Circular visible area.
+    pub fn round(self) -> bool {
+        self.spec().round
+    }
+    /// Valid installation orientation in quarter turns.
+    pub fn supports_rotation(self, turn: u8) -> bool {
+        turn < 4 && self.spec().turns & (1 << turn) != 0
+    }
+    /// Available live orientations. A zero mask hides the selector.
+    pub fn turns(self) -> u8 {
+        if self.spec().turns == 1 {
+            0
+        } else {
+            self.spec().turns
         }
+    }
+    /// GPIO order on the wire.
+    pub fn signals(self) -> &'static [&'static str] {
+        if self.qspi() {
+            &["SCK", "D0", "CS", "D1", "RST", "D2", "D3"]
+        } else {
+            &["SCK", "MOSI", "CS", "DC", "RST", "BL"]
+        }
+    }
+    /// SPI reset and backlight can be hardwired.
+    pub fn optional(self, i: usize) -> bool {
+        !self.qspi() && matches!(i, 4 | 5)
     }
 }
 
 /// Installation-specific settings. Reflashing the same profile preserves later device preferences.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Profile {
-    /// Controller and panel shape.
+    /// Firmware family detected over USB.
+    pub controller: Controller,
+    /// Driver and panel shape.
     pub panel: Panel,
-    /// SCK, MOSI, CS, DC, reset and backlight. 255 means disconnected for the last two only.
-    pub pins: [u8; 6],
+    /// GPIOs in signal order. 255 means unused.
+    pub pins: [u8; 7],
     /// Issue the display inversion command.
     pub inverted: bool,
     /// Initial clockwise quarter turns.
@@ -58,28 +135,56 @@ pub struct Profile {
 
 impl Default for Profile {
     fn default() -> Self {
-        Self { panel: Panel::St7789_170x320, pins: [18, 23, 27, 26, 4, 32], inverted: true, rotation: 0 }
+        Self::new(Controller::Esp32)
     }
 }
 
 impl Profile {
+    /// Start with controller-specific defaults.
+    pub fn new(controller: Controller) -> Self {
+        let mut pins = controller.spec().defaults;
+        pins[6] = 255;
+        Self { controller, panel: Panel::St7789_170x320, pins, inverted: true, rotation: 0 }
+    }
+
+    /// Preserve wiring when the new panel has the same bus.
+    pub fn with_panel(mut self, panel: Panel) -> Self {
+        if self.panel.qspi() != panel.qspi() {
+            self.pins = self.controller.spec().defaults;
+            if !panel.qspi() {
+                self.pins[6] = 255;
+            }
+        }
+        if !panel.supports_rotation(self.rotation) {
+            self.rotation = 0;
+        }
+        if self.panel != panel {
+            self.inverted = !panel.qspi() && panel != Panel::Ili9341_240x320;
+        }
+        self.panel = panel;
+        self
+    }
+
     // Shared wire-format fixture with firmware/test/test_diy_profile.
     #[cfg(test)]
     pub(crate) fn test_wiring() -> Self {
-        Self { pins: [18, 23, 15, 2, 4, 32], rotation: 2, ..Self::default() }
+        Self { pins: [18, 23, 15, 2, 4, 32, 255], rotation: 2, ..Self::default() }
     }
 
     /// Reject invalid combinations before touching flash.
     pub fn validate(&self) -> Result<(), String> {
-        if self.rotation > 3 {
-            return Err("Choose one of the four orientations.".into());
+        if !self.controller.supports(self.panel) || !self.panel.supports_rotation(self.rotation) {
+            return Err("Choose a supported screen and orientation.".into());
         }
-        let names = ["SCK", "MOSI", "CS", "DC", "RST", "BL"];
-        for (i, pin) in self.pins.iter().enumerate() {
-            if i >= 4 && *pin == 255 {
+        if (self.panel.qspi() && self.inverted) || (!self.panel.qspi() && self.pins[6] != 255) {
+            return Err("Check the settings for this display bus.".into());
+        }
+        let names = self.panel.signals();
+        for (i, pin) in self.pins[..names.len()].iter().enumerate() {
+            if self.panel.optional(i) && *pin == 255 {
                 continue;
             }
-            if !PINS.contains(pin) {
+            if !self.controller.pins().contains(pin) {
                 return Err(format!("Choose an available GPIO for {}.", names[i]));
             }
             if let Some(j) = self.pins[..i].iter().position(|p| p == pin) {
@@ -93,12 +198,15 @@ impl Profile {
     }
 
     /// Versioned, fixed-length ASCII for USB, NVS and the hardware revision in info.
-    /// The final byte is CRC-8/SMBUS over the eight settings bytes.
+    /// The final byte is CRC-8/SMBUS over the settings bytes.
     pub fn encode(&self) -> String {
         use std::fmt::Write;
-        let mut s = String::from("spi1-");
+        let mut s = String::from(if self.panel.qspi() { "qspi1-" } else { "spi1-" });
         let mut crc = 0u8;
-        for byte in [self.panel as u8, self.rotation | (u8::from(self.inverted) << 2)].into_iter().chain(self.pins) {
+        for byte in [self.panel as u8, self.rotation | (u8::from(self.inverted) << 2)]
+            .into_iter()
+            .chain(self.pins.into_iter().take(self.panel.signals().len()))
+        {
             write!(s, "{byte:02x}").unwrap();
             crc ^= byte;
             for _ in 0..8 {
@@ -110,19 +218,30 @@ impl Profile {
 
     /// Only restore a complete, canonical and valid profile from a DIY device.
     pub fn from_info(info: &FirmwareInfo) -> Option<Self> {
-        let s = info.rev.strip_prefix("spi1-")?;
-        if info.env != ENV || s.len() != 18 || !s.is_ascii() {
+        if info.link == "setup" {
+            return None;
+        }
+        Self::from_revision(&info.env, &info.rev)
+    }
+
+    /// Decode a custom board's revision from USB or Bluetooth.
+    pub fn from_revision(env: &str, rev: &str) -> Option<Self> {
+        let controller = Controller::from_env(env)?;
+        let (bus, s) = rev.split_once('-')?;
+        let qspi = bus == "qspi1";
+        if s.len() != (if qspi { 20 } else { 18 }) || !s.is_ascii() {
             return None;
         }
         let byte = |i: usize| u8::from_str_radix(&s[i * 2..i * 2 + 2], 16).ok();
         let flags = byte(1)?;
         let profile = Self {
+            controller,
             panel: *Panel::ALL.get(usize::from(byte(0)?))?,
             inverted: flags & 4 != 0,
             rotation: flags & 3,
-            pins: [byte(2)?, byte(3)?, byte(4)?, byte(5)?, byte(6)?, byte(7)?],
+            pins: [byte(2)?, byte(3)?, byte(4)?, byte(5)?, byte(6)?, byte(7)?, if qspi { byte(8)? } else { 255 }],
         };
-        (profile.validate().is_ok() && profile.encode() == info.rev).then_some(profile)
+        (profile.validate().is_ok() && profile.encode() == rev).then_some(profile)
     }
 }
 
@@ -131,21 +250,32 @@ mod tests {
     use super::*;
 
     fn info(profile: Profile) -> FirmwareInfo {
-        FirmwareInfo { env: ENV.into(), rev: profile.encode(), ver: "3.0".into(), link: "ble".into() }
+        FirmwareInfo {
+            env: profile.controller.env().into(),
+            rev: profile.encode(),
+            ver: "3.0".into(),
+            link: "ble".into(),
+        }
     }
 
     #[test]
     fn profiles_round_trip_and_corruption_never_chooses_wiring() {
-        for panel in Panel::ALL {
-            for rotation in 0..4 {
-                for inverted in [true, false] {
-                    let p = Profile { panel, rotation, inverted, ..Profile::default() };
-                    assert_eq!(Profile::from_info(&info(p)), Some(p));
+        for controller in Controller::ALL {
+            for panel in controller.panels() {
+                for rotation in 0..4 {
+                    for inverted in [true, false] {
+                        let p = Profile { rotation, inverted, ..Profile::new(controller).with_panel(panel) };
+                        let valid = panel.supports_rotation(rotation) && !(inverted && panel.qspi());
+                        assert_eq!(Profile::from_info(&info(p)), valid.then_some(p), "{p:?}");
+                    }
                 }
             }
         }
         let mut i = info(Profile::test_wiring());
         assert_eq!(i.rev, "spi1-000612170f020420ab");
+        i.link = "setup".into();
+        assert_eq!(Profile::from_info(&i), None);
+        i.link = "ble".into();
         i.env = "esp32_2432s028r".into();
         assert_eq!(Profile::from_info(&i), None);
         i.env = ENV.into();
@@ -156,13 +286,34 @@ mod tests {
     }
 
     #[test]
+    fn qspi_matches_firmware_and_bus_changes_reset_wiring() {
+        for (c, panel, wire) in [
+            (Controller::S3, Panel::Sh8601_368x448, "qspi1-08000c0b0a0908070639"),
+            (Controller::C6, Panel::Co5300_466x466, "qspi1-0900070612131415168b"),
+            (Controller::Esp32, Panel::Co5300_368x448, "qspi1-0b0012171b1a042021f5"),
+        ] {
+            let base = Profile::new(c);
+            let p = base.with_panel(panel);
+            assert_eq!(p.encode(), wire);
+            assert_eq!(Profile::from_revision(c.env(), wire), Some(p));
+            assert_eq!(p.with_panel(base.panel), base);
+            assert!(Profile::from_revision(c.env(), &wire[1..]).is_none());
+            for i in 0..7 {
+                let mut bad = p;
+                bad.pins[i] = 255;
+                assert!(bad.validate().is_err());
+            }
+        }
+    }
+
+    #[test]
     fn reject_shared_or_reserved_pins_even_with_valid_checksum() {
         for pin in [0, 1, 3, 6, 11, 12, 16, 17, 18, 34, 39, 255] {
-            let p = Profile { pins: [18, 23, 27, pin, 4, 32], ..Profile::default() };
+            let p = Profile { pins: [18, 23, 27, pin, 4, 32, 255], ..Profile::default() };
             assert!(p.validate().is_err());
             assert!(Profile::from_info(&info(p)).is_none());
         }
-        let p = Profile { pins: [18, 23, 27, 26, 255, 255], ..Profile::default() };
+        let p = Profile { pins: [18, 23, 27, 26, 255, 255, 255], ..Profile::default() };
         assert_eq!(Profile::from_info(&info(p)), Some(p));
     }
 }

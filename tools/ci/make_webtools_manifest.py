@@ -99,7 +99,7 @@ def main() -> int:
     base = args.base_url.rstrip("/") + "/" if args.base_url else ""
     for board in manifest["boards"]:
         # Custom wiring needs the desktop app's USB configuration step.
-        if board["env"] == "diy_esp32":
+        if board["env"].startswith("diy_"):
             continue
         family = CHIP_FAMILIES.get(board["chip"])
         if family is None:

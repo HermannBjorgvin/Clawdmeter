@@ -111,20 +111,37 @@ impl Orientation {
 
 /// A user-wired board has no fixed size or shop entry. The panel is
 /// described by its on-device profile. Device settings use angles here.
-/// The illustration and link show an example ESP32-WROOM development kit.
-pub(crate) const CUSTOM: BoardInfo = BoardInfo {
+const CUSTOM_BASE: BoardInfo = BoardInfo {
     env: clawdmeter_flash::diy::ENV,
     name: "Custom ESP32",
-    product: "ESP32-WROOM with SPI display",
+    product: "ESP32 with a custom display",
     width: 0,
     height: 0,
-    buy_url: "https://www.upesy.com/products/upesy-esp32-wroom-devkit-board",
-    summary: "SPI display · BOOT button",
+    buy_url: "https://www.espressif.com/en/products/devkits",
+    summary: "SPI or QSPI display · BOOT button",
     chip: "ESP32",
     pwr_button: true,
     orientation: Orientation::fixed(0b1111),
     buttons: &[(Button::Pwr, "BOOT")],
 };
+
+const CUSTOM: [BoardInfo; 3] = [
+    CUSTOM_BASE,
+    BoardInfo {
+        env: clawdmeter_flash::diy::Controller::S3.env(),
+        name: "Custom ESP32-S3",
+        product: "ESP32-S3 with a custom display",
+        chip: "ESP32-S3",
+        ..CUSTOM_BASE
+    },
+    BoardInfo {
+        env: clawdmeter_flash::diy::Controller::C6.env(),
+        name: "Custom ESP32-C6",
+        product: "ESP32-C6 with a custom display",
+        chip: "ESP32-C6",
+        ..CUSTOM_BASE
+    },
+];
 
 /// The ready-made boards shown in the shop.
 pub const BOARDS: [BoardInfo; 33] = [
@@ -563,7 +580,7 @@ pub const BOARDS: [BoardInfo; 33] = [
 /// A retired env (a CYD `_landscape` image) finds its board.
 pub fn board(env: &str) -> Option<&'static BoardInfo> {
     let env = clawdmeter_flash::manifest::current_env(env);
-    BOARDS.iter().chain([&CUSTOM]).find(|b| b.env == env)
+    BOARDS.iter().chain(&CUSTOM).find(|b| b.env == env)
 }
 
 /// The firmware board folder an env builds from. Variant envs share their
@@ -573,6 +590,7 @@ pub fn board(env: &str) -> Option<&'static BoardInfo> {
 /// a board running the wrong one reports that one's env.
 pub fn firmware_folder(env: &str) -> &str {
     match env {
+        env if clawdmeter_flash::diy::is_custom(env) => "diy_esp32",
         "waveshare_lcd_28c" => "waveshare_lcd_21",
         env => env.trim_end_matches("_landscape"),
     }
@@ -581,6 +599,9 @@ pub fn firmware_folder(env: &str) -> &str {
 impl BoardInfo {
     /// The illustration's asset path (see [`crate::ui::Assets`]).
     pub fn illustration(&self) -> String {
+        if clawdmeter_flash::diy::is_custom(self.env) {
+            return "boards/diy_esp32.svg".into();
+        }
         format!("boards/{}.svg", self.env)
     }
 }
@@ -590,7 +611,7 @@ mod tests {
     use super::*;
 
     fn all_boards() -> impl Iterator<Item = BoardInfo> {
-        BOARDS.into_iter().chain([CUSTOM])
+        BOARDS.into_iter().chain(CUSTOM)
     }
 
     /// `firmware_folder` agrees with the folder each env's `build_src_filter`
@@ -701,6 +722,13 @@ mod tests {
             let dir = boards.join(firmware_folder(b.env));
             let caps = std::fs::read_to_string(dir.join("caps.cpp")).unwrap();
             let board_h = std::fs::read_to_string(dir.join("board.h")).unwrap_or_default();
+            if let Some(controller) = clawdmeter_flash::diy::Controller::from_env(b.env) {
+                assert!(caps.contains("panel.turns"));
+                assert!(caps.contains(".orient_auto  = ORIENT_AUTO_NONE"));
+                let supported = controller.panels().fold(0, |mask, panel| mask | panel.turns());
+                assert_eq!(b.orientation, Orientation::fixed(supported));
+                continue;
+            }
             let uses = caps.contains(".orient_turns = BOARD_ORIENT_TURNS");
             assert_eq!(uses, caps.contains(".orient_auto  = BOARD_ORIENT_AUTO"), "{}: caps.cpp sets one field", b.env);
             if !uses {

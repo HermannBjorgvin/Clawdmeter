@@ -22,6 +22,7 @@ use clawdmeter_core::platform::{Appearance, AppearanceWatch};
 use clawdmeter_core::themes::{FollowTheme, FOLLOWING, PRESETS};
 use clawdmeter_core::{Paths, Settings};
 use clawdmeter_flash::device::{self, FirmwareInfo};
+use clawdmeter_flash::diy;
 use gpui::{
     canvas, div, img, point, prelude::*, px, relative, rgb, App, Bounds, Context, Entity, EventEmitter, FocusHandle,
     KeyDownEvent, Modifiers, ModifiersChangedEvent, PathBuilder, PathPromptOptions, Pixels, SharedString, Window,
@@ -67,7 +68,7 @@ const TEST_ALERT_FAILED: Duration = Duration::from_secs(8);
 #[derive(Default)]
 struct DeviceState {
     probing: bool,
-    port: Option<String>,
+    port: Option<device::EspPort>,
     info: Option<FirmwareInfo>,
     busy: bool,
     /// Result of clearing the board's pairing over USB.
@@ -243,7 +244,9 @@ impl SettingsView {
         self.sync_appearance();
         self.embedded = embedded;
         self.reload();
-        if page == Page::Device && self.usb && !self.device.probing && self.device.port.is_none() {
+        if page == Page::Device && self.usb && !self.device.probing && !self.device.busy {
+            // Flash may have changed the display profile on the same USB port.
+            self.device = DeviceState::default();
             self.probe_device(cx);
         }
         cx.notify();
@@ -350,12 +353,15 @@ impl SettingsView {
         if self.ticks.is_multiple_of(6) && self.preview.is_none() {
             self.reload();
         }
-        // Notice a board being plugged in (only while the Device page is up,
-        // so it never competes with the flasher for the port).
+        // A disconnected board must not override the current Bluetooth profile.
+        // Only check on Device so this never competes with Flash for the port.
         let on_device = self.visible && self.page == Page::Device;
-        if self.usb && on_device && self.ticks.is_multiple_of(4) && !self.device.probing && self.device.port.is_none() {
-            if let Some(p) = device::list_ports().into_iter().next() {
-                self.device.port = Some(p.path);
+        if self.usb && on_device && self.ticks.is_multiple_of(4) && !self.device.probing && !self.device.busy {
+            let ports = device::list_ports();
+            if self.device.port.as_ref().is_some_and(|port| !ports.contains(port)) {
+                self.device = DeviceState::default();
+            }
+            if self.device.port.is_none() && !ports.is_empty() {
                 self.probe_device(cx);
             }
         }
@@ -381,9 +387,9 @@ impl SettingsView {
         run_blocking(
             cx,
             || {
-                let port = device::list_ports().into_iter().next().map(|p| p.path);
+                let port = device::list_ports().into_iter().next();
                 let Some(port) = port else { return (None, None) };
-                let info = device::probe_info(&port, Duration::from_millis(1500)).ok().flatten();
+                let info = device::probe_info(&port.path, Duration::from_millis(1500)).ok().flatten();
                 (Some(port), info)
             },
             |v, (port, info), _| {
@@ -406,7 +412,7 @@ impl SettingsView {
         self.device.unpair = None;
         run_blocking(
             cx,
-            move || device::query_json(&port, "unpair", "unpair", Duration::from_millis(1500)),
+            move || device::query_json(&port.path, "unpair", "unpair", Duration::from_millis(1500)),
             |v, r, _| {
                 v.device.busy = false;
                 v.device.unpair = Some(match r {
@@ -573,7 +579,7 @@ impl SettingsView {
     /// named as such); a fixed choice applies at once, portrait or landscape
     /// alike, with no restart. Nothing is sent until a choice is made, and
     /// until then nothing shows as chosen.
-    fn rotation_field(&mut self, t: &Theme, b: &'static boards::BoardInfo, cx: &mut Context<Self>) -> impl IntoElement {
+    fn rotation_field(&mut self, t: &Theme, b: &BoardInfo, cx: &mut Context<Self>) -> impl IntoElement {
         let o = b.orientation;
         let chosen = self.settings.rotation;
         let unsupported = chosen.is_some_and(|r| !o.supports(r));
@@ -616,7 +622,11 @@ impl SettingsView {
             let names: Vec<(Option<Rotation>, String)> = choices
                 .iter()
                 .map(|&q| {
-                    let label = if choices.len() == 2 { turn_name(b, q) } else { format!("{}°", u32::from(q) * 90) };
+                    let label = if choices.len() == 2 && !diy::is_custom(b.env) {
+                        turn_name(b, q)
+                    } else {
+                        format!("{}°", u32::from(q) * 90)
+                    };
                     (Some(Rotation::Fixed(q)), label)
                 })
                 .collect();
@@ -687,8 +697,10 @@ impl SettingsView {
             .or_else(|| live.and_then(|s| s.device_ver.clone()))
             .or_else(|| rec.as_ref().map(|r| r.ver.clone()))
             .or_else(|| snap.as_ref().and_then(|s| s.device_firmware.clone()));
-        let over_bluetooth = live.is_some_and(|s| s.device_ota == Some(true));
         let board = env.as_deref().and_then(boards::board);
+        let custom = env.as_deref().is_some_and(diy::is_custom);
+        let over_bluetooth = !custom && live.is_some_and(|s| s.device_env == env && s.device_ota == Some(true));
+        let needs_setup = self.device.info.as_ref().is_some_and(|i| custom && i.link == "setup");
         let name: SharedString = match (board, &env) {
             (Some(b), _) => b.name.into(),
             (None, Some(e)) => e.clone().into(),
@@ -703,7 +715,7 @@ impl SettingsView {
             (None, true) => Some("Last detected".into()),
             (None, false) => None,
         };
-        let update = snap.as_ref().and_then(|s| s.update_available().map(str::to_owned));
+        let update = snap.as_ref().and_then(|s| s.update_for(ver.as_deref()).map(str::to_owned));
         // Looking for the board: "Searching" counts up its dots, as on the
         // Overview.
         let (link_tone, link, searching): (Tone, SharedString, bool) = match snap.as_ref() {
@@ -718,10 +730,8 @@ impl SettingsView {
         let link = div().flex().child(link).when(searching, |d| d.child(self.dots.clone()));
         let usb: SharedString = match (&self.device.port, self.device.probing) {
             (_, true) => "Checking USB…".into(),
-            (Some(p), _) => format!("USB: {p}").into(),
-            (None, _) if env.as_deref() == Some(clawdmeter_flash::diy::ENV) => {
-                "Choose the USB port in Flash to change wiring.".into()
-            }
+            (Some(p), _) => format!("USB: {}", p.path).into(),
+            (None, _) if custom => "Choose the USB port in Flash to change wiring.".into(),
             (None, _) if board.is_none() => "Connect USB to identify the board.".into(),
             (None, _) => "USB not connected".into(),
         };
@@ -960,8 +970,22 @@ impl SettingsView {
                 });
             }),
         ));
-        if let Some(b) = board.filter(|b| b.orientation.any()) {
-            pane = pane.child(self.rotation_field(t, b, cx));
+        if let Some(mut b) = board.copied() {
+            if custom {
+                // Only the live profile identifies the panel. Keep its revision
+                // paired with the same USB or Bluetooth report as the env.
+                let rev = self
+                    .device
+                    .info
+                    .as_ref()
+                    .map(|i| i.rev.as_str())
+                    .or_else(|| live.and_then(|s| s.device_rev.as_deref()));
+                let profile = rev.and_then(|rev| diy::Profile::from_revision(b.env, rev));
+                b.orientation = boards::Orientation::fixed(profile.map_or(0, |p| p.panel.turns()));
+            }
+            if b.orientation.any() {
+                pane = pane.child(self.rotation_field(t, &b, cx));
+            }
         }
         if let Some(buttons) = self.buttons_field(t, board, cx) {
             pane = pane.child(buttons);
@@ -1018,16 +1042,25 @@ impl SettingsView {
         pane = pane.child(field(
             t,
             "Clear the board's pairing",
-            if !on_usb && env.as_deref() == Some(clawdmeter_flash::diy::ENV) {
+            if needs_setup {
+                "Finish display setup in Flash before clearing the board’s pairing."
+            } else if !on_usb && custom {
                 "Hold BOOT for 3 seconds and release to clear the board’s pairing."
             } else if on_usb {
                 "Makes the board forget every computer it was paired with, so it can pair again."
             } else {
                 "Makes the board forget every computer it was paired with. Connect USB to use this."
             },
-            button(t, "unpair", "Clear pairing", ButtonKind::Small, on_usb && !self.device.busy, move |_, _, cx| {
-                let _ = me.update(cx, |v, cx| v.unpair(cx));
-            }),
+            button(
+                t,
+                "unpair",
+                "Clear pairing",
+                ButtonKind::Small,
+                on_usb && !needs_setup && !self.device.busy,
+                move |_, _, cx| {
+                    let _ = me.update(cx, |v, cx| v.unpair(cx));
+                },
+            ),
         ));
         if let Some((tone, msg)) = &self.device.unpair {
             pane = pane.child(notice(t, *tone, msg.clone()));
@@ -3231,22 +3264,82 @@ mod tests {
     #[gpui::test]
     fn custom_board_can_turn_without_auto_or_a_prior_choice(cx: &mut TestAppContext) {
         let paths = home("custom-rotation");
-        ipc::save_firmware_record(
-            &paths,
-            &FirmwareRecord { env: clawdmeter_flash::diy::ENV.into(), ver: "1.9.0".into() },
-        )
-        .unwrap();
+        ipc::save_firmware_record(&paths, &FirmwareRecord { env: diy::ENV.into(), ver: "1.9.0".into() }).unwrap();
         let p = paths.clone();
         let (view, cx) = cx.add_window_view(move |_, cx| SettingsView::with_usb(p, Page::Device, false, cx));
         // Standalone, without the app’s page-width constraint, the settings
         // column takes its intrinsic width. Keep the controls inside the window.
         cx.simulate_resize(gpui::size(px(2400.), px(1600.)));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("rotation-pick-0").is_none(), "the cached env alone cannot identify the display");
+        view.update(cx, |v, cx| {
+            v.device.info = Some(FirmwareInfo {
+                env: diy::ENV.into(),
+                ver: "dev".into(),
+                rev: diy::Profile::default().encode(),
+                link: "ble".into(),
+            });
+            cx.notify();
+        });
         for (turn, id) in
             ["rotation-pick-0", "rotation-pick-1", "rotation-pick-2", "rotation-pick-3"].into_iter().enumerate()
         {
             click(cx, id);
             view.read_with(cx, |v, _| assert_eq!(v.settings.rotation, Some(Rotation::Fixed(turn as u8))));
         }
+        let _ = std::fs::remove_dir_all(&paths.home);
+    }
+
+    #[gpui::test]
+    fn custom_rotation_follows_the_connected_panel(cx: &mut TestAppContext) {
+        use diy::{Controller, Panel, Profile};
+
+        let paths = home("custom-panel");
+        let narrow = Profile::new(Controller::C6).with_panel(Panel::St7789_135x240);
+        let snap = StatusSnapshot {
+            updated_at: clawdmeter_core::unix_now(),
+            link: "connected".into(),
+            device_env: Some(narrow.controller.env().into()),
+            device_rev: Some(narrow.encode()),
+            ..Default::default()
+        };
+        ipc::write_status(&paths, &snap).unwrap();
+        // USB takes precedence even when its profile cannot be read.
+        let round = Profile::new(Controller::S3).with_panel(Panel::Co5300_466x466);
+        let p = paths.clone();
+        let (view, cx) = cx.add_window_view(move |_, cx| {
+            let mut view = SettingsView::with_usb(p, Page::Device, false, cx);
+            view.device.info = Some(FirmwareInfo {
+                env: round.controller.env().into(),
+                ver: "dev".into(),
+                rev: round.encode(),
+                link: "ble".into(),
+            });
+            view
+        });
+        cx.simulate_resize(gpui::size(px(2400.), px(1600.)));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("rotation-pick-0").is_none());
+        assert!(cx.debug_bounds("rotation-turn").is_none());
+        for rev in ["invalid", ""] {
+            view.update(cx, |v, cx| {
+                v.device.info.as_mut().unwrap().rev = rev.into();
+                cx.notify();
+            });
+            cx.run_until_parked();
+            assert!(cx.debug_bounds("rotation-pick-0").is_none());
+        }
+
+        // With USB unplugged, only the narrow Bluetooth panel's two turns are available.
+        view.update(cx, |v, cx| {
+            v.device.info = None;
+            cx.notify();
+        });
+        click(cx, "rotation-pick-0");
+        view.read_with(cx, |v, _| assert_eq!(v.settings.rotation, Some(Rotation::Fixed(0))));
+        click(cx, "rotation-pick-1");
+        view.read_with(cx, |v, _| assert_eq!(v.settings.rotation, Some(Rotation::Fixed(2))));
+        assert!(cx.debug_bounds("rotation-pick-2").is_none());
         let _ = std::fs::remove_dir_all(&paths.home);
     }
 
@@ -3259,7 +3352,9 @@ mod tests {
             ("waveshare_amoled_18", [true, false, true]),
             ("waveshare_lcd_2", [false, false, false]),
             ("esp32_2432s028r", [false, false, true]),
-            (clawdmeter_flash::diy::ENV, [false, false, true]),
+            (diy::ENV, [false, false, true]),
+            (diy::Controller::S3.env(), [false, false, true]),
+            (diy::Controller::C6.env(), [false, false, true]),
             ("sensecap_indicator_d1l", [false, false, true]),
             ("waveshare_lcd_4", [true, false, false]),
         ] {

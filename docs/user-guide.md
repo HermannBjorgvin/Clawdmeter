@@ -98,26 +98,43 @@ boards look alike but need different images.
 
 ### Wire your own display
 
-For a classic ESP32-WROOM with at least 4 MB of flash and a separate SPI display,
-open **Flash → Set up a custom board**. Select the board’s USB port. The app
-only checks a USB serial adapter after you select it.
+Use an ESP32, ESP32-S3 or ESP32-C6 with at least 4 MB of flash and a
+separately powered display module. For a board with a built-in display,
+choose its model in **Flash** to keep its buttons, power management and touch support.
 
-1. Choose the controller and size printed on your module. ST7789 supports
-   170×320, 240×240 and 240×320. ILI9341 supports 240×320.
-2. Match the GPIOs to your wiring. SCK and MOSI may be labelled SCL and SDA.
-   Choose **No GPIO connection** for reset or backlight if you haven’t wired that signal
-   to a GPIO. BL expects an active-high PWM backlight control input.
-3. Check the orientation, colors and pin map, then select **Review firmware**.
-   Keep USB connected until the app reads the saved settings back from the board.
+1. Connect a classic ESP32 through its USB serial adapter, or use the native USB
+   port on an S3 or C6. Open **Flash → Set up a custom board**. Select the port
+   if prompted. Flash reads the controller from the chip.
+2. Choose the screen by driver, resolution and bus. For a round CO5300
+   with 466×466 pixels, also match the module size so the image is centered.
+3. Match the GPIOs to your wiring. On SPI screens, SCK and MOSI may be
+   labelled SCL and SDA. Choose **None** for a hardwired reset or backlight.
+   BL expects an active-high PWM input. QSPI uses D0–D3 and requires reset.
+4. Select **Review firmware**, check the pins and install. Keep USB connected
+   until Flash verifies the saved settings.
+
+| Bus | Driver | Screen profiles |
+| --- | --- | --- |
+| SPI | ST7789 | 135×240, 170×320, 172×320, 240×240, 240×284, 240×320 |
+| SPI | ILI9341, ILI9342C or ILI9342E | 240×320 for ILI9341, 320×240 for ILI9342C/E |
+| SPI | ST7796 or JD9853 | 320×480 for ST7796, 172×320 for JD9853 |
+| QSPI | CO5300 | 368×448, 410×502, 466×466 round (two variants), 480×480 |
+| QSPI | SH8601 or RM690B0 | 368×448 or 466×466 round for SH8601, 450×600 for RM690B0 |
+
+QSPI modules stay upright. The 135×240 screen supports 0° and 180°.
+Other SPI screens support all four rotations. If you’re changing the wiring
+on an existing build, disconnect the old screen before setup. Power down
+before attaching the replacement. The board can drive its saved pins until it
+receives the new settings.
 
 For example, [alexscemo’s 1.9″ ST7789 build](https://github.com/HermannBjorgvin/Clawdmeter/pull/242)
 uses 170×320, CS on GPIO 15, DC on GPIO 2 and an initial rotation of 180°.
-The other settings match the editor defaults.
+The other settings match the classic ESP32 defaults.
 
 ![Custom ESP32 wiring editor](../desktop/docs/screenshots/flash-wiring.png)
 
 A rotation chosen in **Device** takes precedence when Bluetooth reconnects.
-For updates, choose **Set up a custom board** and select the board’s USB port.
+For updates, reconnect over USB. On a classic ESP32, choose **Set up a custom board** and select the port.
 The app reads the display and wiring from the board, even on another computer.
 Select **Continue** to keep them or **Change display or wiring** to edit them.
 If setup was interrupted or the saved settings were erased, enter the wiring again.
@@ -125,8 +142,8 @@ If the board won’t enter the bootloader, hold **BOOT**, tap **EN**, then
 release **BOOT** when the write starts.
 
 To clear Bluetooth pairings, hold **BOOT** for 3 seconds and release. Tap it for
-brightness if you wired the backlight. This profile has no touch input and
-uses USB for firmware updates.
+brightness on AMOLEDs and screens with a wired backlight. Custom boards have
+no touch input and use USB for firmware updates.
 
 ### Update over Bluetooth
 

@@ -173,15 +173,18 @@ class WebToolsManifestTest(unittest.TestCase):
     def test_custom_wiring_is_available_only_through_the_desktop_manifest(self):
         with tempfile.TemporaryDirectory() as d:
             dist = Path(d)
-            write_release(dist, "diy_esp32", "v2.0.0", chip="esp32")
+            custom = {"diy_esp32", "diy_esp32s3", "diy_esp32c6"}
+            for name in custom:
+                write_release(dist, name, "v2.0.0", chip=name.removeprefix("diy_"))
             write_release(dist, "esp32_2432s028r", "v2.0.0", chip="esp32")
             self.assertEqual(run("make_manifest.py", "--version", "v2.0.0",
                                  "--dist", d).returncode, 0)
             boards = json.loads((dist / "manifest.json").read_text())["boards"]
-            self.assertEqual({b["env"] for b in boards}, {"diy_esp32", "esp32_2432s028r"})
+            self.assertEqual({b["env"] for b in boards}, custom | {"esp32_2432s028r"})
             self.assertEqual(run("make_webtools_manifest.py", "--dist", d).returncode, 0)
             self.assertTrue((dist / "webtools-esp32_2432s028r.json").exists())
-            self.assertFalse((dist / "webtools-diy_esp32.json").exists())
+            for name in custom:
+                self.assertFalse((dist / f"webtools-{name}.json").exists())
 
     def test_one_single_build_manifest_per_board(self):
         with tempfile.TemporaryDirectory() as d:
@@ -239,8 +242,27 @@ class HardwareEnvsTest(unittest.TestCase):
         for name in names:
             pattern = cp["env:" + name]["build_src_filter"].split()
             folder = "waveshare_lcd_21" if name == "waveshare_lcd_28c" else name
+            if name.startswith("diy_"):
+                folder = "diy_esp32"
             self.assertEqual(pattern, ["+<*>", "-<boards/>", f"+<boards/{folder}/>"])
             self.assertTrue((REPO / "firmware" / "src" / "boards" / folder).is_dir())
+
+    def test_custom_controllers_have_matching_usb_only_images(self):
+        cp = hardware_envs.read_ini(hardware_envs.DEFAULT_INI)
+        catalog = REPO / "firmware" / "src" / "boards" / "diy_esp32" / "catalog.def"
+        boards = {"esp32": "esp32dev", "esp32s3": "esp32-s3-devkitc-1", "esp32c6": "esp32-c6-devkitc-1"}
+        names = []
+        for line in catalog.read_text().splitlines():
+            if not line.startswith("CONTROLLER("):
+                continue
+            _, env, chip, *_ = (field.strip() for field in line.split(","))
+            names.append(env)
+            profile = cp["env:" + env]["extends"]
+            self.assertEqual(hardware_envs.board_id(cp, profile), boards[chip])
+            self.assertIn("flash4", cp[profile]["extends"].split(", "))
+        self.assertCountEqual(names, [e for e in hardware_envs.envs(cp) if e.startswith("diy_")])
+        self.assertEqual(cp["flash4"]["board_build.partitions"], "huge_app.csv")
+        self.assertEqual(cp["flash4"]["board_upload.flash_size"], "4MB")
 
     def test_incompatible_builds_cannot_be_silently_grouped(self):
         cp = hardware_envs.read_ini(hardware_envs.DEFAULT_INI)

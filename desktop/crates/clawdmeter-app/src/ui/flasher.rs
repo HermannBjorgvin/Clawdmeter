@@ -153,7 +153,7 @@ enum FlashMsg {
 pub trait FlashHardware: Send + Sync + 'static {
     /// Attached Espressif ports.
     fn ports(&self) -> Vec<String>;
-    /// USB serial bridges. Only enumerate these on an explicit request.
+    /// List native ports and serial bridges. Only probe a bridge after explicit selection.
     fn custom_ports(&self) -> Vec<String> {
         Vec::new()
     }
@@ -223,6 +223,7 @@ pub struct FlasherView {
     source: Option<Result<Source, (String, bool)>>,
     /// Some from explicitly entering the USB adapter chooser until restart.
     custom_ports: Option<Vec<String>>,
+    another_port: bool,
     /// A draft never replaces the detected board or its saved wiring.
     wiring: Option<wiring::Editor>,
     port: Option<String>,
@@ -336,6 +337,7 @@ impl FlasherView {
             details: false,
             source: None,
             custom_ports: None,
+            another_port: false,
             wiring: None,
             port: None,
             probing: false,
@@ -417,8 +419,8 @@ impl FlasherView {
 
     /// The board picked (or identified) in this run.
     pub fn picked(&self) -> Option<&str> {
-        if self.wiring.is_some() {
-            Some(diy::ENV)
+        if let Some(wiring) = &self.wiring {
+            Some(wiring.profile.controller.env())
         } else {
             self.pick.as_deref()
         }
@@ -457,7 +459,7 @@ impl FlasherView {
         let (Some(info), Some(Ok(source))) = (&self.info, &self.source) else { return false };
         // Picking another board than the one the firmware named is a change,
         // whatever version it runs.
-        if info.env == diy::ENV && self.saved_profile().is_none() {
+        if diy::is_custom(&info.env) && self.saved_profile().is_none() {
             return false;
         }
         if self.wiring.is_some() || self.pick.as_deref().is_some_and(|p| p != info.env) {
@@ -533,7 +535,7 @@ impl FlasherView {
     fn bluetooth_board(&self) -> Option<(String, String)> {
         let live = self.live.as_ref().filter(|s| s.link == "connected" && s.device_ota == Some(true))?;
         let env = live.device_env.clone()?;
-        if env == diy::ENV {
+        if diy::is_custom(&env) {
             return None;
         }
         let source = self.source.as_ref()?.as_ref().ok()?;
@@ -571,6 +573,16 @@ impl FlasherView {
                 self.identify(cx);
             }
         }
+        // Port enumeration is passive. Never probe another adapter without a click.
+        if self.active
+            && self.step == Step::Identify
+            && self.custom_ports.is_none()
+            && self.wiring.is_none()
+            && self.ticks.is_multiple_of(2)
+            && self.has_custom_image()
+        {
+            self.another_port = self.hw.custom_ports().iter().any(|p| Some(p) != self.port.as_ref());
+        }
         if self.step == Step::Done {
             self.connected = live_status(&self.paths).is_some_and(|s| s.link == "connected");
         }
@@ -603,14 +615,14 @@ impl FlasherView {
                     if manifest.board(&info.env).is_some() {
                         // A USB-UART path can be reused while the wiring editor is open.
                         // Remember the chip itself before offering a write or retry.
-                        let chip = if manual || info.env == diy::ENV {
+                        let chip = if manual || diy::is_custom(&info.env) {
                             Some(hw.probe_chip(&port).map_err(|e| e.to_string())?)
                         } else {
                             None
                         };
                         return Ok((Some(info.clone()), chip, Identification::Firmware(info)));
                     }
-                    if info.env == diy::ENV {
+                    if diy::is_custom(&info.env) {
                         return Err("This release has no firmware for custom boards.".into());
                     }
                     log::info!("This release has no firmware for the detected board: {}.", info.env);
@@ -628,10 +640,20 @@ impl FlasherView {
                 match r {
                     Err(e) => v.error = Some(e),
                     Ok((info, chip, id)) => {
-                        if (manual || info.as_ref().is_some_and(|i| i.env == diy::ENV))
+                        if (manual || info.as_ref().is_some_and(|i| diy::is_custom(&i.env)))
                             && chip.as_ref().and_then(|c| c.mac.as_deref()).is_none_or(str::is_empty)
                         {
                             v.error = Some("Couldn’t verify the board’s identity. Select its USB port again.".into());
+                            return;
+                        }
+                        if info
+                            .as_ref()
+                            .and_then(|i| diy::Controller::from_env(&i.env))
+                            .is_some_and(|c| chip.as_ref().is_none_or(|rom| rom.chip != c.chip()))
+                        {
+                            v.error = Some(
+                                "The saved controller doesn’t match the USB device. Reconnect and try again.".into(),
+                            );
                             return;
                         }
                         v.chip = chip;
@@ -646,13 +668,28 @@ impl FlasherView {
                             if v.can_wire() {
                                 v.edit_wiring(cx);
                             } else {
-                                v.error = Some("Custom displays need a classic ESP32-WROOM with 4 MB of flash.".into());
+                                v.error = Some("Use an ESP32, ESP32-S3 or ESP32-C6 with at least 4 MB of flash and a matching custom image.".into());
                             }
                             return;
                         }
                         match id {
                             Identification::Firmware(i) => {
                                 let (candidates, shown) = match &v.source {
+                                    Some(Ok(source)) if diy::is_custom(&i.env) => {
+                                        // Offer recovery to stock images for the physical flash size.
+                                        // Never offer the other controllers' custom images.
+                                        let mut out = vec![i.env.clone()];
+                                        if let Some(chip) = &v.chip {
+                                            out.extend(
+                                                source
+                                                    .manifest()
+                                                    .candidates(&chip.chip, chip.flash_mb)
+                                                    .into_iter()
+                                                    .map(|b| b.env.clone()),
+                                            );
+                                        }
+                                        (out, 1)
+                                    }
                                     Some(Ok(source)) => firmware_candidates(source.manifest(), &i.env),
                                     _ => (vec![i.env.clone()], 1),
                                 };
@@ -691,7 +728,7 @@ impl FlasherView {
 
     fn start_download(&mut self, cx: &mut Context<Self>) {
         let (Some(Ok(source)), Some(board)) = (self.source.clone(), self.board_image()) else { return };
-        if board.env == diy::ENV && self.profile().is_none() {
+        if diy::is_custom(&board.env) && self.profile().is_none() {
             return;
         }
         let env = board.env.clone();
@@ -750,12 +787,15 @@ impl FlasherView {
 
     fn start_flash(&mut self, cx: &mut Context<Self>) {
         let profile = self.profile();
-        let expected_mac = if self.custom_ports.is_some() || profile.is_some() {
+        let expected_mac = if self.custom_ports.is_some()
+            || profile.is_some()
+            || self.info.as_ref().is_some_and(|i| diy::is_custom(&i.env))
+        {
             self.chip.as_ref().and_then(|chip| chip.mac.clone())
         } else {
             None
         };
-        if self.picked() == Some(diy::ENV) && profile.is_none() {
+        if self.picked().is_some_and(diy::is_custom) && profile.is_none() {
             return;
         }
         let (Some(Ok(data)), Some(board), Some(port)) = (self.image.clone(), self.board_image(), self.port.clone())
@@ -983,6 +1023,7 @@ impl FlasherView {
     pub fn restart(&mut self) {
         self.step = Step::Connect;
         self.custom_ports = None;
+        self.another_port = false;
         self.wiring = None;
         self.port = None;
         self.info = None;
@@ -1256,7 +1297,7 @@ impl FlasherView {
         }
         let up_to_date = self.up_to_date();
         let hint = match (&self.info, self.candidates.len()) {
-            (Some(i), _) if i.env == diy::ENV && self.pick.as_deref() == Some(diy::ENV) => {
+            (Some(i), _) if diy::is_custom(&i.env) && self.pick.as_deref().is_some_and(diy::is_custom) => {
                 if self.saved_profile().is_none() {
                     String::new()
                 } else if up_to_date {
@@ -1293,7 +1334,7 @@ impl FlasherView {
                 .filter(|n| !n.is_empty())
                 .unwrap_or_else(|| env.clone())
                 .into();
-            let summary = if env == diy::ENV {
+            let summary = if diy::is_custom(&env) {
                 self.saved_profile().map(wiring::panel_label).unwrap_or_else(|| "Needs setup".into())
             } else {
                 info.map(|b| b.summary).unwrap_or("").to_owned()
@@ -1362,7 +1403,7 @@ impl FlasherView {
             );
         }
         let (me1, me2) = (cx.entity().downgrade(), cx.entity().downgrade());
-        let requires_wiring = self.pick.as_deref() == Some(diy::ENV) && self.saved_profile().is_none();
+        let requires_wiring = self.pick.as_deref().is_some_and(diy::is_custom) && self.saved_profile().is_none();
         if self.can_wire() {
             if requires_wiring {
                 d = d.child(notice(
@@ -1373,7 +1414,8 @@ impl FlasherView {
             } else {
                 d = d.child(self.custom_link(t, cx, true));
             }
-        } else if self.custom_ports.is_none() && self.has_custom_image() && (unfolded || more == 0) {
+        }
+        if self.custom_ports.is_none() && self.another_port && (self.can_wire() || unfolded || more == 0) {
             // When another device keeps auto-connecting, the list of alternative
             // boards must still offer a route to the adapter chooser.
             d = d.child(self.custom_link(t, cx, false));
@@ -1472,7 +1514,7 @@ impl FlasherView {
                     .items_center()
                     .gap(px(18.))
                     .child(match info {
-                        Some(b) if b.env == diy::ENV => {
+                        Some(b) if diy::is_custom(b.env) => {
                             img("boards/wroom.svg").w(px(132.)).h(px(110.)).flex_shrink_0().into_any_element()
                         }
                         Some(b) => board_art(b, 132., 110.).into_any_element(),
@@ -1667,7 +1709,7 @@ impl FlasherView {
             } else {
                 "Firmware installed"
             }))
-            .when(self.picked() == Some(diy::ENV), |d| {
+            .when(self.picked().is_some_and(diy::is_custom), |d| {
                 d.child(div().max_w(px(440.)).text_center().child(para(t,
                     "Display profile verified. If the screen stays blank, reconnect over USB and check the display and wiring in Flash.")))
             })
@@ -1821,6 +1863,8 @@ pub(crate) mod tests {
         /// What `info` answers; `None` is a board without Clawdmeter.
         reports: Mutex<Option<FirmwareInfo>>,
         bridge: bool,
+        controller: Option<diy::Controller>,
+        flash_mb: Option<u32>,
         probes: Mutex<usize>,
         profile: Mutex<Option<Profile>>,
     }
@@ -1841,10 +1885,13 @@ pub(crate) mod tests {
             self.reports.lock().unwrap().clone()
         }
         fn probe_chip(&self, _port: &str) -> Result<ChipInfo, DeviceError> {
-            if self.bridge || self.reports.lock().unwrap().as_ref().is_some_and(|info| info.env == diy::ENV) {
+            if self.controller.is_some()
+                || self.bridge
+                || self.reports.lock().unwrap().as_ref().is_some_and(|info| diy::is_custom(&info.env))
+            {
                 return Ok(ChipInfo {
-                    chip: "esp32".into(),
-                    flash_mb: Some(4),
+                    chip: self.controller.unwrap_or(diy::Controller::Esp32).chip().into(),
+                    flash_mb: self.flash_mb.or(Some(4)),
                     mac: Some("aa".into()),
                     features: vec![],
                 });
@@ -1865,7 +1912,7 @@ pub(crate) mod tests {
             progress(FlashProgress::Write { done: image.len() });
             progress(FlashProgress::Verify);
             progress(FlashProgress::Done);
-            assert_eq!(board.env == diy::ENV, profile.is_some());
+            assert_eq!(diy::is_custom(&board.env), profile.is_some());
             if profile.is_some() {
                 assert_eq!(expected_mac, Some("aa"));
             }
@@ -1888,6 +1935,8 @@ pub(crate) mod tests {
             r#"{{"version":"2.9.0","boards":[
               {{"env":"waveshare_amoled_216","chip":"esp32s3","flash_size":"8MB","display_name":"2.16","file":"waveshare_amoled_216-v2.9.0.bin","sha256":"00"}},
               {{"env":"waveshare_amoled_18","chip":"esp32s3","flash_size":"16MB","display_name":"1.8","file":"waveshare_amoled_18-v2.9.0.bin","sha256":"{sha}"}},
+              {{"env":"diy_esp32s3","chip":"esp32s3","flash_size":"4MB","display_name":"Custom S3","file":"custom.bin","sha256":"{sha}"}},
+              {{"env":"diy_esp32c6","chip":"esp32c6","flash_size":"4MB","display_name":"Custom C6","file":"custom.bin","sha256":"{sha}"}},
               {{"env":"diy_esp32","chip":"esp32","flash_size":"4MB","display_name":"Custom ESP32","file":"custom.bin","sha256":"{sha}"}},
               {{"env":"waveshare_amoled_216_c6","chip":"esp32c6","flash_size":"16MB","display_name":"C6","file":"c6.bin","sha256":"00"}}]}}"#
         );
@@ -1985,8 +2034,9 @@ pub(crate) mod tests {
         view.read_with(cx, |v, _| {
             assert_eq!(v.step(), Step::Identify);
             assert_eq!(v.profile(), Some(Profile::default()));
-            assert!(!v.candidates().iter().any(|env| env == diy::ENV));
+            assert!(!v.candidates().iter().any(|env| diy::is_custom(env)));
         });
+        click(cx, "screen");
         click(cx, "panel-3");
         click(cx, "mount-1");
         click(cx, "pin-0");
@@ -1997,7 +2047,8 @@ pub(crate) mod tests {
         click(cx, "unwired");
         let expected = Profile {
             panel: diy::Panel::Ili9341_240x320,
-            pins: [19, 23, 27, 26, 4, 255],
+            controller: diy::Controller::Esp32,
+            pins: [19, 23, 27, 26, 4, 255, 255],
             rotation: 1,
             inverted: false,
         };
@@ -2055,6 +2106,102 @@ pub(crate) mod tests {
     }
 
     #[gpui::test]
+    fn native_usb_selects_the_controller_and_writes_only_the_chosen_screen(cx: &mut TestAppContext) {
+        let (manifest, paths) = release_dir("native-setup");
+        let hw = Arc::new(FakeBoard { controller: Some(diy::Controller::S3), ..Default::default() });
+        let fake = hw.clone();
+        let p = paths.clone();
+        let (view, cx) = cx.add_window_view(move |_, cx| {
+            let mut v = FlasherView::with_hardware(p, Some(manifest), fake, cx);
+            v.set_active(true, cx);
+            v
+        });
+        cx.executor().advance_clock(REFRESH * 3);
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| {
+            assert!(v.picked().is_none() && v.wiring.is_none());
+            assert!(!v.candidates().iter().any(|env| diy::is_custom(env)));
+        });
+        assert!(cx.debug_bounds("other-custom-port").is_some());
+        click(cx, "custom-setup");
+        click(cx, "screen");
+        cx.simulate_keystrokes("end enter");
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| assert_eq!(v.profile().unwrap().panel, diy::Panel::Sh8601_466x466));
+        click(cx, "screen");
+        click(cx, "panel-9");
+        view.read_with(cx, |v, _| assert!(v.profile().unwrap().panel.qspi()));
+        assert!(cx.debug_bounds("pin-6").is_some());
+        click(cx, "review");
+        click(cx, "flash");
+        view.read_with(cx, |v, _| assert_eq!(v.step(), Step::Done));
+        assert_eq!(
+            *hw.profile.lock().unwrap(),
+            Some(Profile::new(diy::Controller::S3).with_panel(diy::Panel::Co5300_466x466))
+        );
+        let _ = std::fs::remove_dir_all(&paths.home);
+    }
+
+    #[gpui::test]
+    fn native_usb_update_restores_the_board_profile_without_sibling_images(cx: &mut TestAppContext) {
+        let (manifest, paths) = release_dir("native-update");
+        let hw = Arc::new(FakeBoard { controller: Some(diy::Controller::C6), ..Default::default() });
+        let saved = Profile::new(diy::Controller::C6).with_panel(diy::Panel::Co5300_466x466);
+        *hw.reports.lock().unwrap() = Some(FirmwareInfo {
+            env: saved.controller.env().into(),
+            ver: "1.8.0".into(),
+            rev: saved.encode(),
+            link: "ble".into(),
+        });
+        let fake = hw.clone();
+        let p = paths.clone();
+        let (view, cx) = cx.add_window_view(move |_, cx| {
+            let mut v = FlasherView::with_hardware(p, Some(manifest), fake, cx);
+            v.set_active(true, cx);
+            v
+        });
+        cx.executor().advance_clock(REFRESH * 3);
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| {
+            assert_eq!(v.candidates(), ["diy_esp32c6"]);
+            assert_eq!(v.profile(), Some(saved));
+            assert!(v.wiring.is_none());
+        });
+        click(cx, "continue");
+        click(cx, "flash");
+        assert_eq!(*hw.profile.lock().unwrap(), Some(saved));
+        let _ = std::fs::remove_dir_all(&paths.home);
+    }
+
+    #[gpui::test]
+    fn custom_firmware_can_return_to_stock_or_select_another_port(cx: &mut TestAppContext) {
+        let (manifest, paths) = release_dir("native-recovery");
+        let hw =
+            Arc::new(FakeBoard { controller: Some(diy::Controller::S3), flash_mb: Some(16), ..Default::default() });
+        *hw.reports.lock().unwrap() = Some(FirmwareInfo {
+            env: "diy_esp32s3".into(),
+            ver: "1.8.0".into(),
+            rev: String::new(),
+            link: "setup".into(),
+        });
+        let p = paths.clone();
+        let (view, cx) = cx.add_window_view(move |_, cx| {
+            let mut v = FlasherView::with_hardware(p, Some(manifest), hw, cx);
+            v.set_active(true, cx);
+            v
+        });
+        cx.executor().advance_clock(REFRESH * 3);
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| {
+            assert_eq!(v.candidates(), ["diy_esp32s3", "waveshare_amoled_18", "waveshare_amoled_216"]);
+            assert_eq!(v.shown, 1);
+        });
+        click(cx, "other-custom-port");
+        view.read_with(cx, |v, _| assert!(v.custom_ports.is_some() && v.port.is_none()));
+        let _ = std::fs::remove_dir_all(&paths.home);
+    }
+
+    #[gpui::test]
     fn updating_over_a_usb_bridge_reads_the_wiring_without_opening_the_editor(cx: &mut TestAppContext) {
         let (manifest, paths) = release_dir("wired-update");
         let hw = Arc::new(FakeBoard { bridge: true, ..Default::default() });
@@ -2087,7 +2234,7 @@ pub(crate) mod tests {
     fn reinstall_uses_the_profile_on_the_device_even_after_cancelled_edits(cx: &mut TestAppContext) {
         let (manifest, paths) = release_dir("preserve");
         let hw = Arc::new(FakeBoard::default());
-        let saved = Profile { pins: [19, 21, 27, 26, 255, 255], rotation: 3, ..Profile::default() };
+        let saved = Profile { pins: [19, 21, 27, 26, 255, 255, 255], rotation: 3, ..Profile::default() };
         *hw.reports.lock().unwrap() =
             Some(FirmwareInfo { env: diy::ENV.into(), ver: "2.9.0".into(), rev: saved.encode(), link: "ble".into() });
         let fake = hw.clone();

@@ -100,7 +100,9 @@ The USB and BLE identity, OTA target check, release filename and desktop
 manifest key all use that same public ID. A stock board updating over BLE
 boots straight into its linked HAL, even from firmware that cannot supply
 configuration during the update. The desktop app handles custom wiring
-separately via USB on `diy_esp32`. That image has no browser-flasher manifest.
+separately via USB on `diy_esp32`, `diy_esp32s3` and `diy_esp32c6`. These
+images have no browser-flasher manifest. For a standalone SPI or QSPI module,
+see [custom displays](../../firmware/src/boards/diy_esp32/CLAUDE.md).
 
 ## The meters layout
 
