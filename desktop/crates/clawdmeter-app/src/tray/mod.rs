@@ -631,16 +631,17 @@ fn provider(snap: &StatusSnapshot) -> clawdmeter_core::usage::Provider {
 /// higher of the session's (spend's, on a spend-capped account) and the
 /// week's percentages, so the limit closest to stopping you. The menu shows
 /// which one it is. Nothing with no reading. Fable's own number follows
-/// it wherever the Weekly meter shows one, "91% · Fable 100%": kept apart
-/// rather than in the higher of the two, since a used-up Fable limit stops
-/// only Fable.
+/// it wherever the Weekly meter shows one ([`StatusSnapshot::fable_label`]),
+/// without its name, since the menu bar has little room: "91% · 100%". It's
+/// kept apart rather than in the higher of the two, since a used-up Fable
+/// limit stops only Fable.
 fn menu_bar_title(snap: &StatusSnapshot) -> Option<String> {
     if snap.logged_out {
         return None;
     }
     let main = snap.session_pct.max(snap.week_pct)?;
-    Some(match snap.fable_label() {
-        Some(f) => format!("{main}% · {f}"),
+    Some(match snap.fable_label().and(snap.shown_fable()) {
+        Some(fable) => format!("{main}% · {fable}%"),
         None => format!("{main}%"),
     })
 }
@@ -1513,9 +1514,9 @@ mod tests {
             fable_pct: Some(100),
             ..snap
         };
-        assert_eq!(menu_bar_title(&fable).as_deref(), Some("91% · Fable 100%"));
+        assert_eq!(menu_bar_title(&fable).as_deref(), Some("91% · 100%"), "Fable's number, not its name");
         let zero = StatusSnapshot { fable_pct: Some(0), ..fable.clone() };
-        assert_eq!(menu_bar_title(&zero).as_deref(), Some("91% · Fable 0%"));
+        assert_eq!(menu_bar_title(&zero).as_deref(), Some("91% · 0%"));
         let none = StatusSnapshot { fable_pct: None, ..fable.clone() };
         assert_eq!(menu_bar_title(&none).as_deref(), Some("91%"), "no Fable reading: the title alone");
         let codex = StatusSnapshot { codex: true, ..fable.clone() };

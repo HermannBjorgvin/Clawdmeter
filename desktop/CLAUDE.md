@@ -244,7 +244,8 @@ is faked behind `FlashHardware`.
   isn't one of them), `menu_bar_usage`
   (default off; macOS only: the higher of the session and weekly
   percentages as the status item's title, `tray::menu_bar_title`, then
-  `StatusSnapshot::fable_label` when there is one, "91% · Fable 100%"),
+  Fable's % under `StatusSnapshot::fable_label`'s rule, without its name,
+  "91% · 100%"),
   `button_primary`
   (default `space`), `button_secondary` (default `shift-tab`) and
   `button_pwr` (default `brightness`): `none`, `space`, `shift-tab`, `tab`,
