@@ -13,6 +13,9 @@ enum OtaUiPhase {
     OTA_UI_FAILED,       // stopped; ota.cpp hides it a few seconds later
 };
 
+// One per boot. Consumes a tap or button press, yields to any real update.
+void ota_ui_boot_notice(void);
+bool ota_ui_dismiss_notice(void);
 void ota_ui_show(OtaUiPhase phase, int pct);   // pct 0..100 (seconds left for CONFIRM)
 void ota_ui_hide(void);
 bool ota_ui_visible(void);

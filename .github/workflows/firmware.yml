@@ -1,29 +1,19 @@
-name: Firmware
+name: Build final v2.9.2 firmware
 
+# On this branch only. Never tag or publish this as a desktop release.
+# Freeze these bytes for v3's preset lookup and legacy downloads.
 on:
-  pull_request:
-    paths:
-      - "firmware/**"
-      - "tools/ci/**"
-      - "tools/packaging/**"
-      - ".github/workflows/firmware.yml"
-      - ".github/actions/setup-pio/**"
-  push:
-    branches: [main]
-    paths:
-      - "firmware/**"
-      - "tools/ci/**"
-      - "tools/packaging/**"
-      - ".github/workflows/firmware.yml"
-      - ".github/actions/setup-pio/**"
   workflow_dispatch:
+
+env:
+  TAG: v2.9.2
 
 permissions:
   contents: read
 
 concurrency:
   group: firmware-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: false
 
 jobs:
   envs:
@@ -51,19 +41,44 @@ jobs:
           cache-key: ${{ matrix.board }}
       - name: pio run
         env:
-          PLATFORMIO_BUILD_FLAGS: -DCLAWD_VERSION=\"ci-${{ github.sha }}\"
+          PLATFORMIO_BUILD_FLAGS: -DCLAWD_VERSION=\"${{ env.TAG }}\"
         run: pio run -d firmware -e "${{ matrix.env }}"
       - name: Merge flashable image
         env:
-          PLATFORMIO_BUILD_FLAGS: -DCLAWD_VERSION=\"ci-${{ github.sha }}\"
+          PLATFORMIO_BUILD_FLAGS: -DCLAWD_VERSION=\"${{ env.TAG }}\"
         run: >-
           python tools/ci/merge_firmware.py --env "${{ matrix.env }}"
-          --version "ci-${GITHUB_SHA::7}" --out-dir dist
+          --version "$TAG" --out-dir dist
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: firmware-${{ matrix.env }}
           path: dist/
           retention-days: 7
+
+  bundle:
+    name: Verify and freeze the legacy files
+    needs: [build, sim, unit-tests, ci-tools]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: firmware-*
+          path: dist
+          merge-multiple: true
+      - run: |
+          python3 tools/ci/make_manifest.py --version "$TAG" --dist dist --expect "$(python3 tools/ci/hardware_envs.py)"
+          cd dist
+          sha256sum manifest.json *-"$TAG".bin > SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: legacy-v2.9.2
+          path: |
+            dist/manifest.json
+            dist/*-v2.9.2.bin
+            dist/SHA256SUMS
+          retention-days: 90
+          if-no-files-found: error
 
   sim:
     name: Simulator screenshot

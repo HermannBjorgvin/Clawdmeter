@@ -35,6 +35,42 @@ static lv_obj_t* make_label(lv_obj_t* parent, const lv_font_t* font, lv_color_t 
     return l;
 }
 
+// v2.9.2 is distributed only with v3. Do not wait in setup(): Bluetooth,
+// the serial interface and the normal UI keep running behind this layer.
+static lv_obj_t* notice = nullptr;
+static uint32_t notice_start;
+static bool notice_tapped;
+
+void ota_ui_boot_notice(void) {
+    const BoardCaps& caps = board_caps();
+    const Layout L = layout_compute({ caps.width, caps.height, caps.round_panel });
+    notice = lv_obj_create(lv_layer_top());
+    lv_obj_remove_style_all(notice);
+    lv_obj_set_size(notice, caps.width, caps.height);
+    lv_obj_set_style_bg_color(notice, THEME_BG, 0);
+    lv_obj_set_style_bg_opa(notice, LV_OPA_COVER, 0);
+    lv_obj_clear_flag(notice, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_event_cb(notice, [](lv_event_t*) { notice_tapped = true; }, LV_EVENT_CLICKED, nullptr);
+
+    auto* heading = make_label(notice, L.pair_font[0], THEME_ACCENT, L.pair_w);
+    auto* body = make_label(notice, L.pair_font[1], THEME_TEXT, L.pair_w);
+    lv_label_set_text_static(heading, "Firmware v3 is available!");
+    lv_label_set_text_static(body, "Update your Clawdmeter desktop app to continue receiving firmware updates.");
+    lv_obj_update_layout(notice);
+    const int gap = caps.height / 20;
+    const int top = (caps.height - lv_obj_get_height(heading) - gap - lv_obj_get_height(body)) / 2;
+    lv_obj_align(heading, LV_ALIGN_TOP_MID, 0, top);
+    lv_obj_align(body, LV_ALIGN_TOP_MID, 0, top + lv_obj_get_height(heading) + gap);
+    notice_start = lv_tick_get();
+}
+
+bool ota_ui_dismiss_notice(void) {
+    if (!notice) return false;
+    lv_obj_delete(notice);
+    notice = nullptr;
+    return true;
+}
+
 // Built on first use, so it lands above the screensaver face (also on the
 // top layer) and costs nothing on a board that never updates.
 static void build(void) {
@@ -108,6 +144,7 @@ static void place(void) {
 }
 
 void ota_ui_show(OtaUiPhase phase, int pct) {
+    ota_ui_dismiss_notice();
     if (pct < 0) pct = 0;
     if (pct > 100) pct = 100;
     // A slow panel (e-paper) redraws in tenths, not every percent, and
@@ -176,11 +213,13 @@ void ota_ui_hide(void) {
 }
 
 bool ota_ui_visible(void) {
-    return panel && !lv_obj_has_flag(panel, LV_OBJ_FLAG_HIDDEN);
+    return notice || (panel && !lv_obj_has_flag(panel, LV_OBJ_FLAG_HIDDEN));
 }
 
 void ota_ui_tick(void) {
+    if (notice && (notice_tapped || lv_tick_elaps(notice_start) >= 15000)) ota_ui_dismiss_notice();
     if (!ota_ui_visible()) return;
-    lv_obj_t* top = lv_obj_get_parent(panel);
-    if (lv_obj_get_index(panel) != (int32_t)lv_obj_get_child_count(top) - 1) lv_obj_move_foreground(panel);
+    lv_obj_t* front = notice ? notice : panel;
+    lv_obj_t* top = lv_obj_get_parent(front);
+    if (lv_obj_get_index(front) != (int32_t)lv_obj_get_child_count(top) - 1) lv_obj_move_foreground(front);
 }
