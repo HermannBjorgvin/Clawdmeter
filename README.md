@@ -62,7 +62,7 @@ portable archives, and Nix setup.
 ---
 
 <a href="https://github.com/HermannBjorgvin/swamped">
-  <img alt="Swamped — pull request triage for open source maintainers" src="docs/images/swamped-banner.svg" width="100%">
+  <img alt="Swamped — pull request triage for open source maintainers" src="https://raw.githubusercontent.com/HermannBjorgvin/swamped/main/assets/banner.svg" width="100%">
 </a>
 
 ## Other supported boards
