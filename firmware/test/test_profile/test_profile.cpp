@@ -34,7 +34,7 @@ static void test_previous_release_identity() {
 #include "legacy_boards.def"
 #undef LEGACY
     };
-    TEST_ASSERT_EQUAL_UINT(50, sizeof(cases) / sizeof(cases[0]));
+    TEST_ASSERT_EQUAL_UINT(25 * 3, sizeof(cases) / sizeof(cases[0]));
     uint8_t hash[SHA_SIZE]{};
     TEST_ASSERT_NULL(legacy_board(hash));
     for (const auto& entry : cases) {
