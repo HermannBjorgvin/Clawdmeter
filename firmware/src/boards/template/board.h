@@ -44,7 +44,6 @@
 // Compile-time switches the linker uses to dead-strip optional features.
 // Keep these in sync with the BoardCaps instance in caps.cpp.
 #define BOARD_HAS_SECONDARY_BUTTON 0   // TODO
-#define BOARD_HAS_ROTATION         0   // TODO: IMU-driven CPU rotation in display.cpp
 #define BOARD_HAS_IMU              0   // TODO
 #define BOARD_HAS_BATTERY          0   // TODO
 #define BOARD_HAS_IO_EXPANDER      0   // TODO

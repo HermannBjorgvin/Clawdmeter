@@ -14,7 +14,8 @@ Keep runtime fields consistent with board flags. For example:
 
 ```c
 .button_count = (uint8_t)(1 + BOARD_HAS_SECONDARY_BUTTON),
-.has_rotation = (bool)BOARD_HAS_ROTATION,
+.orient_turns = BOARD_ORIENT_TURNS,   // boards that turn the picture
+.orient_auto  = BOARD_ORIENT_AUTO,
 ```
 
 ## Board flags
@@ -22,8 +23,9 @@ Keep runtime fields consistent with board flags. For example:
 | Macro                          | Conventional value when absent | Purpose |
 |--------------------------------|---------|---------------|
 | `BOARD_HAS_SECONDARY_BUTTON`   | 0       | A second physical button (HID Shift+Tab on the reference ports). `caps.button_count = 1 + this`. UI uses `caps.button_count >= 2` to decide whether to poll/handle the secondary button — there is no `#ifdef` in shared code. |
-| `BOARD_HAS_ROTATION`           | 0       | IMU-driven auto-rotation, implemented by the board display driver. The S3 2.16 rotates strips on the CPU; other drivers can use controller support. When 0, `display_hal_tick` is a no-op and the rotation buffer in `display.cpp` doesn't get allocated. |
-| `BOARD_HAS_IMU`                | 0       | Whether the accelerometer is populated and initialized. Distinct from `BOARD_HAS_ROTATION` — the AMOLED-1.8 has the QMI8658 (so `BOARD_HAS_IMU=1`) but the kit's enclosure mounts the panel at a fixed orientation, so rotation is off. |
+| `BOARD_ORIENT_TURNS`           | absent (0) | Bit n set: the display driver can show the picture n clockwise quarter turns from the board's upright (`BoardCaps.orient_turns`, see `orientation.h`). Advertise only turns the driver does natively (controller `setRotation`, an existing proven MADCTL mapping, or the CO5300 boards' CPU remap); the app offers exactly these, and the firmware ignores any `ro` outside them. `BoardCaps.width`/`height` stay the upright size; an odd turn swaps them live (`display_geometry.h`), so a portrait panel can show landscape without a separate image. 0: `display_hal_tick` is a no-op. |
+| `BOARD_ORIENT_AUTO`            | absent (`ORIENT_AUTO_NONE`) | What turns the picture on `ro` -1: `ORIENT_AUTO_IMU` (an accelerometer), `ORIENT_AUTO_BUTTON` (the AMOLED 1.32's BOOT, one quarter turn per press) or `ORIENT_AUTO_NONE` (fixed turns only, like the CYDs). The app names the choice after it. |
+| `BOARD_HAS_IMU`                | 0       | Whether the accelerometer is populated and initialized. Distinct from orientation support: the AMOLED-1.8 has the QMI8658 (so `BOARD_HAS_IMU=1`) but the kit's enclosure mounts the panel at a fixed orientation, so it advertises no turns. |
 | `BOARD_HAS_BATTERY`            | 0       | Whether battery measurement is available on this board (PMU or ADC). UI hides the battery indicator when false. |
 | `BOARD_HAS_IO_EXPANDER`        | 0       | Whether an IO expander gates display / touch reset lines. Doesn't directly gate any code path — but signals to the porter that `board_init()` must release the expander before `display_hal_init()`. |
 

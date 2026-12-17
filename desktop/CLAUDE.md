@@ -235,7 +235,13 @@ is faked behind `FlashHardware`.
   with `ds:1` as `qs`/`qe`, the minutes until they next begin and end in
   the host's local time, `payload::quiet_countdown`, counted afresh on
   every write; on the Device page each end is an hour and a minute field,
-  typed or stepped with their arrows, the minute by 5), `menu_bar_usage`
+  typed or stepped with their arrows, the minute by 5),
+  `rotation` (`auto` or
+  `0`–`3`, unset by default, sent as `ro` = -1 or the quarter turns only once set,
+  so an unset app never overrides the board; the Device page offers exactly the
+  board's `BoardInfo::orientation` (turns mask + Auto source, checked against
+  `board.h` by `orientation_matches_the_firmware`) and says when the saved value
+  isn't one of them), `menu_bar_usage`
   (default off; macOS only: the higher of the session and weekly
   percentages as the status item's title, `tray::menu_bar_title`), `button_primary`
   (default `space`), `button_secondary` (default `shift-tab`) and
@@ -469,7 +475,7 @@ runs or shows (bar the Accounts page's trial note).
   also queues `settings-changed` on `<state>/app-commands`; the tray (it
   takes the queue every 200 ms) forwards it as `Command::ReloadSettings`, so
   a device setting goes out within about a second. `Engine::next_write` sends
-  a changed `lv`/`aa`/`pm`/`rt`/`ss`/`pk`/`ds`/`k1`–`k3`/`th`/`fc`, new quiet hours or clock format (`tf`, off
+  a changed `lv`/`aa`/`pm`/`rt`/`ss`/`pk`/`ds`/`ro`/`k1`–`k3`/`th`/`fc`, new quiet hours or clock format (`tf`, off
   included) at once, unless the numbers are stale (then it waits for the
   next good poll).
   The 5 s re-read stays for hand edits and `--daemon` without a tray.

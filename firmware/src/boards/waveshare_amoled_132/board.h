@@ -46,7 +46,9 @@
 #define BTN_PWR_GPIO         17    // PWR, active LOW
 
 #define BOARD_HAS_SECONDARY_BUTTON 0
-#define BOARD_HAS_ROTATION         1   // button-driven, not IMU-driven
+// Orientation (BoardCaps::orient_turns / orient_auto, `ro`): all four turns (CPU strip remap); Auto = BOOT turns it, no motion sensor.
+#define BOARD_ORIENT_TURNS         0x0F
+#define BOARD_ORIENT_AUTO          ORIENT_AUTO_BUTTON
 #define BOARD_HAS_IMU              0
 #define BOARD_HAS_BATTERY          1
 #define BOARD_HAS_IO_EXPANDER      0

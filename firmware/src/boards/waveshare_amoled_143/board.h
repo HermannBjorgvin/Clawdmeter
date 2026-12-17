@@ -51,7 +51,6 @@
 
 // ---- Capability flags ----
 #define BOARD_HAS_SECONDARY_BUTTON 0  // no second HID button (no Shift+Tab)
-#define BOARD_HAS_ROTATION         0  // round, fixed orientation
 #define BOARD_HAS_IMU              0  // QMI8658 present but unused (no rotation)
 #define BOARD_HAS_BATTERY          0  // no PMU/fuel gauge — hides battery indicator
 #define BOARD_HAS_IO_EXPANDER      0  // reset lines are direct GPIO

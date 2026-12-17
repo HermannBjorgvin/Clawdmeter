@@ -1,5 +1,6 @@
 #include "../../hal/touch_hal.h"
-#include "../../hal/imu_hal.h"
+#include "../../orientation.h"
+#include "../../rotation_transition.h"
 #include "board.h"
 #include <Arduino.h>
 #include <Wire.h>
@@ -46,16 +47,12 @@ void touch_hal_init(void) {
 
 void touch_hal_read(uint16_t* x, uint16_t* y, bool* pressed) {
     poll();
-    uint16_t tx = touch_x;
-    uint16_t ty = touch_y;
-    // When the panel is flipped (MADCTL 180), map touch into the flipped frame.
-    if (imu_hal_rotation_quadrant() == 2) {
-        if (tx >= LCD_WIDTH)  tx = LCD_WIDTH - 1;
-        if (ty >= LCD_HEIGHT) ty = LCD_HEIGHT - 1;
-        tx = LCD_WIDTH - 1 - tx;
-        ty = LCD_HEIGHT - 1 - ty;
-    }
-    *x = tx;
-    *y = ty;
+    // The FT6336 reports the native 320x480 portrait frame; map it into the
+    // turn the panel shows (not the one requested), so touch never runs
+    // ahead of the picture.
+    int tx, ty;
+    orient_map_touch(rotation_transition_shown(), LCD_WIDTH, LCD_HEIGHT, touch_x, touch_y, &tx, &ty);
+    *x = (uint16_t)tx;
+    *y = (uint16_t)ty;
     *pressed = touch_pressed;
 }

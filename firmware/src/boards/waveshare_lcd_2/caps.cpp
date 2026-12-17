@@ -8,7 +8,6 @@ static const BoardCaps caps = {
     .round_panel = false,
     // No user-reachable buttons (KEY1 = reset, KEY2 = BOOT/LCD reset).
     .button_count = 0,
-    .has_rotation = (bool)BOARD_HAS_ROTATION,
     .has_battery  = (bool)BOARD_HAS_BATTERY,
     .has_imu      = (bool)BOARD_HAS_IMU,
     .minimal_ui   = false,   // full animated UI; true for e-ink / slow panels

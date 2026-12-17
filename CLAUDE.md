@@ -45,8 +45,8 @@ Nested `CLAUDE.md` files load when you read or edit a file in their folder.
 | `waveshare_amoled_132` | Waveshare ESP32-S3-Touch-AMOLED-1.32 | CO5300 466×466 round, CST820 touch, BOOT rotates the UI |
 | `waveshare_amoled_175c` | Waveshare ESP32-S3-Touch-AMOLED-1.75C | CO5300 466×466 round, CST9217 touch, AXP2101 |
 | `waveshare_amoled_175` | Waveshare ESP32-S3-Touch-AMOLED-1.75 / 1.75-B | CO5300 466×466 round, CST9217 touch, AXP2101, IMU rotation, 16 MB flash |
-| `esp32_2432s024c`, `esp32_2432s024c_landscape` | Sunton ESP32-2432S024C | classic ESP32, no PSRAM, ST7789 SPI 240×320 / 320×240, CST820 touch |
-| `esp32_2432s028r`, `esp32_2432s028r_landscape` | Sunton ESP32-2432S028R (CYD) | classic ESP32, no PSRAM, ILI9341 SPI 240×320 / 320×240, resistive XPT2046 touch |
+| `esp32_2432s024c` | Sunton ESP32-2432S024C | classic ESP32, no PSRAM, ST7789 SPI 240×320, CST820 touch; portrait or landscape live (`ro` 0 / 1) |
+| `esp32_2432s028r` | Sunton ESP32-2432S028R (CYD) | classic ESP32, no PSRAM, ILI9341 SPI 240×320, resistive XPT2046 touch; portrait or landscape live (`ro` 0 / 1) |
 | `m5sticks3` | M5Stack M5StickS3 | ST7789P3 SPI 135×240, no touch, M5PM1 PMIC, ES8311 chime |
 | `m5stack_fire` | M5Stack FIRE | ESP32 (classic, no S3), ILI9342C SPI 320×240, no touch, 3 buttons, IP5306 |
 | `m5stack_core2` | M5Stack Core2 (v1.0 / v1.1) | ESP32 (classic), ILI9342C SPI 320×240, FT6336U touch + 3 touch buttons, AXP192 or AXP2101 detected at boot, NS4168 I2S speaker |
@@ -129,7 +129,11 @@ The app writes one complete JSON object per write to RX
   (screensaver quiet minutes, 0 = never), `pk` (face on tap), `ds` (display
   sleep: 0 never, 1 through the quiet hours, 2 with the computer; with 1,
   `qs`/`qe`, the minutes until the quiet hours next begin and end, which the
-  device counts down and never stores, `display_sleep.h`), `th`
+  device counts down and never stores, `display_sleep.h`), `ro` (display
+  orientation: -1 auto via the IMU (the AMOLED 1.32: its BOOT button), 0–3 fixed quarter turns, only the
+  values a board advertises in `orient_turns`/`orient_auto` (`orientation.h`); applied live, an odd turn
+  on a non-square panel resizes LVGL and rebuilds the UI (`display_geometry.h`), never a restart;
+  `rotation_transition_shown()` feeds flush and touch), `th`
   (the palette, 11 hex colours run together, `theme_palette.h`; never any
   other length, or older firmware drops it) and `fc` (the Fable overlay's
   colour, 6 hex digits, `fable.h`). The device keeps them in NVS

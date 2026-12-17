@@ -17,7 +17,8 @@ static BoardCaps make_caps(void) {
     .height = LCD_HEIGHT,
     .round_panel = false,    // SIM_CIRCLE=1 below
     .button_count = 2,      // B and N keys stand in for BOOT + GPIO18
-    .has_rotation = false,
+    .orient_turns = 0,       // SIM_TURNS=<mask> below
+    .orient_auto  = ORIENT_AUTO_NONE,
     .has_battery = true,    // fake battery, adjustable with -/=
     .has_imu = false,
     .minimal_ui   = false,   // full animated UI; true for e-ink / slow panels
@@ -35,6 +36,12 @@ static BoardCaps make_caps(void) {
     if (buttons && (*buttons >= '0' && *buttons <= '2')) caps.button_count = (uint8_t)(*buttons - '0');
     const char* circle = getenv("SIM_CIRCLE");
     if (circle && *circle && *circle != '0') caps.round_panel = true;
+    // SIM_TURNS=<mask> plays a board that turns its picture: bit n = turn n
+    // (15 = all four, 3 = the CYD 2.8R's portrait + landscape). Fixed only:
+    // the sim has no motion sensor. `rotation N` on serial (or SIM_CMDS)
+    // turns it live, the window following the new size.
+    const char* turns = getenv("SIM_TURNS");
+    if (turns && *turns) caps.orient_turns = (uint8_t)(strtoul(turns, NULL, 0) & 0x0F);
     const char* mono = getenv("SIM_MONO");
     if (mono && *mono && *mono != '0') caps.mono_panel = true;
     return caps;

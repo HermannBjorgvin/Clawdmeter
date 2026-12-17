@@ -15,6 +15,7 @@ enum OtaUiPhase {
 
 void ota_ui_show(OtaUiPhase phase, int pct);   // pct 0..100 (seconds left for CONFIRM)
 void ota_ui_hide(void);
+void ota_ui_relayout(void);
 bool ota_ui_visible(void);
 // loop(), before drawing: while shown, back in front of anything put above
 // it on the top layer since (the director raises the screensaver face there).

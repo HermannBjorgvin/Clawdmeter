@@ -54,7 +54,6 @@
 
 // ---- Capability flags ---- (keep in sync with caps.cpp)
 #define BOARD_HAS_SECONDARY_BUTTON 0
-#define BOARD_HAS_ROTATION         0   // ST7789 rotates natively; auto-rotate off
 #define BOARD_HAS_IMU              0   // QMI8658 present but unused for now
 #define BOARD_HAS_BATTERY          0   // simple charger + ADC; no PMU. Stubbed.
 #define BOARD_HAS_IO_EXPANDER      0

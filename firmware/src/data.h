@@ -68,6 +68,7 @@ struct UsageData {
     int8_t   display_sleep;  // `ds` when the panel goes dark on its own: a DisplaySleepMode; -1 = absent
     QuietHours quiet_hours;  // `qs`/`qe` minutes until the quiet hours next begin and end;
                              //      zeroes = absent or out of range (display_sleep.h)
+    int8_t   rotation;       // `ro` -1 = auto, 0-3 = fixed quarter turns CW; -2 = absent or invalid
     int32_t  btn_primary;    // `k1` PRIMARY button action (button_action.h); -1 = absent
     int32_t  btn_secondary;  // `k2` the same for SECONDARY; -1 = absent
     int32_t  btn_pwr;        // `k3` the same for a PWR short press; -1 = absent
