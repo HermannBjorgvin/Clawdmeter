@@ -1,6 +1,7 @@
 //! The macOS tray menu's panel: the device's home screen drawn in AppKit
 //! (Clawd, the link, a meter per usage window with the Overview's Fable strip
-//! in the weekly bar, the reset countdowns, and a
+//! in the weekly bar and Fable's number at the right of its reset line, with
+//! no hover text, the reset countdowns, and a
 //! weekly-only Codex plan's reset credits as the device's Resets card), with
 //! the Overview's reload button in its corner (the menu stays open while it
 //! checks, so the new numbers come in where you're looking) and a footer:
@@ -66,6 +67,10 @@ const CHIP_GAP: f64 = 6.0;
 /// the rounded ends: "+10 more" (about 52 pt) fits a chip, "+100 more"
 /// (about 59 pt) shortens to "+100".
 const CHIP_TEXT_INSET: f64 = 5.0;
+/// The dot before the Fable number on the reset line, and the room between
+/// them (the label's own padding adds a little).
+const FABLE_DOT: f64 = 6.0;
+const FABLE_DOT_GAP: f64 = 3.0;
 
 /// What a click in the panel asks the tray to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -332,6 +337,10 @@ struct MeterViews {
     fable_strip: Retained<NSBox>,
     tick: Retained<NSBox>,
     reset: Retained<NSTextField>,
+    /// "Fable 40%" at the right of the reset line, behind a dot in the
+    /// strip's colour (`Meter::fable_note`), as on the Overview.
+    fable_note: Retained<NSTextField>,
+    fable_dot: Retained<NSBox>,
 }
 
 /// A weekly-only Codex plan's reset credits, laid out like the device's
@@ -588,12 +597,15 @@ impl MenuHeader {
                 fable_strip: bar(mtm, 3.0, &fable_color(true)),
                 tick: bar(mtm, 1.0, &primary),
                 reset: label(mtm, &small, &secondary),
+                fable_note: label(mtm, &small, &secondary),
+                fable_dot: bar(mtm, FABLE_DOT / 2.0, &fable_color(true)),
             };
             m.label.setAlignment(NSTextAlignment::Right);
             m.fable.addSubview(&m.fable_strip);
-            for v in [&*m.value, &*m.label, &*m.reset] {
+            for v in [&*m.value, &*m.label, &*m.reset, &*m.fable_note] {
                 view.addSubview(v);
             }
+            view.addSubview(&m.fable_dot);
             // Bottom to top: the track, the fill, the Fable strip over it, and
             // the pace marker over both.
             view.addSubview(&m.track);
@@ -736,7 +748,16 @@ impl MenuHeader {
         let bar_w = W - 2.0 * PAD;
         for (i, m) in self.meters.iter().enumerate() {
             let Some(data) = h.meters.get(i) else {
-                for v in [&**m.value, &**m.label, &**m.reset, &**m.track, &**m.fill, &**m.tick] {
+                for v in [
+                    &**m.value,
+                    &**m.label,
+                    &**m.reset,
+                    &**m.track,
+                    &**m.fill,
+                    &**m.tick,
+                    &**m.fable_note,
+                    &**m.fable_dot,
+                ] {
                     v.setHidden(true);
                 }
                 m.fable.setHidden(true);
@@ -777,8 +798,25 @@ impl MenuHeader {
                 }
                 None => m.tick.setHidden(true),
             }
+            // Fable's number at the right of the reset line, behind its dot;
+            // the reset text gives it the room.
+            let note_w = match &data.fable_note {
+                Some(note) => {
+                    m.fable_note.setStringValue(&NSString::from_str(note));
+                    m.fable_note.sizeToFit();
+                    let w = m.fable_note.frame().size.width.ceil();
+                    let x = PAD + bar_w - w;
+                    m.fable_note.setFrame(rect(x, y + 41.0, w, 14.0));
+                    m.fable_dot.setFrame(rect(x - FABLE_DOT_GAP - FABLE_DOT, y + 45.0, FABLE_DOT, FABLE_DOT));
+                    m.fable_dot.setFillColor(&fable_color(dark));
+                    w + FABLE_DOT_GAP + FABLE_DOT + 8.0
+                }
+                None => 0.0,
+            };
+            m.fable_note.setHidden(data.fable_note.is_none());
+            m.fable_dot.setHidden(data.fable_note.is_none());
             m.reset.setStringValue(&NSString::from_str(&data.reset));
-            m.reset.setFrame(rect(PAD, y + 41.0, bar_w, 14.0));
+            m.reset.setFrame(rect(PAD, y + 41.0, bar_w - note_w, 14.0));
             for v in [&**m.value, &**m.label, &**m.reset, &**m.track] {
                 v.setHidden(false);
             }

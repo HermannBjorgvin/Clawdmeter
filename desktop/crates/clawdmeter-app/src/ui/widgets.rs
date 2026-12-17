@@ -212,7 +212,7 @@ pub fn icon(name: &str, size: f32, color: impl Into<Hsla>) -> Svg {
     svg().path(SharedString::from(format!("icons/{name}.svg"))).flex_shrink_0().size(px(size)).text_color(color)
 }
 
-/// A hover tooltip: one short line.
+/// A hover tooltip: a short line, or two split with `\n`.
 struct Tip(SharedString);
 
 impl Render for Tip {

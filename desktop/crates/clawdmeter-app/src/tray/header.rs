@@ -37,6 +37,11 @@ pub struct Meter {
     /// fill's own shape). `None`: nothing to draw (no Fable window, Fable at
     /// 0 %, no weekly reading, or any other meter).
     pub fable: Option<(f64, bool)>,
+    /// Fable's own number at the right of the Weekly meter's reset line,
+    /// behind a dot in the strip's colour, as the Overview has it
+    /// ([`StatusSnapshot::fable_label`]): "Fable 40%", at 0 % too, where
+    /// there's no strip. `None` on every other meter.
+    pub fable_note: Option<String>,
 }
 
 /// A weekly-only Codex plan's reset credits, in the second meter's place as
@@ -155,6 +160,7 @@ impl Header {
             // Fable's share of the week, inside the weekly bar under the
             // Overview's rule (`StatusSnapshot::shown_fable`).
             week.fable = fable_extent(s.shown_fable(), s.week_pct.unwrap_or(0)).map(|(f, end)| (f64::from(f), end));
+            week.fable_note = s.fable_label();
             meters.push(week);
             // A Codex account's bars are neutral, as on the device; the pace
             // marker still shows where the window's time is.
@@ -230,6 +236,7 @@ fn meter(label: &'static str, pct: Option<u32>, reset: String, pace: Option<(Opt
         reset: if pct.is_some() { reset } else { "---".into() },
         pace: pace.map(|(at, _)| at),
         fable: None,
+        fable_note: None,
     }
 }
 
@@ -319,6 +326,34 @@ mod tests {
             ("a spend-capped account", StatusSnapshot { spend: true, fable_pct: Some(40), ..snap() }),
         ] {
             assert!(h(&s, false).meters.iter().all(|m| m.fable.is_none()), "{why}");
+        }
+    }
+
+    #[test]
+    fn fables_number_sits_on_the_weekly_reset_line() {
+        let h = |s: &StatusSnapshot| Header::new(s, Path::new("/home/u"), false, false, RefreshState::Ready, NOW);
+        let s = StatusSnapshot { fable_pct: Some(40), ..snap() };
+        let [session, week] = h(&s).meters.try_into().expect("two meters");
+        assert_eq!((session.fable_note, week.fable_note.as_deref()), (None, Some("Fable 40%")));
+        // Used up, on a weekly-only account: the one meter carries it.
+        let ultra = StatusSnapshot {
+            session_pct: None,
+            no_session_limit: true,
+            week_pct: Some(91),
+            fable_pct: Some(100),
+            ..snap()
+        };
+        assert_eq!(h(&ultra).meters[0].fable_note.as_deref(), Some("Fable 100%"));
+        // A real 0 %: the number with no strip.
+        let zero = h(&StatusSnapshot { fable_pct: Some(0), ..snap() }).meters[1].clone();
+        assert_eq!((zero.fable, zero.fable_note.as_deref()), (None, Some("Fable 0%")));
+        for (why, s) in [
+            ("no Fable window", StatusSnapshot { fable_pct: None, ..snap() }),
+            ("no weekly reading", StatusSnapshot { week_pct: None, fable_pct: Some(40), ..snap() }),
+            ("a Codex account", StatusSnapshot { codex: true, fable_pct: Some(40), ..snap() }),
+            ("a spend-capped account", StatusSnapshot { spend: true, fable_pct: Some(40), ..snap() }),
+        ] {
+            assert!(h(&s).meters.iter().all(|m| m.fable_note.is_none()), "{why}");
         }
     }
 

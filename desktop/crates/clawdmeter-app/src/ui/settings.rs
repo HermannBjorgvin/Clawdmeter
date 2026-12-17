@@ -2276,6 +2276,20 @@ impl SettingsView {
                     });
                 }),
             ));
+            // Fable's number after it: only with the usage shown at all.
+            let me = cx.entity().downgrade();
+            let fable = self.settings.menu_bar_fable;
+            pane = pane.child(field(
+                t,
+                "Show Fable in the menu bar",
+                "Adds your Fable weekly usage after it, such as 91% · Fable 100%.",
+                toggle(t, "menu-bar-fable", fable, on, move |_, _, cx| {
+                    let _ = me.update(cx, |v, cx| {
+                        v.save(|s, _| s.menu_bar_fable = !fable);
+                        cx.notify();
+                    });
+                }),
+            ));
         }
 
         let poll = if self.settings.poll_interval_explicit {
