@@ -24,7 +24,7 @@ Nested `CLAUDE.md` files load when you read or edit a file in their folder.
 
 ## Boards
 
-| Env | Board | Notes |
+| Preset or host target | Board | Notes |
 | --- | --- | --- |
 | `waveshare_amoled_216` | Waveshare ESP32-S3-Touch-AMOLED-2.16 | CO5300 480×480, CST9220 touch, IMU rotation |
 | `waveshare_amoled_18` | Waveshare ESP32-S3-Touch-AMOLED-1.8 | 368×448; two panel revisions, detected at boot |
@@ -62,14 +62,14 @@ Nested `CLAUDE.md` files load when you read or edit a file in their folder.
 | `sim` | SDL2 desktop simulator | `platform = native`, 480×480 by default |
 | `native` | Host unit tests | |
 
-A new port needs a board folder, an env, a board `CLAUDE.md`, original SVG
+A new port needs a board folder, a row in `firmware/src/board_presets.def`, a board `CLAUDE.md`, original SVG
 art, and app/README/manifest entries: use the `porting-a-board` skill.
 
 ## Build and test
 
 ```bash
 pio run -d firmware                                  # default_envs: every hardware env + sim
-pio run -d firmware -e waveshare_amoled_216          # one board
+pio run -d firmware -e shared_esp32s3                # all S3 presets
 pio test -d firmware -e native                       # host tests; always pass -e native
 pio run -d firmware -e sim && (cd firmware && .pio/build/sim/program)   # simulator (SDL2 dev files)
 python3 tools/simgrid/simgrid.py serve               # every panel at once (docs/sim-grid.md)
@@ -146,8 +146,9 @@ The app writes one complete JSON object per write to RX
   `clawdmeter-ble`'s `ota.rs`. Nothing is written until someone taps the
   board or double-presses a button (CONFIRM, 30 s, `OtaGate`: one
   connection's question, a 1 s settle, a 30 s pause after an unanswered one;
-  pairing alone isn't trusted to install code). A new image stays pending until the owner reconnects and a
-  payload parses (or a minute passes); a reset before that rolls it back.
+  pairing alone isn't trusted to install code). A new image stays pending until
+  the desktop verifies the board ID and version and sends ACCEPT. A reset
+  or three minutes without confirmation rolls it back.
 - Device → app: `0x01` on REQ (`…-0004`) when it has no data yet;
   `{"dismiss":true}` on TX (`…-0003`) when a tap or the 2-minute timeout ends
   an alert; `{"next":true}` on TX when a Next account button (preset 7) is

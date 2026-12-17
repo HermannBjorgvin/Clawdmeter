@@ -1,5 +1,5 @@
 //! Talking to a board over USB: find ports, ask running firmware `info`,
-//! probe the chip in ROM download mode, and write a merged image at 0x0.
+//! probe the chip in ROM download mode, and write verified firmware segments.
 //!
 //! Automatic discovery uses Espressif's native USB-Serial-JTAG
 //! (`303A:1001`), which tells us only "an ESP32 is here". Detection is three
@@ -17,6 +17,7 @@ use espflash::target::{Chip, ProgressCallbacks};
 use serde::Deserialize;
 use serialport::{SerialPortType, UsbPortInfo};
 
+use crate::delivery::Firmware;
 use crate::manifest::{BoardImage, Manifest};
 
 /// Espressif USB vendor id.
@@ -418,7 +419,7 @@ pub fn identify(port: &str, manifest: &Manifest) -> Result<Identification, Devic
         if manifest.board(&info.env).is_some() {
             return Ok(Identification::Firmware(info));
         }
-        log::warn!("firmware reports env {:?}, not in this release", info.env);
+        return Err(DeviceError::Profile(format!("No preset for {} in this firmware catalog.", info.env)));
     }
     let chip = probe_chip(port)?;
     Ok(identify_from_chip(manifest, &chip))
@@ -539,27 +540,11 @@ pub fn write_segments(len: usize, preserved: &[Range<usize>]) -> Vec<Range<usize
 /// How long the new firmware gets to boot and answer `info` after the reset.
 pub const BOOT_CONFIRM_TIMEOUT: Duration = Duration::from_secs(20);
 
-/// Write a merged image from 0x0, restart into it, and wait for it to answer
-/// `info` (see [`flash_and_confirm`]).
-pub fn flash_merged(
-    port: &str,
-    image: &[u8],
-    board: &BoardImage,
-    progress: impl FnMut(FlashProgress),
-) -> Result<(), DeviceError> {
-    flash_and_confirm(port, image, board, progress).map(|_| ())
-}
-
-/// Write a merged image from 0x0, skipping the NVS partitions
-/// ([`preserved_ranges`]) so pairings and settings survive, restart the chip
-/// once ([`restart_into_app`]), then wait for the port to come back and the
-/// new firmware to answer `info` as `board.env`
-/// ([`DeviceError::NotConfirmed`] if it doesn't). The caller verified the
-/// image's sha256 against the manifest ([`crate::release::verify`]); the chip
-/// is checked against `board`.
+/// Write verified USB segments without touching NVS or the spare OTA slot,
+/// restart once and confirm the board identifier over serial.
 pub fn flash_and_confirm(
     port: &str,
-    image: &[u8],
+    image: &Firmware,
     board: &BoardImage,
     progress: impl FnMut(FlashProgress),
 ) -> Result<FirmwareInfo, DeviceError> {
@@ -574,7 +559,7 @@ pub fn flash_and_confirm(
 /// Custom wiring is provisioned after restart and confirmed by readback.
 pub fn flash_selected(
     port: &str,
-    image: &[u8],
+    image: &Firmware,
     board: &BoardImage,
     expected_mac: &str,
     profile: Option<crate::diy::Profile>,
@@ -600,12 +585,15 @@ fn check_identity(expected: &str, actual: Option<&str>) -> Result<(), DeviceErro
 
 fn write_and_confirm(
     port: &str,
-    image: &[u8],
+    image: &Firmware,
     board: &BoardImage,
     expected_mac: Option<&str>,
     profile: Option<crate::diy::Profile>,
     mut progress: impl FnMut(FlashProgress),
 ) -> Result<FirmwareInfo, DeviceError> {
+    let parts = image
+        .segments(board)
+        .ok_or_else(|| DeviceError::Profile("Firmware does not match the selected board.".into()))?;
     let usb = usb_info(port)?;
     let native = profile.is_some_and(|p| p.controller != crate::diy::Controller::Esp32);
     if native
@@ -624,30 +612,28 @@ fn write_and_confirm(
         let _ = f.connection().reset();
         return Err(DeviceError::WrongChip { found: got, expected: board.chip_id() });
     }
+    let di = f.device_info().map_err(|e| DeviceError::NoBootloader(e.to_string()))?;
+    if flash_size_mb(di.flash_size).zip(board.flash_mb()).is_none_or(|(have, need)| have < need) {
+        let _ = f.connection().reset();
+        return Err(DeviceError::Profile(format!("This firmware requires {} of flash.", board.flash_size)));
+    }
     if let Some(mac) = expected_mac {
-        let di = f.device_info().map_err(|e| DeviceError::NoBootloader(e.to_string()))?;
         if let Err(err) = check_identity(mac, di.mac_address.as_deref()) {
             let _ = f.connection().reset();
             return Err(err);
         }
-        if profile.is_some() && flash_size_mb(di.flash_size).is_none_or(|mb| mb < 4) {
-            let _ = f.connection().reset();
-            return Err(DeviceError::Profile("Custom firmware needs at least 4 MB of flash.".into()));
-        }
     }
     // One write session for every segment: the chip is reset when it ends,
     // so a second session would find no bootloader.
-    let ranges = write_segments(image.len(), &preserved_ranges(image));
-    let total = ranges.iter().map(|r| r.len()).sum();
-    let mut base = 0;
+    let mut total = 0;
     let mut table = Vec::new();
     let mut segments = Vec::new();
-    for r in ranges {
-        table.push((r.start as u32, base, r.len()));
-        base += r.len();
-        let mut data = image[r.clone()].to_vec();
+    for (addr, bytes) in parts {
+        table.push((addr, total, bytes.len()));
+        total += bytes.len();
+        let mut data = bytes.to_vec();
         data.resize(data.len().next_multiple_of(4), 0xFF);
-        segments.push(Segment { addr: r.start as u32, data: data.into() });
+        segments.push(Segment { addr, data: data.into() });
     }
     progress(FlashProgress::Start { total });
     let mut cb = Progress { report: &mut progress, segments: table, current: (0, 0), units: 1 };
@@ -970,10 +956,11 @@ mod tests {
             chip: chip.into(),
             flash_size: fs.into(),
             display_name: env.into(),
-            file: format!("{env}.bin"),
-            sha256: String::new(),
+            app: crate::manifest::Asset { file: format!("{env}.bin"), sha256: String::new(), offset: None, size: None },
+            usb: None,
         };
         Manifest {
+            schema: None,
             version: "1.9.0".into(),
             boards: vec![
                 b("waveshare_amoled_216", "esp32s3", "16MB"),
@@ -1085,11 +1072,12 @@ mod tests {
         image.flash_size = "4MB".into();
         m.boards.push(image.clone());
         assert!(m.candidates("esp32", Some(4)).is_empty());
-        assert!(matches!(flash_and_confirm("", &[], &image, |_| {}), Err(DeviceError::Profile(_))));
+        let fw = Firmware::for_test(image.clone());
+        assert!(matches!(flash_and_confirm("", &fw, &image, |_| {}), Err(DeviceError::Profile(_))));
         let mut p = crate::diy::Profile::default();
-        assert!(matches!(flash_selected("", &[], &m.boards[0], "mac", Some(p), |_| {}), Err(DeviceError::Profile(_))));
+        assert!(matches!(flash_selected("", &fw, &m.boards[0], "mac", Some(p), |_| {}), Err(DeviceError::Profile(_))));
         p.pins[0] = 12;
-        assert!(matches!(flash_selected("", &[], &image, "mac", Some(p), |_| {}), Err(DeviceError::Profile(_))));
+        assert!(matches!(flash_selected("", &fw, &image, "mac", Some(p), |_| {}), Err(DeviceError::Profile(_))));
     }
 
     #[test]

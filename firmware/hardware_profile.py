@@ -1,34 +1,50 @@
-"""PlatformIO PRE script. Bind one board to its profile before dependency discovery."""
+"""Compile the selected family's presets, isolating each HAL in a C++ namespace."""
 
-import os
+import re
+from pathlib import Path
+
+from SCons.Script import COMMAND_LINE_TARGETS
 
 Import("env")
 
-# A direct pio run uses its own HAL. The profile builder reuses one environment
-# for its siblings. Both routes use the same PlatformIO source filters.
-board = os.environ.get("CLAWD_BUILD_BOARD", env["PIOENV"])
-section = "env:" + board
-config = env.GetProjectConfig()
-if config.get(section, "extends") != env.GetProjectOption("extends"):
-    raise ValueError(f"{board} is outside {env['PIOENV']}'s hardware profile")
-env.Replace(SRC_FILTER=config.get(section, "build_src_filter"))
+if any(target.startswith("upload") for target in COMMAND_LINE_TARGETS):
+    raise ValueError(
+        "Direct upload lacks a board preset and the correct partition layout. "
+        "Flash a packaged USB image instead (docs/development.md)."
+    )
 
+src = Path(env.subst("$PROJECT_SRC_DIR"))
+family = env.BoardConfig().get("build.mcu")
+if env["PIOENV"] != "shared_" + family:
+    raise ValueError(f"Unexpected hardware environment: {env['PIOENV']}")
 
-src = env.subst("$PROJECT_SRC_DIR")
-defines = config.get(section, "custom_hal_defines", "").split()
+rows = (src / "board_presets.def").read_text().splitlines()
+boards = {}
+for row in rows:
+    if not row.startswith("PRESET("):
+        continue
+    chip, board, _ = re.fullmatch(r"PRESET\((\w+), (\w+), (\d+)\)", row).groups()
+    if chip != family:
+        continue
+    folder = "diy_esp32" if board.startswith("diy_") else board
+    if folder in boards or not (src / "boards" / folder).is_dir():
+        raise ValueError(f"Duplicate or missing HAL folder: {folder}")
+    boards[folder] = board
+
+env.Replace(SRC_FILTER=["+<*>", "-<boards/>"] + [f"+<boards/{b}/>" for b in boards])
 
 
 def board_options(env, node):
-    path = node.srcnode().get_abspath()
-    if path == os.path.join(src, "build_info.cpp"):
-        flags = [("CLAWD_BOARD_ID", env.StringifyMacro(board))]
-    elif defines and path.startswith(os.path.join(src, "boards", "")):
-        flags = defines
-    else:
+    path = Path(node.srcnode().get_abspath())
+    if path.parent.parent != src / "boards":
         return node
+    board = boards[path.parent.name]
+    flags = [("CLAWD_BOARD", board)]
+    if board == "lilygo_t4s3":
+        flags.append("XPOWERS_CHIP_SY6970")
+    else:
+        flags.append("XPOWERS_CHIP_AXP2101")
     return env.Object(node, CPPDEFINES=list(env["CPPDEFINES"]) + flags)
 
 
-# SCons tracks board-specific flags in the affected object signatures even
-# when two boards use the same HAL folder (LCD-2.1 and LCD-2.8C).
 env.AddBuildMiddleware(board_options)

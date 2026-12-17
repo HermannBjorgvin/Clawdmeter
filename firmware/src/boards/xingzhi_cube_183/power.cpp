@@ -2,6 +2,8 @@
 #include "board.h"
 #include <Arduino.h>
 
+namespace CLAWD_BOARD {
+
 // No PMU. Battery percentage comes from the ADC divider on BAT_ADC_GPIO and
 // charging from the CHRG pin (HIGH = charging). The MID button (GPIO39, active LOW) is
 // the PWR-role input: brightness, hold ~1.5 s and
@@ -95,3 +97,5 @@ bool power_hal_pwr_released(void) {
     if (pwr_released_flag) { pwr_released_flag = false; return true; }
     return false;
 }
+
+}  // namespace CLAWD_BOARD

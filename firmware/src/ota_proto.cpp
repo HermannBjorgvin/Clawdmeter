@@ -2,6 +2,11 @@
 
 #include <string.h>
 
+bool ota_accepts_preset(const uint8_t* frame, size_t len, const char* env) {
+    return len > 1 && len <= 1 + OTA_ENV_MAX && frame[0] == OTA_OP_ACCEPT &&
+           strlen(env) == len - 1 && memcmp(frame + 1, env, len - 1) == 0;
+}
+
 static uint32_t get_u32(const uint8_t* p) {
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }

@@ -85,8 +85,7 @@ pub struct UpdateSnapshot {
     /// What went wrong (`failed`).
     #[serde(default)]
     pub error: Option<String>,
-    /// The board ran `version` before too (`restarting`, `done`): a `done`
-    /// says only that it runs it, not that the new copy was kept.
+    /// The board ran `version` before too (`restarting`, `done`).
     #[serde(default)]
     pub reinstall: bool,
 }
@@ -805,6 +804,7 @@ mod tests {
         let paths = Paths::under(&dir);
         assert_eq!(load_firmware_request(&paths), None);
         let req = FirmwareRequest {
+            device_key: "AA".into(),
             image: dir.join("a b/fw.bin"),
             env: "waveshare_amoled_216".into(),
             version: "v1.10.0".into(),
@@ -876,18 +876,20 @@ mod tests {
 
     #[test]
     fn update_available_needs_a_known_device_version() {
-        let mut s = StatusSnapshot { latest_firmware: Some("v2.9.0".into()), ..Default::default() };
+        let mut s = StatusSnapshot { latest_firmware: Some("v3.0.0".into()), ..Default::default() };
         assert_eq!(s.update_available(), None);
         s.device_firmware = Some("2.8.2".into());
-        assert_eq!(s.update_available(), Some("v2.9.0"));
-        s.device_firmware = Some("2.9.0".into());
+        assert_eq!(s.update_available(), Some("v3.0.0"));
+        s.device_firmware = Some("3.0.0".into());
         assert_eq!(s.update_available(), None);
-        assert_eq!(s.update_for(Some("2.8.0")), Some("v2.9.0"));
-        s.latest_firmware = Some("v3.0.0".into());
+        assert_eq!(s.update_for(Some("2.9.1")), Some("v3.0.0"));
+        s.latest_firmware = Some("v4.0.0".into());
         assert_eq!(s.update_available(), None, "only the desktop update is available");
-        assert_eq!(s.update_for(Some("2.8.0")), None, "the selected USB board also needs a compatible app");
-        assert_eq!(s.app_update("2.9.0").as_deref(), Some("v3.0.0"));
-        s.latest_firmware = Some("v2.9.0".into());
+        assert_eq!(s.update_for(Some("2.9.1")), None, "the selected USB board also needs a compatible app");
+        assert_eq!(s.app_update("3.0.0").as_deref(), Some("v4.0.0"));
+        s.latest_firmware = Some("v2.9.1".into());
+        assert_eq!(s.update_for(Some("2.8.0")), None, "ignore a cached legacy catalog");
+        s.latest_firmware = Some("v3.0.0".into());
         s.device_firmware = Some("dev".into());
         assert_eq!(s.update_available(), None, "a local build is not offered a release");
     }

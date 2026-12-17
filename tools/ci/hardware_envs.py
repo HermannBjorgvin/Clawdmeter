@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""Read the public board catalog and CI build matrix without installing PlatformIO.
+"""List the PlatformIO build matrix or read the firmware's public presets.
 
-    python3 tools/ci/hardware_envs.py             # public IDs for the manifest
+    python3 tools/ci/hardware_envs.py             # hardware envs
     python3 tools/ci/hardware_envs.py --native    # host envs instead
-    python3 tools/ci/hardware_envs.py --profiles  # one job per compiler profile
+    python3 tools/ci/hardware_envs.py --matrix    # one job per chip
 """
 
 import argparse
 import configparser
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -37,22 +38,21 @@ def board_id(cp: configparser.ConfigParser, section: str) -> str | None:
     return None
 
 
-def profiles(cp: configparser.ConfigParser) -> dict[str, list[str]]:
-    groups = {}
-    for name in envs(cp):
-        opts = cp["env:" + name]
-        profile = opts.get("extends", "")
-        if not profile.startswith("profile:") or profile not in cp:
-            raise ValueError(f"{name} must extend one hardware profile")
-        # The first member provides the PlatformIO environment for every build
-        # in a group. Reject any per-board setting that wouldn't carry over.
-        extra = set(opts) - {"extends", "build_src_filter", "custom_hal_defines"}
-        if extra:
-            raise ValueError(f"{name}: move {sorted(extra)} into a hardware profile")
-        if not opts.get("build_src_filter"):
-            raise ValueError(f"{name} needs a HAL source filter")
-        groups.setdefault(profile.removeprefix("profile:"), []).append(name)
-    return groups
+def presets(path: Path = DEFAULT_INI.parent / "src/board_presets.def") -> dict[str, tuple[str, int]]:
+    """Public board ID -> (chip, minimum flash in MiB)."""
+    boards = {}
+    for line in path.read_text().splitlines():
+        line = line.partition("//")[0].strip()
+        if not line or line.startswith("#"):
+            continue
+        match = re.fullmatch(r"PRESET\(\s*(esp32(?:s3|c6)?),\s*([a-z0-9_]+),\s*(4|8|16|32)\s*\)", line)
+        if not match:
+            raise ValueError(f"invalid preset: {line}")
+        chip, env, size = match.groups()
+        if env in boards:
+            raise ValueError(f"duplicate preset: {env}")
+        boards[env] = (chip, int(size))
+    return boards
 
 
 def main() -> int:
@@ -60,7 +60,6 @@ def main() -> int:
     ap.add_argument("--ini", type=Path, default=DEFAULT_INI)
     ap.add_argument("--native", action="store_true")
     ap.add_argument("--matrix", action="store_true", help="emit env and board pairs")
-    ap.add_argument("--profiles", action="store_true", help="emit profile and board pairs")
     args = ap.parse_args()
 
     cp = read_ini(args.ini)
@@ -68,10 +67,7 @@ def main() -> int:
     if not names:
         print(f"no matching envs in {args.ini}", file=sys.stderr)
         return 1
-    if args.profiles:
-        print(json.dumps([{"profile": name, "board": board_id(cp, "profile:" + name)}
-                          for name in profiles(cp)]))
-    elif args.matrix:
+    if args.matrix:
         print(json.dumps([{"env": name, "board": board_id(cp, "env:" + name) or "native"}
                           for name in names]))
     else:

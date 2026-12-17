@@ -3,6 +3,8 @@
 #include <Arduino.h>
 #include <Arduino_GFX_Library.h>
 
+namespace CLAWD_BOARD {
+
 // Waveshare LCD-1.83: ST7789P IPS panel over 4-wire SPI, fixed 0° (no rotation,
 // no CPU pixel remap). Unlike the QSPI AMOLED ports, the panel is backlit by a
 // GPIO LED string, so display_hal_set_brightness() drives an LEDC PWM channel
@@ -49,3 +51,5 @@ void display_hal_round_area(int32_t* x1, int32_t* y1, int32_t* x2, int32_t* y2) 
     // ST7789 has no even-alignment constraint on flush regions.
     (void)x1; (void)y1; (void)x2; (void)y2;
 }
+
+}  // namespace CLAWD_BOARD

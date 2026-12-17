@@ -1,5 +1,7 @@
 #pragma once
 
+namespace CLAWD_BOARD {
+
 // Two shipping panel revisions, distinguished by which touch controller
 // answers on I2C. board_init() sets this; display.cpp and touch.cpp read it.
 enum BoardRev {
@@ -8,3 +10,5 @@ enum BoardRev {
 };
 
 BoardRev board_rev(void);
+
+}  // namespace CLAWD_BOARD

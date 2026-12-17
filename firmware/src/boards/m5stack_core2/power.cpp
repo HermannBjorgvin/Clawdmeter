@@ -4,6 +4,8 @@
 #include "pmu.h"
 #include <Arduino.h>
 
+namespace CLAWD_BOARD {
+
 // Battery and USB state from the power chip (pmu.cpp). The PWR role is touch
 // button B (the zone touch.cpp latched), with the same edge synthesis as the FIRE's button B:
 //   short   - on release, if held less than PWR_LONG_MS
@@ -59,3 +61,5 @@ bool power_hal_is_vbus_in(void)  { return cached_vbus; }
 bool power_hal_pwr_pressed(void)      { bool f = pressed_flag;  pressed_flag = false;  return f; }
 bool power_hal_pwr_long_pressed(void) { bool f = long_flag;     long_flag = false;     return f; }
 bool power_hal_pwr_released(void)     { bool f = released_flag; released_flag = false; return f; }
+
+}  // namespace CLAWD_BOARD

@@ -12,15 +12,10 @@ pairing or link.
 
 ## Flash
 
-```bash
-pio run -d firmware -e <env> -t upload --upload-port /dev/ttyACM0
-```
-
-Ports: `/dev/ttyACM*` on Linux, `/dev/cu.usbmodem*` on macOS, `COMn` on
-Windows. "This chip is ESP32-C6, not ESP32-S3" (or the reverse) means the env
-doesn't match the board; envs and boards are listed in the root `CLAUDE.md`.
-If `pio` isn't on PATH: `~/.platformio/penv/bin/pio`. Release images are
-merged binaries flashed at `0x0`; the desktop app's Flash page writes those.
+Use the desktop Flash page for releases. For source builds follow
+`docs/development.md` with the exact chip family and `--usb-preset`.
+Check the port and board before running the printed command. The raw
+app alone cannot select a board and direct PlatformIO upload is blocked.
 
 ## Serial commands
 

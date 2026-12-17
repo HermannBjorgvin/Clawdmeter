@@ -1,5 +1,7 @@
 #include "../../hal/power_hal.h"
 
+namespace CLAWD_BOARD {
+
 // No PMU, no battery gauge and no PWR button reach the firmware on this board:
 // the only user key is BOOT (Space / push-to-talk, read by input_hal) and the
 // other key is a hardware reset. BoardCaps.has_pwr_button is therefore false,
@@ -17,3 +19,5 @@ bool power_hal_is_vbus_in(void)  { return false; }
 bool power_hal_pwr_pressed(void)      { return false; }
 bool power_hal_pwr_long_pressed(void) { return false; }
 bool power_hal_pwr_released(void)     { return false; }
+
+}  // namespace CLAWD_BOARD

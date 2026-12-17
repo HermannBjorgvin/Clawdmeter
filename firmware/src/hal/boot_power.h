@@ -3,6 +3,8 @@
 #include "power_hal.h"
 #include <Arduino.h>
 
+namespace CLAWD_BOARD {
+
 // The three edges the shared loop consumes (short press, long-press crossing,
 // release) are derived here from one debounced GPIO.
 
@@ -70,3 +72,5 @@ bool power_hal_pwr_released(void) {
     released_flag = false;
     return v;
 }
+
+}  // namespace CLAWD_BOARD

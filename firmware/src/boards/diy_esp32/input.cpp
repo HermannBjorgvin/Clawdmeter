@@ -3,6 +3,8 @@
 #include "../../hal/sound_hal.h"
 #include "../../hal/imu_hal.h"
 
+namespace CLAWD_BOARD {
+
 // BOOT belongs to the power HAL. The wired module is display-only.
 void input_hal_init(void) {}
 bool input_hal_is_held(InputButton) { return false; }
@@ -15,3 +17,5 @@ void sound_hal_init(void) {}
 void sound_hal_tick(void) {}
 void sound_hal_chime(void) {}
 void sound_hal_tune(float, int) {}
+
+}  // namespace CLAWD_BOARD

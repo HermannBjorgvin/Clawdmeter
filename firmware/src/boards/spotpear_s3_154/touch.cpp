@@ -3,6 +3,8 @@
 #include <Arduino.h>
 #include <Wire.h>
 
+namespace CLAWD_BOARD {
+
 // CST816 capacitive touch over I2C. The CST816 exposes the FocalTech-style
 // data layout, so this is the same minimal reader used by the AMOLED-1.8 port
 // (vendored to avoid the GPLv3 Arduino_DriveBus library):
@@ -74,3 +76,5 @@ void touch_hal_read(uint16_t* x, uint16_t* y, bool* pressed) {
     *y = touch_y;
     *pressed = touch_pressed;
 }
+
+}  // namespace CLAWD_BOARD

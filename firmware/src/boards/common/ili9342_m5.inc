@@ -73,7 +73,7 @@
 enum Ili9342Variant : uint8_t { ILI9342_VARIANT_UNKNOWN, ILI9342_VARIANT_C, ILI9342_VARIANT_E };
 
 // {command, data length, data...}
-static const uint8_t ili9342c_init_list[] = {
+inline constexpr uint8_t ili9342c_init_list[] = {
     0xC8, 3, 0xFF, 0x93, 0x42,       // SETEXTC: unlock the extended commands
     0xC0, 2, 0x12, 0x12,             // power control 1
     0xC1, 1, 0x03,                   // power control 2
@@ -85,7 +85,7 @@ static const uint8_t ili9342c_init_list[] = {
     0xB6, 4, 0x08, 0x82, 0x1D, 0x04, // display function control (240 lines)
 };
 
-static const uint8_t ili9342e_init_list[] = {
+inline constexpr uint8_t ili9342e_init_list[] = {
     0xDD, 1, 0x01,                   // unlock the extended commands
     0xD5, 1, 0x00,
     0xB1, 1, 0x22,

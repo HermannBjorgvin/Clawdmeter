@@ -614,46 +614,25 @@ mod tests {
         BOARDS.into_iter().chain(CUSTOM)
     }
 
-    /// `firmware_folder` agrees with the folder each env's `build_src_filter`
-    /// includes in platformio.ini (following `extends`), so a new variant
-    /// can't be missed or a family split by accident.
     #[test]
-    fn firmware_folders_match_platformio() {
-        let ini = include_str!("../../../../firmware/platformio.ini");
-        let mut folder = std::collections::HashMap::new();
-        let mut extends = std::collections::HashMap::new();
-        let mut env = None;
-        for line in ini.lines() {
-            let line = line.trim();
-            if line.starts_with('[') {
-                env = line.strip_prefix("[env:").and_then(|l| l.strip_suffix(']'));
-            } else if let Some(e) = env {
-                if let Some(parent) = line.strip_prefix("extends").and_then(|r| r.trim_start().strip_prefix('=')) {
-                    extends.insert(e, parent.trim().trim_start_matches("env:"));
-                } else if let Some(f) = line.strip_prefix("+<boards/").and_then(|r| r.strip_suffix("/>")) {
-                    folder.insert(e, f);
-                }
-            }
-        }
+    fn board_families_match_the_shared_firmware() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../firmware/src/boards");
         for b in all_boards() {
-            let mut e = b.env;
-            while !folder.contains_key(e) {
-                e = extends.get(e).unwrap_or_else(|| panic!("{}: no board folder in platformio.ini", b.env));
-            }
-            assert_eq!(firmware_folder(b.env), folder[e], "{}", b.env);
+            let source = if clawdmeter_flash::diy::is_custom(b.env) { "diy_esp32" } else { b.env };
+            let caps = std::fs::read_to_string(root.join(source).join("caps.cpp")).unwrap();
+            let family = firmware_folder(b.env);
+            assert!(source == family || caps.contains(&format!("../{family}/caps.cpp")), "{}", b.env);
         }
     }
 
     #[test]
-    fn every_firmware_env_is_listed() {
-        let ini = include_str!("../../../../firmware/platformio.ini");
-        for line in ini.lines() {
-            if let Some(env) = line.strip_prefix("[env:").and_then(|l| l.strip_suffix(']')) {
-                if env == "sim" || env == "native" {
-                    continue;
-                }
-                assert!(board(env).is_some(), "{env} missing from BOARDS");
-            }
+    fn every_firmware_preset_is_listed() {
+        use clawdmeter_flash::delivery::PRESETS;
+        assert_eq!(all_boards().count(), PRESETS.len());
+        for p in PRESETS {
+            let b = board(p.env).unwrap_or_else(|| panic!("{} missing from BOARDS", p.env));
+            assert_eq!(b.env, p.env);
+            assert_eq!(clawdmeter_flash::manifest::normalize_chip(b.chip), p.chip, "{}", b.env);
         }
     }
 

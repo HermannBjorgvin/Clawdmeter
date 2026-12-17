@@ -1,10 +1,10 @@
 name: Release
 
-# Push a tag like v1.9.0 to publish a GitHub Release with:
-#   <env>-<tag>.bin           one merged image per hardware env, flashed at 0x0
-#   manifest.json (legacy desktop), manifest-v<major>.json (v3 onwards)
-#                             {version, boards: [{env, chip, flash_size,
-#                             display_name, file, offset, size, sha256}]}
+# Push a tag like v3.0.0 to publish a GitHub Release with:
+#   shared_<chip>-<tag>.bin   raw application, one per chip
+#   boot_*.bin, preset_*.bin  USB boot prefixes and preset sectors
+#   manifest-v<major>.json    current catalog (schema 2)
+#   manifest.json             pinned legacy catalog and dedicated images
 #   webtools-<env>.json       ESP Web Tools manifest per board (browser flasher)
 #   clawdmeter-<tag>-*.tar.gz / .zip   desktop app: Linux binary, macOS
 #                             Clawdmeter.app (universal), Windows .exe
@@ -16,7 +16,7 @@ name: Release
 # Nothing is signed beyond the ad-hoc macOS signature; the README says how
 # to get past Gatekeeper and SmartScreen. Icons and the .desktop entry live in
 # tools/packaging/.
-# Tags with a hyphen (v1.9.0-rc.1) publish as prereleases, which the desktop
+# Tags with a hyphen (v3.0.0-rc.1) publish as prereleases, which the desktop
 # app's "latest release" check skips.
 
 on:
@@ -37,51 +37,46 @@ env:
 
 jobs:
   envs:
-    name: List hardware profiles
+    name: List chip families
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.envs.outputs.matrix }}
-      names: ${{ steps.envs.outputs.names }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - name: Check the tag is a version
-        # The firmware, manifest.json and the app's update check all compare
-        # this numerically; `v*` alone would also match e.g. `very-old`.
+      - name: Require a v3 or later release
+        working-directory: tools/ci
         run: |
-          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
-            echo "::error::tag '$TAG' is not vMAJOR.MINOR.PATCH[-prerelease]"
-            exit 1
-          fi
+          python3 -c 'import os; from package_firmware import catalog_name; print(catalog_name(os.environ["TAG"]))'
       - id: envs
-        run: |
-          echo "matrix=$(python3 tools/ci/hardware_envs.py --profiles)" >> "$GITHUB_OUTPUT"
-          echo "names=$(python3 tools/ci/hardware_envs.py)" >> "$GITHUB_OUTPUT"
+        run: echo "matrix=$(python3 tools/ci/hardware_envs.py --matrix)" >> "$GITHUB_OUTPUT"
 
   firmware:
-    name: Firmware ${{ matrix.profile }}
+    name: Firmware ${{ matrix.env }}
     needs: envs
     runs-on: ubuntu-latest
     strategy:
-      # Each profile can report its own failures. Publish needs them all.
+      # Each family can report its own failures. Publish needs them all.
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.envs.outputs.matrix) }}
     env:
       # Baked into the image; the firmware's serial `info` command reports it
-      # and the desktop app compares it with manifest.json's version.
+      # and the desktop app compares it with the catalog version.
       PLATFORMIO_BUILD_FLAGS: -DCLAWD_VERSION=\"${{ github.ref_name }}\"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: ./.github/actions/setup-pio
         with:
           cache-key: ${{ matrix.board }}
-      - name: Build and merge each board in the profile
+      - name: Build one application and package its USB assets
         env:
-          PROFILE: ${{ matrix.profile }}
-        run: python tools/ci/build_profile.py "$PROFILE" --version "$TAG" --out-dir dist
+          FAMILY: ${{ matrix.env }}
+        run: |
+          pio run -d firmware -e "$FAMILY"
+          python tools/ci/merge_firmware.py --env "$FAMILY" --version "$TAG" --out-dir dist
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: firmware-${{ matrix.profile }}
+          name: firmware-${{ matrix.env }}
           path: dist/
           if-no-files-found: error
 
@@ -255,18 +250,17 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-      - name: manifest.json + ESP Web Tools manifests
+      - name: Current firmware catalog and ESP Web Tools manifests
         run: |
-          python3 tools/ci/make_manifest.py --version "$TAG" \
-            --dist dist --expect '${{ needs.envs.outputs.names }}'
-          python3 tools/ci/make_webtools_manifest.py --dist dist
-          rm -f dist/*-"$TAG".json   # per-env sidecars, folded into manifest.json
-          cat dist/manifest.json
+          python3 tools/ci/make_manifest.py --version "$TAG" --dist dist
+          major="${TAG%%.*}"
+          python3 tools/ci/make_webtools_manifest.py --dist dist --manifest "dist/manifest-$major.json"
+          rm dist/shared_*-"$TAG".json
       - name: Package current and legacy firmware
         env:
           GH_TOKEN: ${{ github.token }}
           # Pin the last dedicated release. Set to "" to retire legacy downloads.
-          LEGACY_FIRMWARE_TAG: "v2.9.0"
+          LEGACY_FIRMWARE_TAG: "v2.9.1"
         run: |
           python3 tools/ci/package_firmware.py --dist dist --version "$TAG" --legacy-tag "$LEGACY_FIRMWARE_TAG"
           (cd dist && sha256sum -- * > SHA256SUMS)

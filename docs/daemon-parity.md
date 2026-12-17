@@ -148,7 +148,7 @@ saves it; the window edits it in place, keeping comments and unknown keys.
 | Daemon thread crash | W: supervised, restarted with backoff | Release builds abort on panic; the LaunchAgent and `clawdmeter.service` restart it, the XDG entry and Run value don't | |
 | Log file | L: journal · M: `~/Library/Logs/claude-usage-daemon.{out,err}.log` · W: `%LOCALAPPDATA%\Clawdmeter\daemon.log`, 512 KB × 3 | Tray: `~/.config/clawdmeter/daemon.log` (previous run kept as `.log.1`) · `--daemon`: stderr (journal) · LaunchAgent: `~/Library/Logs/clawdmeter.log` | No size cap within one run. |
 | Token never logged | W: tested | The app does not read tokens directly | |
-| Flashing | `flash.sh` / `flash-mac.sh`: `pio run -t upload` by env name | Flash page: release image per board, chip and flash-size detection (`clawdmeter-flash`); `pio run -t upload` for source builds | |
+| Flashing | `flash.sh` / `flash-mac.sh`: `pio run -t upload` by env name | Flash page: shared application and board preset with chip and flash-size detection (`clawdmeter-flash`) | |
 
 ## Tests that moved
 

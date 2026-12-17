@@ -4,6 +4,8 @@
 #include <Arduino.h>
 #include <Wire.h>
 
+namespace CLAWD_BOARD {
+
 // Minimal FT6x36 I2C reader (FocalTech standard register layout):
 //   reg 0x02: low nibble = active finger count
 //   reg 0x03 / 0x04: X1 high (low nibble) + X1 low
@@ -70,3 +72,5 @@ void touch_hal_read(uint16_t* x, uint16_t* y, bool* pressed) {
     *y = touch_y;
     *pressed = touch_pressed;
 }
+
+}  // namespace CLAWD_BOARD

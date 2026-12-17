@@ -1,0 +1,47 @@
+// Family, stable serial/BLE/OTA identity, flash size in MiB.
+// Keep one row per preset. Also read by hardware_profile.py and the release tools.
+
+#if CONFIG_IDF_TARGET_ESP32
+PRESET(esp32, diy_esp32, 4)
+PRESET(esp32, esp32_2432s024c, 4)
+PRESET(esp32, esp32_2432s028r, 4)
+PRESET(esp32, m5stack_core2, 16)
+PRESET(esp32, m5stack_fire, 16)
+#endif
+
+#if CONFIG_IDF_TARGET_ESP32C6
+PRESET(esp32c6, diy_esp32c6, 4)
+PRESET(esp32c6, waveshare_lcd_147_c6_nontouch, 4)
+PRESET(esp32c6, waveshare_lcd_147_c6, 8)
+PRESET(esp32c6, waveshare_amoled_18_c6, 16)
+PRESET(esp32c6, waveshare_amoled_216_c6, 16)
+PRESET(esp32c6, waveshare_epaper_154_c6, 16)
+#endif
+
+#if CONFIG_IDF_TARGET_ESP32S3
+PRESET(esp32s3, diy_esp32s3, 4)
+PRESET(esp32s3, m5sticks3, 8)
+PRESET(esp32s3, sensecap_indicator_d1l, 8)
+PRESET(esp32s3, waveshare_amoled_132, 8)
+PRESET(esp32s3, waveshare_amoled_216, 8)
+PRESET(esp32s3, waveshare_epaper_154, 8)
+PRESET(esp32s3, esp32_s3_4848s040, 16)
+PRESET(esp32s3, freenove_s3_display_nontouch, 16)
+PRESET(esp32s3, lilygo_t4s3, 16)
+PRESET(esp32s3, lilygo_t_display_s3, 16)
+PRESET(esp32s3, spotpear_s3_154, 16)
+PRESET(esp32s3, waveshare_amoled_143, 16)
+PRESET(esp32s3, waveshare_amoled_175, 16)
+PRESET(esp32s3, waveshare_amoled_18, 16)
+PRESET(esp32s3, waveshare_lcd_147, 16)
+PRESET(esp32s3, waveshare_lcd_154, 16)
+PRESET(esp32s3, waveshare_lcd_183, 16)
+PRESET(esp32s3, waveshare_lcd_2, 16)
+PRESET(esp32s3, waveshare_lcd_21, 16)
+PRESET(esp32s3, waveshare_lcd_28c, 16)
+PRESET(esp32s3, waveshare_lcd_35_c, 16)
+PRESET(esp32s3, waveshare_lcd_4, 16)
+PRESET(esp32s3, xingzhi_cube_183, 16)
+PRESET(esp32s3, waveshare_amoled_175c, 32)
+PRESET(esp32s3, waveshare_amoled_206, 32)
+#endif

@@ -3,6 +3,8 @@
 #include <Arduino.h>
 #include <Arduino_GFX_Library.h>
 
+namespace CLAWD_BOARD {
+
 // ST7701S uses 3-wire SPI (CS/SCLK/MOSI) for the register init sequence and
 // a 16-bit RGB parallel interface (DE/HSYNC/VSYNC/PCLK + R[4:0]/G[5:0]/B[4:0])
 // for pixel data. The ESP32-S3 LCD DMA controller drives the RGB side via a
@@ -208,3 +210,5 @@ void display_hal_round_area(int32_t* x1, int32_t* y1, int32_t* x2, int32_t* y2) 
     // RGB parallel panel has no alignment constraint; this is a no-op.
     (void)x1; (void)y1; (void)x2; (void)y2;
 }
+
+}  // namespace CLAWD_BOARD

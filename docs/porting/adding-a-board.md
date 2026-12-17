@@ -1,6 +1,6 @@
 # Add a board
 
-A port consists of `firmware/src/boards/<name>/` and a PlatformIO environment.
+A port consists of `firmware/src/boards/<name>/` and a preset.
 Board-specific drivers implement the [HAL contract](hal-contract.md).
 Shared code uses capabilities, not board-name conditionals. If the HAL
 cannot express a required behavior, propose an interface change before
@@ -38,13 +38,13 @@ the corresponding capabilities accurately.
 3. Implement `board_init.cpp` and the display, touch, input, power, IMU,
    sound, and capability sources. Release reset lines and enable power
    rails before initializing the display or touch controller.
-4. Add an `[env:my_board]` entry in `firmware/platformio.ini`, include it in
-   `default_envs`, and select a compatible [hardware profile](#hardware-profiles).
-   Filter the sources to include only shared code and your HAL. Register the
-   public ID and display name in the desktop board catalog and
-   `tools/ci/make_manifest.py`.
-5. Build with `pio run -d firmware -e my_board`. Resolve missing or duplicate
-   HAL symbols before flashing.
+4. Add `PRESET(esp32s3, my_board, 16)` to the matching chip section of
+   `firmware/src/board_presets.def`, using the real chip and flash size in MiB.
+   Register the public ID and display name in the desktop board catalog
+   and `tools/ci/make_manifest.py`.
+5. Build the family (`pio run -d firmware -e shared_esp32s3` in this example)
+   and run `python3 firmware/test/registry/run.py`. Follow
+   [the local USB instructions](../development.md#build-from-source) to package it.
 6. Flash the target and inspect startup diagnostics. The device should boot
    to the meters. Check touch coordinates, buttons, battery state, Bluetooth,
    brightness, and any supported audio or rotation.
@@ -56,53 +56,19 @@ the corresponding capabilities accurately.
 
 ## Hardware profiles
 
-An environment names one public board. A profile groups boards that can
-reuse a compiler invocation's outputs. For example, the LCD-2.8C shares a
-profile with the LCD-4 and a HAL folder with the LCD-2.1.
+The registry links every preset for a chip into one application.
+`hardware_profile.py` sets the `CLAWD_BOARD` namespace for each HAL folder.
+Keep pins, driver instances and initialization inside that namespace.
+Construct drivers only after selection. A global constructor that touches
+hardware would also run on every other board in the family.
 
-```ini
-[env:waveshare_lcd_28c]
-extends = profile:s3_16_rgb
-custom_hal_defines = BOARD_LCD28C
-build_src_filter =
-    +<*>
-    -<boards/>
-    +<boards/waveshare_lcd_21/>
-```
-
-Match the SoC and Arduino variant, flash and partitions, PSRAM, display bus,
-USB or UART mode, libraries and BLE settings. Give incompatible settings a
-separate `[profile:...]` section. For example, the M5Stack FIRE needs a PSRAM
-cache workaround, and the C6 e-paper board rebuilds the SDK for light sleep.
-Keep panel setup, GPIO assignments and power sequencing in the HAL. List a
-variant's preprocessor symbols in `custom_hal_defines` only if the HAL
-consumes them. Library compile flags belong in the profile.
-
-Build a single board with the usual `pio run -d firmware -e my_board`.
-To reproduce a CI profile job, use the Python environment with PlatformIO
-and esptool installed, from the repository root.
-
-```sh
-python tools/ci/hardware_envs.py --profiles
-PLATFORMIO_BUILD_FLAGS='-DCLAWD_VERSION=\"v1.9.0\"' \
-  python tools/ci/build_profile.py s3_16_rgb --version v1.9.0 --out-dir dist
-```
-
-The profile builder keeps one PlatformIO environment and a separate build
-directory under `firmware/.pio/profiles/`. For each member,
-`firmware/hardware_profile.py` selects the HAL before dependency discovery and
-binds its public ID to `src/build_info.cpp`. SCons reuses unchanged application,
-library and framework objects. Each link includes exactly one HAL. CI checks
-the ID in the application and saves the board's factory image and SHA-256
-sidecar before the next link.
-
-The USB and BLE identity, OTA target check, release filename and desktop
-manifest key all use that same public ID. A stock board updating over BLE
-boots straight into its linked HAL, even from firmware that cannot supply
-configuration during the update. The desktop app handles custom wiring
-separately via USB on `diy_esp32`, `diy_esp32s3` and `diy_esp32c6`. These
-images have no browser-flasher manifest. For a standalone SPI or QSPI module,
-see [custom displays](../../firmware/src/boards/diy_esp32/CLAUDE.md).
+The public preset name is the serial and Bluetooth `env` and the OTA
+target ID. USB installs it in a dedicated data sector. A Bluetooth
+upgrade preserves the existing partition table and derives the preset
+from the verified previous application on the first shared boot.
+`profile_store.cpp` validates the layout and `board_registry.cpp` checks
+available memory before starting the HAL. Custom controllers use the same
+registry and receive their separate panel wiring over USB.
 
 ## The meters layout
 
@@ -189,7 +155,7 @@ human-involvement notes.
 | Incorrect touch position | Apply coordinate swap and mirroring in `touch.cpp`. Read the controller in one place so competing I2C reads cannot consume the same event. |
 | RGB tearing or crash | Follow the LCD-4 bounce-buffer setup. Do not create a second RGB panel by calling `getFrameBuffer()` after initialization. |
 | Battery brownout on LCD-1.54 | Drive its power-hold line HIGH early in board initialization. |
-| Wrong implementation linked | Check `build_src_filter` order: exclude all board folders, then include exactly one. |
+| Wrong implementation linked | Check the preset, its chip section and the HAL namespace. |
 | Text clipped or overlapping | Add the panel to `test_layout`'s `PANELS`; the failure names the element. Fix it with a shape rule in `layout.cpp`, not a board check. |
 
 Choose drivers compatible with the project's dependency policy. A small

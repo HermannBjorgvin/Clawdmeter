@@ -46,7 +46,9 @@ is compiled differently for them; set them directly in `caps.cpp`.
 
 ## Build-flag macros
 
-`BOARD_HAS_PSRAM` is set as a `-D` build flag in `platformio.ini` (not in `board.h`) on chips with external PSRAM wired up. Shared code (`main.cpp`) and per-board display drivers use it to choose between `MALLOC_CAP_SPIRAM` (large buffers) and `MALLOC_CAP_INTERNAL` (smaller buffers, partial-render LVGL, screenshot capture disabled). The full-size sprites (`performer.cpp`, `mascot.cpp`) ask for PSRAM at run time and fall back to corner acts without it. New ESP32-C6 / ESP32-C3 ports must leave this undefined.
+The shared ESP32 and S3 builds support PSRAM. Check available memory
+at runtime before allocating buffers. Custom boards and the 4 MiB CYDs
+can run on internal memory alone. C6 has no PSRAM and disables snapshots.
 
 ## Adding capabilities
 

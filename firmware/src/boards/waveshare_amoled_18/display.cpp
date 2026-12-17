@@ -5,6 +5,8 @@
 #include <Arduino.h>
 #include <Arduino_GFX_Library.h>
 
+namespace CLAWD_BOARD {
+
 // AMOLED-1.8 is fixed at 0°. No CPU rotation, no rot_buf.
 // Display reset is routed through the XCA9554 IO expander (EXIO1) which
 // must be initialized + released before gfx->begin() runs — main.cpp
@@ -63,3 +65,5 @@ void display_hal_round_area(int32_t* x1, int32_t* y1, int32_t* x2, int32_t* y2) 
     *x2 = *x2 | 1;
     *y2 = *y2 | 1;
 }
+
+}  // namespace CLAWD_BOARD

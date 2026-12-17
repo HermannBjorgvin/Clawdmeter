@@ -3,6 +3,8 @@
 #include <Arduino.h>
 #include <Wire.h>
 
+namespace CLAWD_BOARD {
+
 // PCA9535 register map (port 0):
 //   0x00 = input port 0   (read)
 //   0x02 = output port 0  (write)
@@ -62,3 +64,5 @@ bool io_expander_get(uint8_t pin) {
     if (!read_reg(IOX_REG_INPUT, v)) return false;
     return (v & (1u << pin)) != 0;
 }
+
+}  // namespace CLAWD_BOARD

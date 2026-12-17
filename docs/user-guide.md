@@ -184,10 +184,13 @@ on the computer's Bluetooth. Pairing and settings are kept.
 - Keep the board on and near the computer. If the transfer stops partway
   (the link drops, you choose **Cancel**, or the board loses power), the
   board keeps the firmware it had.
-- The new firmware is kept once the board has reconnected to your computer
-  and taken the app's first update (or a minute after reconnecting). If it
-  can't get that far, turn the board off and on: it goes back to the
-  previous firmware. A USB flash always works as a fallback.
+- For the move from firmware 2.9.0 or 2.9.1 to v3, update the desktop
+  app first. Official releases on compatible boards can upgrade over
+  Bluetooth. If the board runs a custom build, use USB.
+- Leave the app running until it confirms the board and version after
+  restart. If the board resets first or gets no confirmation within
+  three minutes, it returns to the previous firmware. If Bluetooth
+  doesn't reconnect, try pairing again or use USB.
 - Only the computer the board is paired with can start an update, only with
   firmware built for that board, and only after someone allows it on the
   board itself. Nothing is installed without that tap or press.

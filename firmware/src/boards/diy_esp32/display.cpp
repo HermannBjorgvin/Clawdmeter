@@ -6,6 +6,8 @@
 #include "../common/ili9342_m5.inc"
 #include "../common/jd9853.h"
 
+namespace CLAWD_BOARD {
+
 static Arduino_DataBus* bus;
 static Arduino_GFX* gfx;
 static Arduino_OLED* oled;
@@ -98,3 +100,5 @@ void display_hal_round_area(int32_t* x1, int32_t* y1, int32_t* x2, int32_t* y2) 
     *x2 |= 1;
     *y2 |= 1;
 }
+
+}  // namespace CLAWD_BOARD

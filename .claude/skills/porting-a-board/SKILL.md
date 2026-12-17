@@ -24,13 +24,13 @@ Copy this and tick it off. Every item is part of the port, not follow-up work.
 Port progress:
 - [ ] Reference board chosen (same SoC and display bus)
 - [ ] firmware/src/boards/<env>/ copied from boards/template and filled in
-- [ ] [env:<env>] in firmware/platformio.ini, and <env> added to default_envs
+- [ ] PRESET(chip, <env>, flash_mb) in firmware/src/board_presets.def
 - [ ] firmware/src/boards/<env>/CLAUDE.md with pins and hardware gotchas
 - [ ] Row for the board in the root CLAUDE.md "Boards" table
 - [ ] caps.cpp: round_panel = true if the glass is round; no layout code anywhere
 - [ ] caps.cpp: rgb_panel = true for an RGB parallel panel (Bluetooth updates stay off until tested on it)
 - [ ] Panel size in PANELS (firmware/test/test_layout) if it's a new shape
-- [ ] pio run -d firmware -e <env> builds; pio test -d firmware -e native passes
+- [ ] pio run -d firmware -e shared_<chip> builds; pio test -d firmware -e native passes
 - [ ] desktop/crates/clawdmeter-app/assets/boards/<env>.svg (original art)
 - [ ] boards.rs entry + SVG registered in ui/mod.rs; cargo test -p clawdmeter-app boards passes
 - [ ] README "Experimental" row
@@ -41,11 +41,9 @@ Port progress:
 
 ## Firmware
 
-- Copy the closest PlatformIO env. Keep the shared build settings, exclude
-  `boards/` in `build_src_filter`, then include only the new folder. Pick flash
-  size, partitions and PSRAM settings from the real hardware; never copy S3
-  PSRAM settings into a C6 env. CI finds hardware envs by itself
-  (`tools/ci/hardware_envs.py`), so no workflow edit is needed.
+- Add a preset to the chip section and keep the HAL inside `namespace CLAWD_BOARD`.
+  All the boards on that chip share one application. Verify dispatch with
+  `python3 firmware/test/registry/run.py`.
 - Shared code never gets `#ifdef BOARD_*`. If the board needs different
   behaviour, add a `BoardCaps` field or extend the HAL.
 - The meters layout comes from `BoardCaps` width, height and `round_panel`

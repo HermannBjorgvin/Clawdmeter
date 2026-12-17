@@ -4,6 +4,8 @@
 #include <Arduino.h>
 #include <Preferences.h>
 
+namespace CLAWD_BOARD {
+
 static diy::Profile profile;
 static bool waiting_for_profile;
 static char revision[diy::MAX_WIRE_LEN + 1];
@@ -57,7 +59,7 @@ bool board_serial_command(const char* command) {
     }
 }
 
-extern "C" void board_init(void) {
+void board_init(void) {
     Preferences prefs;
     if (prefs.begin("clawdmeter", true)) {
         prefs.getString("spi_profile", revision, sizeof(revision));
@@ -73,3 +75,5 @@ extern "C" void board_init(void) {
         digitalWrite(bl, LOW);
     }
 }
+
+}  // namespace CLAWD_BOARD

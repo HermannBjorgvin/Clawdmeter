@@ -68,17 +68,18 @@ use clawdmeter_app::ui::settings::SettingsView;
 use clawdmeter_app::ui::setup::Step as SetupStep;
 use clawdmeter_app::Page;
 use clawdmeter_core::{unix_now, Paths};
+use clawdmeter_flash::delivery::Firmware;
 use clawdmeter_flash::device::{ChipInfo, DeviceError, FirmwareInfo, FlashProgress};
 use clawdmeter_flash::diy::{self, Profile};
-use clawdmeter_flash::release::sha256_hex;
+mod support;
 use clawdmeter_flash::BoardImage;
 use gpui::AppContext as _;
 
-const VERSION: &str = "2.6.0";
+const VERSION: &str = "3.0.0";
 /// The firmware the fake board runs, one release behind.
-const OLD_VERSION: &str = "2.5.0";
+const OLD_VERSION: &str = "2.9.1";
 /// A prerelease past the release, for `--bluetooth newer`.
-const NEWER_VERSION: &str = "2.7.0-rc.1";
+const NEWER_VERSION: &str = "3.1.0-rc.1";
 const ENV: &str = "waveshare_amoled_216";
 
 /// A board on a fake port that takes its time.
@@ -131,16 +132,16 @@ impl FlashHardware for FakeBoard {
     fn flash(
         &self,
         _port: &str,
-        image: &[u8],
+        image: &Firmware,
         _board: &BoardImage,
         _profile: Option<Profile>,
         _expected_mac: Option<&str>,
         progress: &mut dyn FnMut(FlashProgress),
     ) -> Result<(), DeviceError> {
-        progress(FlashProgress::Start { total: image.len() });
+        progress(FlashProgress::Start { total: image.app().len() });
         for i in 1..=200 {
             std::thread::sleep(Duration::from_millis(100));
-            progress(FlashProgress::Write { done: image.len() * i / 200 });
+            progress(FlashProgress::Write { done: image.app().len() * i / 200 });
         }
         progress(FlashProgress::Verify);
         progress(FlashProgress::Done);
@@ -152,43 +153,10 @@ fn arg(args: &[String], name: &str) -> Option<String> {
     args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned()
 }
 
-/// A local release with every board, so the picker and flasher have
-/// something to show. The 2.16 and custom board have images.
+/// A local release with every board.
 fn release(paths: &Paths) -> std::path::PathBuf {
-    let dir = paths.cache_dir.join("demo-release");
-    std::fs::create_dir_all(&dir).unwrap();
-    // Laid out like a merged image (partition table, app at 0x10000), so a
-    // Bluetooth update can cut its app image out.
-    let mut image = vec![0xA5u8; 3 * 1024 * 1024 + 300 * 1024];
-    let mut app0 = vec![0xAA, 0x50, 0x00, 0x10];
-    app0.extend(0x10000u32.to_le_bytes());
-    app0.extend(0x330000u32.to_le_bytes());
-    app0.resize(32, 0);
-    image[0x8000..0x8020].copy_from_slice(&app0);
-    image[0x8020..0x8040].fill(0xFF);
-    image[0x10000] = 0xE9;
-    let file = format!("{ENV}-v{VERSION}.bin");
-    std::fs::write(dir.join(&file), &image).unwrap();
-    let sha = sha256_hex(&image);
-    let mut boards: Vec<String> = clawdmeter_app::boards::BOARDS
-        .iter()
-        .map(|b| {
-            let chip = b.chip.replace('-', "").to_ascii_lowercase();
-            let flash = if matches!(b.env, "waveshare_amoled_206" | "waveshare_amoled_175c") { "32MB" } else { "16MB" };
-            let (f, s) = if b.env == ENV { (file.clone(), sha.clone()) } else { (format!("{}.bin", b.env), "00".into()) };
-            format!(
-                r#"{{"env":"{}","chip":"{chip}","flash_size":"{flash}","display_name":"{}","file":"{f}","sha256":"{s}"}}"#,
-                b.env, b.product
-            )
-        })
-        .collect();
-    std::fs::write(dir.join("custom.bin"), &image).unwrap();
-    for c in diy::Controller::ALL {
-        boards.push(format!(r#"{{"env":"{}","chip":"{}","flash_size":"4MB","display_name":"Custom {}","file":"custom.bin","sha256":"{sha}"}}"#,c.env(),c.chip(),c.name()));
-    }
-    let manifest = format!(r#"{{"version":"{VERSION}","boards":[{}]}}"#, boards.join(","));
-    std::fs::write(dir.join("manifest.json"), manifest).unwrap();
-    dir.join("manifest.json")
+    let envs = clawdmeter_flash::delivery::PRESETS.iter().map(|p| p.env).collect::<Vec<_>>();
+    support::catalog(&paths.cache_dir.join("demo-release"), &envs)
 }
 
 /// The made-up usage the status shows (`--session`, `--codex`, `--resets`,
@@ -313,6 +281,7 @@ fn fake_status(paths: &Paths, searching: bool, retrying: bool, refresh: Option<S
                     _ => format!("v{OLD_VERSION}"),
                 });
                 snap.device_ota = Some(true);
+                snap.device_ota_slot = Some(0x330000);
                 if let Some(req) = ipc::load_firmware_request(&paths) {
                     if update_seen.is_none_or(|(id, _)| id != req.id) {
                         update_seen = Some((req.id, std::time::Instant::now()));

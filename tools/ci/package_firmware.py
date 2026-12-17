@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Name the current release catalog and optionally carry a dedicated v2 set."""
+"""Optionally stage dedicated v2 firmware alongside the current release catalog."""
 
 import argparse
 import hashlib
@@ -40,11 +40,17 @@ def copy_legacy(source: Path, dist: Path, tag: str) -> None:
             shutil.copyfileobj(src, dest)
 
 
+def catalog_name(version: str) -> str:
+    match = re.fullmatch(r"v([1-9]\d*)\.\d+\.\d+(?:-[0-9A-Za-z.]+)?", version)
+    if not match or int(match[1]) < 3:
+        raise ValueError("shared firmware requires a v3 or later release tag")
+    return f"manifest-v{match[1]}.json"
+
+
 def package(dist: Path, version: str, legacy_tag: str) -> None:
-    major = int(version.removeprefix("v").split(".", 1)[0])
-    if major < 3:
-        return
-    (dist / "manifest.json").rename(dist / f"manifest-v{major}.json")
+    current = json.loads((dist / catalog_name(version)).read_bytes())
+    if current["version"] != version or current["schema"] != 2 or not current["boards"]:
+        raise ValueError(f"expected a nonempty shared catalog for {version}")
     if not legacy_tag:
         return
     if not re.fullmatch(r"v2\.\d+\.\d+", legacy_tag):

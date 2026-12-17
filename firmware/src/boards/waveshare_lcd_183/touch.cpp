@@ -3,6 +3,8 @@
 #include <Arduino.h>
 #include <Wire.h>
 
+namespace CLAWD_BOARD {
+
 // CST816D capacitive touch over I2C. Same FocalTech-style data layout the
 // AMOLED ports' controllers use, so the inline reader is identical — only one
 // fixed address (0x15) here, since this board has a single panel revision.
@@ -59,3 +61,5 @@ void touch_hal_read(uint16_t* x, uint16_t* y, bool* pressed) {
     *y = touch_y;
     *pressed = touch_pressed;
 }
+
+}  // namespace CLAWD_BOARD

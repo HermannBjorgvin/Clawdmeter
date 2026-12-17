@@ -2,6 +2,8 @@
 #include "board.h"
 #include <Arduino.h>
 
+namespace CLAWD_BOARD {
+
 // M5Stack front buttons A (left) and C (right) are the two screen-independent
 // buttons. The middle button B is the PWR-role button and lives in power.cpp.
 // GPIO 37/38/39 are input-only with no internal pull-up; M5Stack provides
@@ -27,3 +29,5 @@ bool input_hal_is_held(InputButton btn) {
     }
     return false;
 }
+
+}  // namespace CLAWD_BOARD

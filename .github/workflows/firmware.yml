@@ -7,6 +7,7 @@ on:
       - "tools/ci/**"
       - "tools/packaging/**"
       - ".github/workflows/firmware.yml"
+      - ".github/workflows/release.yml"
       - ".github/actions/setup-pio/**"
   push:
     branches: [main]
@@ -15,6 +16,7 @@ on:
       - "tools/ci/**"
       - "tools/packaging/**"
       - ".github/workflows/firmware.yml"
+      - ".github/workflows/release.yml"
       - ".github/actions/setup-pio/**"
   workflow_dispatch:
 
@@ -25,19 +27,22 @@ concurrency:
   group: firmware-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  TAG: v3.0.0-ci.${{ github.sha }}
+
 jobs:
   envs:
-    name: List hardware profiles
+    name: List chip families
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.envs.outputs.matrix }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - id: envs
-        run: echo "matrix=$(python3 tools/ci/hardware_envs.py --profiles)" >> "$GITHUB_OUTPUT"
+        run: echo "matrix=$(python3 tools/ci/hardware_envs.py --matrix)" >> "$GITHUB_OUTPUT"
 
   build:
-    name: Build ${{ matrix.profile }}
+    name: Build ${{ matrix.env }}
     needs: envs
     runs-on: ubuntu-latest
     strategy:
@@ -49,14 +54,37 @@ jobs:
       - uses: ./.github/actions/setup-pio
         with:
           cache-key: ${{ matrix.board }}
-      - name: Build and merge each board in the profile
+      - name: Build one application and package its USB assets
         env:
-          PROFILE: ${{ matrix.profile }}
-          PLATFORMIO_BUILD_FLAGS: -DCLAWD_VERSION=\"ci-${{ github.sha }}\"
-        run: python tools/ci/build_profile.py "$PROFILE" --version "ci-${GITHUB_SHA::7}" --out-dir dist
+          FAMILY: ${{ matrix.env }}
+          PLATFORMIO_BUILD_FLAGS: -DCLAWD_VERSION=\"${{ env.TAG }}\"
+        run: |
+          pio run -d firmware -e "$FAMILY"
+          python tools/ci/merge_firmware.py --env "$FAMILY" --version "$TAG" --out-dir dist
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: firmware-${{ matrix.profile }}
+          name: firmware-${{ matrix.env }}
+          path: dist/
+          retention-days: 7
+
+  catalog:
+    name: Verify shared firmware catalog
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: firmware-*
+          path: dist
+          merge-multiple: true
+      - run: |
+          python3 tools/ci/make_manifest.py --dist dist --version "$TAG"
+          python3 tools/ci/make_webtools_manifest.py --dist dist
+          rm dist/shared_*-"$TAG".json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: shared-catalog
           path: dist/
           retention-days: 7
 
@@ -93,6 +121,7 @@ jobs:
       - uses: ./.github/actions/setup-pio
         with:
           cache-key: native
+      - run: python3 firmware/test/registry/run.py
       - name: pio test (every native env except the simulator; today that is `native`)
         run: |
           envs=$(python3 tools/ci/hardware_envs.py --native \

@@ -1,37 +1,20 @@
 #!/usr/bin/env python3
-"""Build the release manifest.json from merge_firmware.py's per-env sidecars.
+"""Verify all family packages and write manifest-v<major>.json for the desktop.
 
-    python3 tools/ci/make_manifest.py --version v1.9.0 --dist dist
-
-Reads dist/<env>-<version>.json for every env, verifies each image's sha256
-against the file on disk, and writes dist/manifest.json:
-
-    {
-      "schema": 1,
-      "version": "v1.9.0",
-      "boards": [
-        {"env": "...", "chip": "esp32s3", "flash_size": "16MB",
-         "display_name": "...", "file": "<env>-v1.9.0.bin",
-         "offset": 0, "size": 2235664, "sha256": "..."}
-      ]
-    }
-
-The desktop flasher (desktop/crates/clawdmeter-flash) reads this file from the
-latest GitHub Release; `file` is the release asset name, always written at
-`offset` 0. Adding a board: give it a DISPLAY_NAMES entry below. An env with no
-entry still ships (named after the env) but the run prints a warning.
+    python3 tools/ci/make_manifest.py --dist dist --version v3.0.0
 """
 
 import argparse
 import hashlib
 import json
-import sys
+from collections.abc import Iterator
 from pathlib import Path
 
-SCHEMA = 1
+from hardware_envs import presets
+from merge_firmware import APP_OFFSET, CHIP_IDS, check_app, profile_data, profile_offset
+from package_firmware import catalog_name
 
-# env -> human name shown in the flasher's board picker. Keep in sync with the
-# [env:...] blocks in firmware/platformio.ini.
+# Stable IDs from firmware/src/board_presets.def -> names in the board picker.
 DISPLAY_NAMES = {
     "diy_esp32": "Custom ESP32 · SPI or QSPI display",
     "diy_esp32s3": "Custom ESP32-S3 · SPI or QSPI display",
@@ -71,77 +54,56 @@ DISPLAY_NAMES = {
     "spotpear_s3_154": "SpotPear ESP32-S3 LCD 1.54\" MUMA",
 }
 
-REQUIRED = ("env", "chip", "flash_size", "file", "sha256")
+
+def load_boards(dist: Path, version: str) -> Iterator[dict]:
+    catalog = presets()
+    if set(catalog) != set(DISPLAY_NAMES):
+        raise ValueError(f"preset and display names disagree: {sorted(set(catalog) ^ set(DISPLAY_NAMES))}")
+    for chip in CHIP_IDS:
+        assets = {}
+        sidecar = dist / f"shared_{chip}-{version}.json"
+        hashes = json.loads(sidecar.read_text())
+
+        def asset(stem: str, offset: int) -> dict:
+            name = f"{stem}-{version}.bin"
+            if name not in assets:
+                data = (dist / name).read_bytes()
+                digest = hashlib.sha256(data).hexdigest()
+                if hashes.get(name) != digest:
+                    raise ValueError(f"{name}: sha256 mismatch")
+                assets[name] = dict(file=name, offset=offset, size=len(data), sha256=digest)
+            return assets[name]
+
+        boards = {env: mb for env, (family, mb) in catalog.items() if family == chip}
+        app = asset(f"shared_{chip}", APP_OFFSET)
+        check_app((dist / app["file"]).read_bytes(), chip, min(boards.values()))
+        for env, mb in boards.items():
+            flash_size = f"{mb}MB"
+            prefix = asset(f"boot_{chip}_{flash_size}", 0)
+            profile = asset(f"preset_{env}", profile_offset(mb))
+            expected = hashlib.sha256(profile_data(env)).hexdigest()
+            if prefix["size"] != APP_OFFSET or profile["sha256"] != expected:
+                raise ValueError(f"invalid USB assets for {env}")
+            yield dict(env=env, chip=chip, flash_size=flash_size, display_name=DISPLAY_NAMES[env],
+                       **app, usb=[prefix, profile])
 
 
-def sha256(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
-
-
-def load_boards(dist: Path, version: str) -> list[dict]:
-    boards = []
-    for sidecar in sorted(dist.glob(f"*-{version}.json")):
-        info = json.loads(sidecar.read_text())
-        missing = [k for k in REQUIRED if k not in info]
-        if missing:
-            raise ValueError(f"{sidecar.name}: missing {missing}")
-        image = dist / info["file"]
-        if not image.is_file():
-            raise ValueError(f"{sidecar.name}: image {info['file']} not in {dist}")
-        digest = sha256(image)
-        if digest != info["sha256"]:
-            raise ValueError(f"{info['file']}: sha256 {digest} != sidecar {info['sha256']}")
-        name = DISPLAY_NAMES.get(info["env"])
-        if name is None:
-            print(f"warning: no DISPLAY_NAMES entry for {info['env']}", file=sys.stderr)
-            name = info["env"]
-        boards.append({
-            "env": info["env"],
-            "chip": info["chip"],
-            "flash_size": info["flash_size"],
-            "display_name": name,
-            "file": info["file"],
-            "offset": 0,
-            "size": image.stat().st_size,
-            "sha256": digest,
-        })
-    return boards
-
-
-def main() -> int:
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--version", required=True)
-    ap.add_argument("--dist", type=Path, required=True)
-    ap.add_argument("--out", type=Path, help="default: <dist>/manifest.json")
-    ap.add_argument("--expect", help="JSON array of envs that must all be present "
-                    "(e.g. the output of hardware_envs.py)")
-    args = ap.parse_args()
-
-    try:
-        boards = load_boards(args.dist, args.version)
-    except ValueError as e:
-        print(f"error: {e}", file=sys.stderr)
-        return 1
-    if not boards:
-        print(f"error: no *-{args.version}.json sidecars in {args.dist}", file=sys.stderr)
-        return 1
-    if args.expect:
-        want = set(json.loads(args.expect))
-        got = {b["env"] for b in boards}
-        if want - got:
-            print(f"error: missing images for {sorted(want - got)}", file=sys.stderr)
-            return 1
-
-    manifest = {"schema": SCHEMA, "version": args.version, "boards": boards}
-    out = args.out or args.dist / "manifest.json"
-    out.write_text(json.dumps(manifest, indent=2) + "\n")
-    print(f"wrote {out} ({len(boards)} boards)")
-    return 0
+def write_manifest(dist: Path, version: str) -> Path:
+    path = dist / catalog_name(version)
+    boards = sorted(load_boards(dist, version), key=lambda b: b["env"])
+    files = {part["file"] for b in boards for part in (b, *b["usb"])}
+    unexpected = {p.name for p in dist.glob("*.bin")} - files
+    if unexpected:
+        raise ValueError(f"unexpected binaries in release: {sorted(unexpected)}")
+    manifest = dict(schema=2, version=version, boards=boards)
+    path.write_text(json.dumps(manifest, indent=2) + "\n")
+    print(f"wrote {path} ({len(boards)} presets, {len(CHIP_IDS)} applications)")
+    return path
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--version", required=True)
+    parser.add_argument("--dist", type=Path, required=True)
+    args = parser.parse_args()
+    write_manifest(args.dist, args.version)

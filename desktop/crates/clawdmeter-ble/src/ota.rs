@@ -9,7 +9,8 @@
 //! fewer than a window's bytes are unacknowledged, moves on as AT replies
 //! report bytes written to flash, rewinds on RESEND or after a quiet spell,
 //! and writes END once every byte is acknowledged. DONE means the board
-//! checked the image, switched its boot slot and is restarting.
+//! checked the image, switched its boot slot and is restarting. A v3 boot
+//! needs a separate acceptance after INFO matches on the reconnected link.
 
 use std::ops::Range;
 
@@ -71,6 +72,14 @@ pub fn begin_frame(size: u32, sha256: &[u8; 32], env: &str) -> Vec<u8> {
     f
 }
 
+/// Confirm the preset after a shared boot. Unlike BEGIN, this is sent only
+/// to the reconnected v3 application, after checking INFO.
+pub fn accept_frame(env: &str) -> Vec<u8> {
+    let mut frame = vec![0x05];
+    frame.extend_from_slice(env.as_bytes());
+    frame
+}
+
 /// DATA: `payload` at `offset` into the image.
 pub fn data_frame(offset: u32, payload: &[u8]) -> Vec<u8> {
     let mut f = Vec::with_capacity(DATA_HEADER + payload.len());
@@ -103,6 +112,8 @@ pub enum Reply {
     Resend(u32),
     /// Checked, boot slot switched, restarting.
     Done,
+    /// The running application has committed its preset and boot slot.
+    Accepted,
     /// Stopped (an `OtaErr` code, see [`error_message`]).
     Error(u8),
 }
@@ -124,6 +135,7 @@ impl Reply {
             0x84 => Some(Reply::Done),
             0x85 => Some(Reply::Error(*v.get(1)?)),
             0x86 => Some(Reply::Confirm { secs: *v.get(1)? }),
+            0x87 if v.len() == 1 => Some(Reply::Accepted),
             _ => None,
         }
     }
@@ -266,6 +278,15 @@ mod tests {
         let future = DeviceInfo::parse(br#"{"env":"x","ver":"v9","ota":1,"otav":2}"#).unwrap();
         assert!(!future.can_update(), "a protocol this app doesn't speak");
         assert_eq!(DeviceInfo::parse(b"nope"), None);
+    }
+
+    #[test]
+    fn acceptance_is_distinct_from_end_and_payload_ack() {
+        assert_eq!(accept_frame("m5stack_fire"), b"\x05m5stack_fire");
+        assert_eq!(Reply::parse(&[0x87]), Some(Reply::Accepted));
+        assert_eq!(Reply::parse(&[0x87, 0]), None);
+        assert_ne!(Reply::parse(&[0x84]), Some(Reply::Accepted));
+        assert_eq!(Reply::parse(br#"{"ack":true}"#), None);
     }
 
     #[test]

@@ -13,9 +13,9 @@ pins and hardware gotchas, which loads when you work in that folder.
 - **Board folders** hold `board.h` (pins, I2C addresses, `BOARD_HAS_*`),
   `board_init.cpp` (Wire, IO expanders, power rails), the HAL sources,
   `caps.cpp` (the `BoardCaps` instance), private drivers and `CLAUDE.md`.
-  Each public env extends a hardware profile and selects one board folder
-  via `build_src_filter`. CI reuses common objects and links a separate image
-  for each board (`hardware_profile.py`, `tools/ci/build_profile.py`). See
+  Each chip builds all its presets from `src/board_presets.def` into one app.
+  `hardware_profile.py` assigns a namespace per HAL. `profile_store.cpp` and
+  `board_registry.cpp` select the preset before hardware initialization. See
   `docs/porting/adding-a-board.md`. Start new ports from `boards/template/`. `boards/sim/` is the
   SDL2 simulator (HAL against SDL2, Arduino shims in `shim/`, BLE playback
   from `firmware/sim/*.jsonl`).
@@ -57,8 +57,8 @@ pins and hardware gotchas, which loads when you work in that folder.
   then does the flash work on
   the loop task (the BLE callback only fills the ring and asks for resends)
   and overrides `verifyRollbackLater`, so a new image stays pending until the
-  owner's computer reconnects and a payload parses (`ota_on_payload`, or a
-  minute passes); `ota_ui.cpp` is the progress screen on
+  owner's computer checks the board ID and version and sends ACCEPT
+  within three minutes; `ota_ui.cpp` is the progress screen on
   `lv_layer_top` (serial `ota_ui <pct>|confirm|off` shows it, `ota_allow`
   allows a waiting update; in the sim too, which
   stubs `ota.h` in `boards/sim/ota_sim.cpp`). While the screen is up it
@@ -67,7 +67,7 @@ pins and hardware gotchas, which loads when you work in that folder.
   in front of the screensaver face (`ota_ui_tick`) and keeps the panel lit
   through display sleep. `BoardCaps::rgb_panel` boards report no update slot
   (USB only) until one has been tested. Protocol: `docs/protocol.md`.
-  A change to the GATT table bumps `GATT_REVISION` in `ble.cpp`.
+  A change to the GATT table bumps `board_gatt_revision()` in `hal/board_caps.h`.
 - **Sound**: `ding.cpp` synthesizes the one sound (a C#5 ding, mirrored by
   the desktop's `chime.rs`); `chime.cpp` streams it through the ES8311, or
   straight to a plain I2S amp on a board with no codec (`es8311_addr` 0, the

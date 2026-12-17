@@ -2,6 +2,8 @@
 #include "board.h"
 #include <Arduino.h>
 
+namespace CLAWD_BOARD {
+
 // No PMU and no battery. The user button on GPIO38 (active LOW) is the
 // PWR-role input: brightness, hold ~1.5 s and release
 // to pair. The edges are synthesized in software:
@@ -63,3 +65,5 @@ bool power_hal_pwr_released(void) {
     if (pwr_released_flag) { pwr_released_flag = false; return true; }
     return false;
 }
+
+}  // namespace CLAWD_BOARD

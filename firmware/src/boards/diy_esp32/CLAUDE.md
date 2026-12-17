@@ -1,6 +1,6 @@
 # Custom ESP32 displays
 
-All three controller images use the same HAL, internal SRAM and a single
+The three DIY presets use the same HAL, internal SRAM and a single
 3 MB application slot in 4 MB of flash. Bluetooth carries usage data.
 Setup and firmware updates require USB. BOOT is the PWR key for brightness
 and hold-to-pair. There is no touch, battery monitor, motion sensor or audio.

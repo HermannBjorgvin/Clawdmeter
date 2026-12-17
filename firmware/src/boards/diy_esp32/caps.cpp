@@ -1,6 +1,8 @@
 #include "../../hal/board_caps.h"
 #include "board.h"
 
+namespace CLAWD_BOARD {
+
 const BoardCaps& board_caps(void) {
     // First read after board_init has accepted the wiring.
     static const auto& panel = *diy_profile().panel;
@@ -17,3 +19,5 @@ const BoardCaps& board_caps(void) {
     };
     return caps;
 }
+
+}  // namespace CLAWD_BOARD

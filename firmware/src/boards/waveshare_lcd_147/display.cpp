@@ -3,6 +3,8 @@
 #include <Arduino.h>
 #include "../common/jd9853.h"
 
+namespace CLAWD_BOARD {
+
 // JD9853 172x320 IPS over plain 4-wire SPI, run rotated to a 320x172 landscape
 // canvas.
 //
@@ -61,3 +63,5 @@ void display_hal_tick(void) {
 void display_hal_round_area(int32_t* x1, int32_t* y1, int32_t* x2, int32_t* y2) {
     (void)x1; (void)y1; (void)x2; (void)y2;
 }
+
+}  // namespace CLAWD_BOARD

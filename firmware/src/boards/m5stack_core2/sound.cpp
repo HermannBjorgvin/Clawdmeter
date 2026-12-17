@@ -4,6 +4,8 @@
 #include "../../chime.h"
 #include "../../ding.h"
 
+namespace CLAWD_BOARD {
+
 // NS4168 I2S amplifier on the shared chime engine, with no codec
 // (es8311_addr 0): the engine scales the samples by SND_VOLUME.
 //
@@ -26,3 +28,5 @@ void sound_hal_init(void) {
 void sound_hal_tick(void)                   { chime_tick(); }
 void sound_hal_chime(void)                  { chime_play(); }
 void sound_hal_tune(float gain, int volume) { chime_tune(gain, volume); }
+
+}  // namespace CLAWD_BOARD

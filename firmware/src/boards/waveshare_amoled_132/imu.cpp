@@ -1,9 +1,12 @@
+#include "../../hal/driver_instance.h"
 #include "../../hal/imu_hal.h"
 #include "../../idle.h"
 #include "../../clawd_prefs.h"
 #include "board.h"
 #include <Arduino.h>
 #include <Preferences.h>
+
+namespace CLAWD_BOARD {
 
 // No IMU on this board. The rotation quadrant is driven by the BOOT button
 // instead: each press turns the UI 90° CW, persisted to NVS so it survives a
@@ -16,9 +19,9 @@
 static uint8_t     rotation = 0;
 static bool        last_down = false;
 static uint32_t    last_poll_ms = 0;
-static Preferences prefs;
 
 void imu_hal_init(void) {
+    auto& prefs = driver_instance<Preferences>();
     pinMode(BTN_ROTATE_GPIO, INPUT_PULLUP);
     prefs.begin("rotation", false);
     rotation = prefs.getUChar("q", 0) & 3;
@@ -26,6 +29,7 @@ void imu_hal_init(void) {
 }
 
 void imu_hal_tick(void) {
+    auto& prefs = driver_instance<Preferences>();
     uint32_t now = millis();
     if (now - last_poll_ms < BTN_POLL_MS) return;
     last_poll_ms = now;
@@ -41,3 +45,5 @@ void imu_hal_tick(void) {
 }
 
 uint8_t imu_hal_rotation_quadrant(void) { return rotation; }
+
+}  // namespace CLAWD_BOARD

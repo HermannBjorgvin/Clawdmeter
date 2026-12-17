@@ -67,5 +67,27 @@ fn main() {
             specs.join(",")
         );
     }
-    fs::write(PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("catalog.rs"), code).unwrap();
+    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    fs::write(out.join("catalog.rs"), code).unwrap();
+
+    let legacy = "../../../firmware/src/legacy_boards.def";
+    println!("cargo:rerun-if-changed={legacy}");
+    let legacy = fs::read_to_string(legacy).unwrap();
+    let migrations: std::collections::HashSet<_> = legacy
+        .lines()
+        .filter_map(|line| line.strip_prefix("LEGACY("))
+        .map(|args| args.split_once(',').unwrap().0.trim())
+        .collect();
+    let presets = "../../../firmware/src/board_presets.def";
+    println!("cargo:rerun-if-changed={presets}");
+    let mut rows = String::from("&[");
+    for line in fs::read_to_string(presets).unwrap().lines().map(str::trim) {
+        if let Some(args) = line.strip_prefix("PRESET(") {
+            let fields = args.strip_suffix(')').unwrap().split(',').map(str::trim).collect::<Vec<_>>();
+            let [chip, env, mb] = fields.as_slice() else { panic!("bad preset {line}") };
+            let migrate = migrations.contains(env);
+            rows += &format!("Preset {{ env: {env:?}, chip: {chip:?}, flash_mb: {mb}, migrate: {migrate} }},");
+        }
+    }
+    fs::write(out.join("presets.rs"), rows + "]").unwrap();
 }

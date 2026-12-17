@@ -5,6 +5,8 @@
 #include "../../chime.h"
 #include "../../ding.h"
 
+namespace CLAWD_BOARD {
+
 // ES8311 codec + NS4150B amp. Codec/I2S/playback live in the shared chime
 // engine (../../chime.cpp); this file supplies the pins and the amp hook.
 // board_init() already started Wire and powered the codec (EXIO1).
@@ -29,3 +31,5 @@ void sound_hal_init(void) {
 void sound_hal_chime(void) { chime_play(); }
 void sound_hal_tune(float gain, int volume) { chime_tune(gain, volume); }
 void sound_hal_tick(void)       { chime_tick(); }
+
+}  // namespace CLAWD_BOARD

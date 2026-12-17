@@ -157,7 +157,7 @@ impl AssetSource for Assets {
 /// Options for the window.
 #[derive(Debug, Clone, Default)]
 pub struct WindowArgs {
-    /// Flash page: a local release `manifest.json` to use instead of GitHub.
+    /// Flash page: a local release `manifest-v3.json` to use instead of GitHub.
     pub manifest: Option<std::path::PathBuf>,
 }
 
