@@ -243,9 +243,9 @@ is faked behind `FlashHardware`.
   `board.h` by `orientation_matches_the_firmware`) and says when the saved value
   isn't one of them), `menu_bar_usage`
   (default off; macOS only: the higher of the session and weekly
-  percentages as the status item's title, `tray::menu_bar_title`),
-  `menu_bar_fable` (default off; with `menu_bar_usage`, adds
-  `StatusSnapshot::fable_label` after it, "91% · Fable 100%"), `button_primary`
+  percentages as the status item's title, `tray::menu_bar_title`, then
+  `StatusSnapshot::fable_label` when there is one, "91% · Fable 100%"),
+  `button_primary`
   (default `space`), `button_secondary` (default `shift-tab`) and
   `button_pwr` (default `brightness`): `none`, `space`, `shift-tab`, `tab`,
   `enter`, `escape`, `brightness`, `next-account` (code 7: the board sends
@@ -369,7 +369,7 @@ Per account (`probe.rs`, `oauth.rs`):
   included; never Codex or spend): the Overview's Weekly reset line, with an
   (i) whose hover explains the strip (`overview::FABLE_TIP`), the macOS
   panel's (no hover text), the Linux/Windows Weekly row, the tray icon's
-  tooltip and, opt-in, the menu-bar title (`menu_bar_fable`).
+  tooltip and, with `menu_bar_usage`, the menu-bar title.
 - `claude` is found via `claude_path` → `PATH` / install dirs → the newest
   Claude-desktop-bundled build (`<userData>/claude-code/<version>/<hash>/claude`;
   verified on Linux, the macOS/Windows paths come from the desktop app's code

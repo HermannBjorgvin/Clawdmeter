@@ -348,7 +348,7 @@ impl StatusSnapshot {
     /// Fable's own number beside the Weekly meter, "Fable 40%": on the
     /// Overview and the macOS tray panel at the right of its reset line, in
     /// the Linux/Windows Weekly row, in the tray icon's tooltip and, with
-    /// `menu_bar_fable`, in the menu bar. The strip's rule
+    /// `menu_bar_usage`, in the menu bar. The strip's rule
     /// ([`Self::shown_fable`]), beside a weekly reading only, and at 0 %
     /// too, where the strip has nothing to draw.
     pub fn fable_label(&self) -> Option<String> {

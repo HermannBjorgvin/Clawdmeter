@@ -796,12 +796,10 @@ pub struct Settings {
     /// `None` until chosen: then nothing is sent and the board keeps what it
     /// has.
     pub rotation: Option<Rotation>,
-    /// The main meter's percentage beside the macOS menu bar icon
-    /// (`menu_bar_usage`, default off).
+    /// The main meter's percentage beside the macOS menu bar icon, then
+    /// Fable's when the account has a Fable limit (`menu_bar_usage`, default
+    /// off).
     pub menu_bar_usage: bool,
-    /// Fable's weekly % after it in that title, "91% · Fable 100%"
-    /// (`menu_bar_fable`, default off; nothing without `menu_bar_usage`).
-    pub menu_bar_fable: bool,
     /// Keep this computer awake with the lid closed, and for how long
     /// (`keep_awake`: `off`, the default, `1h`, `3h`, `7h`, `claude` or
     /// `on`): the tray's submenu. [`crate::keep_awake`] has what it holds
@@ -1014,7 +1012,6 @@ impl Settings {
             },
             rotation: cfg.get("rotation").and_then(Rotation::parse),
             menu_bar_usage: on_off(cfg.get("menu_bar_usage"), false),
-            menu_bar_fable: on_off(cfg.get("menu_bar_fable"), false),
             keep_awake,
             keep_awake_until: cfg.get("keep_awake_until").and_then(|v| v.trim().parse().ok()),
             buttons: Button::ALL.map(|b| {
@@ -1127,7 +1124,6 @@ impl Settings {
             ("pace_marker", "", self.pace_marker, current.pace_marker),
             ("tap_face", "", self.tap_face, current.tap_face),
             ("menu_bar_usage", "", self.menu_bar_usage, current.menu_bar_usage),
-            ("menu_bar_fable", "", self.menu_bar_fable, current.menu_bar_fable),
         ] {
             if now != was {
                 cfg.set(key, oo(now));
@@ -1881,20 +1877,6 @@ mod tests {
         s.menu_bar_usage = true;
         s.apply_to(&mut cfg, &paths());
         assert_eq!(cfg.get("menu_bar_usage"), Some("on"));
-    }
-
-    #[test]
-    fn menu_bar_fable() {
-        assert!(!settings("").menu_bar_fable, "off by default");
-        assert!(settings("menu_bar_fable = on\n").menu_bar_fable);
-
-        let mut cfg = ConfigFile::parse("menu_bar_usage = on\n");
-        let mut s = Settings::from_config(&cfg, &paths(), None);
-        s.apply_to(&mut cfg, &paths());
-        assert!(cfg.get("menu_bar_fable").is_none(), "the default stays out of the file");
-        s.menu_bar_fable = true;
-        s.apply_to(&mut cfg, &paths());
-        assert_eq!((cfg.get("menu_bar_usage"), cfg.get("menu_bar_fable")), (Some("on"), Some("on")));
     }
 
     #[test]

@@ -2268,24 +2268,11 @@ impl SettingsView {
             pane = pane.child(field(
                 t,
                 "Show usage in the menu bar",
-                "Shows the higher of your session and weekly usage beside the Clawd icon.",
+                "Shows the higher of your session and weekly usage beside the Clawd icon, then your Fable usage if \
+                 you have a Fable limit, such as 91% · Fable 100%.",
                 toggle(t, "menu-bar-usage", on, true, move |_, _, cx| {
                     let _ = me.update(cx, |v, cx| {
                         v.save(|s, _| s.menu_bar_usage = !on);
-                        cx.notify();
-                    });
-                }),
-            ));
-            // Fable's number after it: only with the usage shown at all.
-            let me = cx.entity().downgrade();
-            let fable = self.settings.menu_bar_fable;
-            pane = pane.child(field(
-                t,
-                "Show Fable in the menu bar",
-                "Adds your Fable weekly usage after it, such as 91% · Fable 100%.",
-                toggle(t, "menu-bar-fable", fable, on, move |_, _, cx| {
-                    let _ = me.update(cx, |v, cx| {
-                        v.save(|s, _| s.menu_bar_fable = !fable);
                         cx.notify();
                     });
                 }),

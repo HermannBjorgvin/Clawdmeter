@@ -630,16 +630,16 @@ fn provider(snap: &StatusSnapshot) -> clawdmeter_core::usage::Provider {
 /// The text beside the menu bar icon (macOS, `menu_bar_usage` on): the
 /// higher of the session's (spend's, on a spend-capped account) and the
 /// week's percentages, so the limit closest to stopping you. The menu shows
-/// which one it is. Nothing with no reading. `fable` (`menu_bar_fable`)
-/// adds Fable's own number after it, "91% · Fable 100%": kept apart rather
-/// than in the higher of the two, since a used-up Fable limit stops only
-/// Fable.
-fn menu_bar_title(snap: &StatusSnapshot, fable: bool) -> Option<String> {
+/// which one it is. Nothing with no reading. Fable's own number follows
+/// it wherever the Weekly meter shows one, "91% · Fable 100%": kept apart
+/// rather than in the higher of the two, since a used-up Fable limit stops
+/// only Fable.
+fn menu_bar_title(snap: &StatusSnapshot) -> Option<String> {
     if snap.logged_out {
         return None;
     }
     let main = snap.session_pct.max(snap.week_pct)?;
-    Some(match snap.fable_label().filter(|_| fable) {
+    Some(match snap.fable_label() {
         Some(f) => format!("{main}% · {f}"),
         None => format!("{main}%"),
     })
@@ -1001,9 +1001,8 @@ impl TrayApp {
         }
         // Only macOS draws a title beside the icon: Windows has none, and a
         // StatusNotifierItem's title is the app's name in KDE's tray settings.
-        let title = (cfg!(target_os = "macos") && self.settings.menu_bar_usage)
-            .then(|| menu_bar_title(&snap, self.settings.menu_bar_fable))
-            .flatten();
+        let title =
+            (cfg!(target_os = "macos") && self.settings.menu_bar_usage).then(|| menu_bar_title(&snap)).flatten();
         if title != self.shown_title {
             if let Some(t) = &self.tray {
                 t.set_title(title.as_deref());
@@ -1493,20 +1492,20 @@ mod tests {
     #[test]
     fn menu_bar_title_is_the_closest_limit() {
         let snap = StatusSnapshot { session_pct: Some(34), week_pct: Some(62), ..Default::default() };
-        assert_eq!(menu_bar_title(&snap, false).as_deref(), Some("62%"));
+        assert_eq!(menu_bar_title(&snap).as_deref(), Some("62%"));
         let busy = StatusSnapshot { session_pct: Some(80), ..snap.clone() };
-        assert_eq!(menu_bar_title(&busy, false).as_deref(), Some("80%"));
+        assert_eq!(menu_bar_title(&busy).as_deref(), Some("80%"));
         let idle = StatusSnapshot { session_pct: Some(0), week_pct: Some(95), ..snap.clone() };
-        assert_eq!(menu_bar_title(&idle, false).as_deref(), Some("95%"), "no session running doesn't hide the week");
+        assert_eq!(menu_bar_title(&idle).as_deref(), Some("95%"), "no session running doesn't hide the week");
         let ultra = StatusSnapshot { session_pct: None, no_session_limit: true, ..snap.clone() };
-        assert_eq!(menu_bar_title(&ultra, false).as_deref(), Some("62%"));
+        assert_eq!(menu_bar_title(&ultra).as_deref(), Some("62%"));
         let spend = StatusSnapshot { session_pct: Some(40), week_pct: None, ..snap.clone() };
-        assert_eq!(menu_bar_title(&spend, false).as_deref(), Some("40%"));
-        assert_eq!(menu_bar_title(&StatusSnapshot::default(), false), None, "no data is never a zero");
+        assert_eq!(menu_bar_title(&spend).as_deref(), Some("40%"));
+        assert_eq!(menu_bar_title(&StatusSnapshot::default()), None, "no data is never a zero");
         let out = StatusSnapshot { logged_out: true, ..snap.clone() };
-        assert_eq!(menu_bar_title(&out, false), None);
-        // `menu_bar_fable` adds Fable's own number after it, never into the
-        // higher of the two: a used-up Fable limit stops only Fable.
+        assert_eq!(menu_bar_title(&out), None);
+        // Fable's own number after it, never in the higher of the two: a
+        // used-up Fable limit stops only Fable.
         let fable = StatusSnapshot {
             session_pct: None,
             no_session_limit: true,
@@ -1514,15 +1513,14 @@ mod tests {
             fable_pct: Some(100),
             ..snap
         };
-        assert_eq!(menu_bar_title(&fable, false).as_deref(), Some("91%"), "off by default");
-        assert_eq!(menu_bar_title(&fable, true).as_deref(), Some("91% · Fable 100%"));
+        assert_eq!(menu_bar_title(&fable).as_deref(), Some("91% · Fable 100%"));
         let zero = StatusSnapshot { fable_pct: Some(0), ..fable.clone() };
-        assert_eq!(menu_bar_title(&zero, true).as_deref(), Some("91% · Fable 0%"));
+        assert_eq!(menu_bar_title(&zero).as_deref(), Some("91% · Fable 0%"));
         let none = StatusSnapshot { fable_pct: None, ..fable.clone() };
-        assert_eq!(menu_bar_title(&none, true).as_deref(), Some("91%"), "no Fable reading: the title alone");
+        assert_eq!(menu_bar_title(&none).as_deref(), Some("91%"), "no Fable reading: the title alone");
         let codex = StatusSnapshot { codex: true, ..fable.clone() };
-        assert_eq!(menu_bar_title(&codex, true).as_deref(), Some("91%"), "Fable is Claude's");
-        assert_eq!(menu_bar_title(&StatusSnapshot { logged_out: true, ..fable }, true), None);
+        assert_eq!(menu_bar_title(&codex).as_deref(), Some("91%"), "Fable is Claude's");
+        assert_eq!(menu_bar_title(&StatusSnapshot { logged_out: true, ..fable }), None);
     }
 
     #[test]
@@ -1571,7 +1569,7 @@ mod tests {
         assert!(refresh_item(&claude, false, now).0.starts_with("Usage paused by Anthropic until "));
         // The menu-bar percentage works from the week alone.
         let codex_week = StatusSnapshot { week_pct: Some(34), ..week };
-        assert_eq!(menu_bar_title(&codex_week, false).as_deref(), Some("34%"));
+        assert_eq!(menu_bar_title(&codex_week).as_deref(), Some("34%"));
     }
 
     #[test]
