@@ -82,13 +82,17 @@ The release workflow publishes the following assets.
 - `webtools-<env>.json` installs a stock board with the same application
   and preset. Two boot prefix segments leave NVS untouched on updates.
   Custom wiring needs the desktop USB configuration step.
-- `manifest.json` (schema 1) and its dedicated images come from the pinned
-  `LEGACY_FIRMWARE_TAG`. `tools/ci/package_firmware.py` checks their
-  original hashes before copying them alongside the current catalog.
-  Check the pin if another dedicated 2.x patch ships. The migration
-  fingerprints are a separate allowlist. A new legacy download alone
-  cannot enable Bluetooth migration. Empty the pin only on an explicit
-  decision to retire those downloads.
+- Stable releases also carry the final v2.9.2 `manifest.json` (schema 1)
+  and 35 dedicated binaries. Never tag v2.9.2 or publish it separately.
+  Before v3.0.0 check that the frozen bundle is still available with
+  `gh run download 50136019152 --name legacy-v2.9.2 --dir "$(mktemp -d)"`.
+  Actions retains it for up to 90 days. If unavailable, recover the exact
+  bytes from the archived bundle and verify its pinned catalog SHA-256.
+  Rebuilding may break the Bluetooth fingerprint lookup. Later stable
+  releases use the v3.0.0 assets. See the [legacy firmware guide](../../../docs/development.md#legacy-firmware-during-the-v3-rollout).
+  Clear `LEGACY_FIRMWARE_TAG` only on an explicit decision to retire
+  these downloads. Include a direct desktop installer link in v3 release
+  notes for older clients that may offer a nonexistent 2.9.2 desktop.
 - Desktop archives built with `CLAWDMETER_VERSION=${tag#v}`: Linux binary,
   macOS universal `Clawdmeter.app` (ad-hoc signed, `NSBluetoothAlwaysUsageDescription`
   + `LSUIElement`), Windows exe.

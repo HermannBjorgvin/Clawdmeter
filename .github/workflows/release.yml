@@ -244,6 +244,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: read  # Download the frozen firmware bundle for v3.0.0.
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -259,8 +260,9 @@ jobs:
       - name: Package current and legacy firmware
         env:
           GH_TOKEN: ${{ github.token }}
-          # Pin the last dedicated release. Set to "" to retire legacy downloads.
-          LEGACY_FIRMWARE_TAG: "v2.9.1"
+          # Firmware only, carried by stable releases starting at v3.0.0.
+          # Set to "" to retire legacy downloads.
+          LEGACY_FIRMWARE_TAG: "v2.9.2"
         run: |
           python3 tools/ci/package_firmware.py --dist dist --version "$TAG" --legacy-tag "$LEGACY_FIRMWARE_TAG"
           (cd dist && sha256sum -- * > SHA256SUMS)

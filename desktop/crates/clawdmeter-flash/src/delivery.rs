@@ -92,13 +92,13 @@ impl Preset {
     }
 }
 
-/// Only the two fingerprinted dedicated releases can bootstrap a shared app.
+/// Only the fingerprinted dedicated releases can bootstrap a shared app.
 /// Later updates use the saved preset. A reported slot is still required even
 /// on two-slot boards (some displays cannot run during Bluetooth updates).
 pub fn can_update(env: &str, installed: &str, target: &str, slot: u32, size: usize) -> bool {
     let Some(preset) = PRESETS.iter().find(|p| p.env == env) else { return false };
     let (Ok(old), Ok(new)) = (release::parse_version(installed), release::parse_version(target)) else { return false };
-    let known = old.major == 3 || (preset.migrate && matches!(old.to_string().as_str(), "2.9.0" | "2.9.1"));
+    let known = old.major == 3 || (preset.migrate && matches!(old.to_string().as_str(), "2.9.0" | "2.9.1" | "2.9.2"));
     known
         && new.major == 3
         && new.cmp_precedence(&old).is_ge()
@@ -281,13 +281,13 @@ mod tests {
 
     #[test]
     fn migration_requires_known_release_preset_and_slot() {
-        for old in ["v2.9.0", "2.9.1"] {
+        for old in ["v2.9.0", "2.9.1", "v2.9.2"] {
             let eligible: Vec<_> =
                 PRESETS.iter().filter(|p| can_update(p.env, old, "3.0.0", p.slot(), p.slot() as usize)).collect();
             assert_eq!(eligible.len(), 25);
         }
         let env = "waveshare_amoled_18";
-        for bad in ["dev", "v2.9.0+local", "2.9.1-rc.1", "v2.9.2", "2.8.0", "3.1.0"] {
+        for bad in ["dev", "v2.9.0+local", "2.9.1-rc.1", "2.9.2+local", "v2.9.3", "2.8.0", "3.1.0"] {
             assert!(!can_update(env, bad, "3.0.0", 0x640000, 4096));
         }
         assert!(can_update(env, "3.0.0", "v3.1.0", 0x640000, 4096));

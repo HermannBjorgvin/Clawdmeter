@@ -46,7 +46,7 @@ alone cannot add a second slot.
   the user can approve by touch or a double button press. A board without
   either needs a USB path.
 - **First installation.** Use USB for blank boards and new presets. The
-  Bluetooth bridge covers eligible official v2.9.0 and v2.9.1 builds.
+  Bluetooth bridge covers eligible official v2.9.0, v2.9.1 and v2.9.2 builds.
   Unknown builds need USB. A new board has no legacy fingerprint. Keep
   the historical entries in `firmware/src/legacy_boards.def` and the
   legacy catalog unchanged.

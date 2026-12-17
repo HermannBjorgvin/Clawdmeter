@@ -79,17 +79,29 @@ and a 4 KiB board preset. Bluetooth sends only the application.
 The desktop accepts firmware in its own SemVer major. The board can still
 cross from an official 2.9.x installation to v3 through desktop v3. See
 [Bluetooth updates](protocol.md#firmware-updates) for the startup checks.
-Regenerate `firmware/src/legacy_boards.def` with
-`python3 tools/packaging/legacy_boards.py <v2.9.0-dir> <v2.9.1-dir>` using
-the downloaded release assets, including the manifests and checksum files.
 
-Pre-2.9 desktops read only `manifest.json` on the latest release. The
-publish job carries that file and its verified firmware images forward
-from the pinned tag. It keeps their original filenames and version.
-The v2.9 app checks the release tag first and offers the desktop upgrade.
-Set `LEGACY_FIRMWARE_TAG` to `""` to stop including the legacy set.
-The job always builds current Web Tools files before staging the legacy
-images and computes the release checksums afterwards.
+### Legacy firmware during the v3 rollout
+
+The [dedicated firmware source](https://github.com/HermannBjorgvin/Clawdmeter/tree/c95e1093d09cf3b142b9533fa3bacd016a2e20b4)
+builds v2.9.2 once. Its 15-second reminder reaches users through stable
+v3 releases only. There is no v2.9.2 desktop or separate public tag.
+Pre-2.9 desktops read `manifest.json` from the latest release. A v2.8.0
+desktop also derives its app download from that version, so point those
+users to [Releases](https://github.com/HermannBjorgvin/Clawdmeter/releases/latest)
+for the v3 installer. The v2.9 desktop sees the v3 tag first and offers
+the desktop upgrade.
+
+For v3.0.0, `tools/ci/package_firmware.py` downloads the pinned Actions
+bundle. Each later stable release copies its legacy files from v3.0.0.
+The pinned catalog digest covers every original filename and image hash.
+The release job stages them after building the shared Web Tools files and
+before computing final checksums. Clear `LEGACY_FIRMWARE_TAG` to end legacy
+distribution. Keep the on-device fingerprints for future upgrades.
+
+Regenerate the first-boot lookup from the exact distributed files with
+`python3 tools/packaging/legacy_boards.py <v2.9.0-dir> <v2.9.1-dir> <v2.9.2-dir>`.
+Each directory needs the original `manifest.json`, images and `SHA256SUMS`.
+Use the frozen bundle or the v3.0.0 release for the last directory.
 
 See the [porting guide](porting/adding-a-board.md) for the full checklist.
 A new board needs a display-name entry in `tools/ci/make_manifest.py` as

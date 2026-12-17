@@ -538,7 +538,7 @@ runs or shows (bar the Accounts page's trial note).
   no button, only a line pointing to USB (an older release may predate
   Bluetooth updates).
   Bluetooth requires the exact preset slot size and an eligible v2.9.0,
-  v2.9.1 or shared v3 source. Both the window and tray check the target,
+  v2.9.1, v2.9.2 or shared v3 source. Both the window and tray check the target,
   and reconnection must report the expected board and firmware version.
   Only the unchanged application is downloaded for `Via::Bluetooth`.
   Install writes the app image to

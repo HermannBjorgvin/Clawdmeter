@@ -63,7 +63,9 @@ in DONE still needs [boot confirmation](../../../docs/protocol.md#firmware-updat
 The desktop verifies the peripheral, preset and version, sends ACCEPT
 and waits for ACCEPTED. A reset before acceptance or a three-minute
 timeout triggers rollback. Verify the running version before retrying.
-For a 2.9.x migration use an eligible official 2.9.0 or 2.9.1 source.
+For a 2.9.x migration use eligible official 2.9.0, 2.9.1 or 2.9.2 firmware.
+Only 2.9.2 shows the desktop upgrade reminder on boot. Check the 15-second
+timeout, early dismissal and that a real update takes precedence.
 Unknown builds require USB.
 
 ## Serial commands

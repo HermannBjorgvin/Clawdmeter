@@ -5,6 +5,7 @@ Run each USB preset and each legacy OTA from either slot. Hardware, flash
 and NVS are simulated. No PlatformIO toolchain or attached board needed.
 """
 
+from collections import Counter
 import hashlib
 import os
 from pathlib import Path
@@ -16,6 +17,7 @@ HERE = Path(__file__).resolve().parent
 SRC = HERE.parents[1] / "src"
 PRESETS = re.findall(r"^PRESET\((\w+), (\w+), (\d+)\)$",
                      (SRC / "board_presets.def").read_text(), re.M)
+LEGACY = re.findall(r'LEGACY\((\w+), "([0-9a-f]{64})"\)', (SRC / "legacy_boards.def").read_text())
 
 
 def check(chip: str, out: Path) -> None:
@@ -40,7 +42,6 @@ def check(chip: str, out: Path) -> None:
                     SRC / "profile_store.cpp", HERE / "smoke.cpp",
                     *objects, "-o", app], check=True)
 
-    legacy = re.findall(r'LEGACY\((\w+), "([0-9a-f]{64})"\)', (SRC / "legacy_boards.def").read_text())
     names = set()
     for board, size in boards:
         header = f"CM-PROFILE-1\n{board}\n".encode().ljust(64, b"\0")
@@ -50,7 +51,7 @@ def check(chip: str, out: Path) -> None:
                                   stdout=subprocess.PIPE).stdout
 
         result = boot()
-        for env, digest in legacy:
+        for env, digest in LEGACY:
             if board == env:
                 for slot in (0, 1):
                     assert boot(slot, bytes.fromhex(digest)) == result
@@ -61,6 +62,11 @@ def check(chip: str, out: Path) -> None:
 
 
 if __name__ == "__main__":
+    # Catch a missing release before a partial lookup table can pass the boot loop.
+    counts = Counter(env for env, _ in LEGACY)
+    assert len(counts) == 25 and set(counts.values()) == {3}
+    assert counts.keys() <= {board for _, board, _ in PRESETS}
+    assert len({digest for _, digest in LEGACY}) == len(LEGACY)
     with tempfile.TemporaryDirectory() as folder:
         for family in ("esp32", "esp32s3", "esp32c6"):
             check(family, Path(folder))

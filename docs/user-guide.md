@@ -188,9 +188,14 @@ on the computer's Bluetooth. Pairing and settings are kept.
 - Keep the board on and near the computer. If the transfer stops partway
   (the link drops, you choose **Cancel**, or the board loses power), the
   board keeps the firmware it had.
-- For the move from firmware 2.9.0 or 2.9.1 to v3, update the desktop
-  app first. Official releases on compatible boards can upgrade over
-  Bluetooth. If the board runs a custom build, use USB.
+- Moving from 2.9.0, 2.9.1 or 2.9.2 firmware to v3? Install the
+  [latest desktop app](https://github.com/HermannBjorgvin/Clawdmeter/releases/latest)
+  first. Older apps may offer a desktop download for 2.9.2, which only
+  exists as firmware. You can go straight to v3 over Bluetooth on a
+  compatible board with official firmware. Use USB for a custom build.
+- Firmware 2.9.2 shows a reminder at startup for 15 seconds. Tap the
+  screen or press a supported input button to dismiss it early. It goes away
+  permanently when you install v3 firmware.
 - Leave the app running until it confirms the board and version after
   restart. If the board resets first or gets no confirmation within
   three minutes, it returns to the previous firmware. If Bluetooth
