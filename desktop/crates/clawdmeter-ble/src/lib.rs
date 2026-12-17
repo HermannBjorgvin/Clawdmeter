@@ -31,9 +31,8 @@
 //!   itself connected (a half-open "zombie" link) make
 //!   [`DeviceLink::is_connected`] report false, so the caller reconnects.
 //!
-//! The manager and adapter come from one [`Bluetooth`] handle per runtime,
-//! never fresh ones per attempt (on Linux each manager leaks a D-Bus
-//! connection, on macOS each adapter listing a CoreBluetooth thread).
+//! The reconnect loop and wakeup watcher share a manager and adapter
+//! through one [`Bluetooth`] handle per runtime.
 //!
 //! Reconnect timing is [`Reconnect`] (backoff capped at
 //! [`reconnect::BACKOFF_CAP`]), cut short by [`spawn_watcher`]'s wakeups when
