@@ -607,6 +607,45 @@ static void fit_resets(Layout& L) {
     L.resets_rows = 1;
 }
 
+// ─── The Fable label ─────────────────────────────────────────────────────────
+
+FableDot layout_fable_dot(const lv_font_t* f) {
+    const int16_t cap = cap_h(f);
+    const int16_t d = (int16_t)((cap * 3 + 2) / 5);
+    return { d, (int16_t)layout_text_width(f, " "), (int16_t)(cap / 2) };
+}
+
+int16_t layout_fable_label_w(const lv_font_t* f) {
+    // The widest digit, and the widest that can lead a three-digit number.
+    int digit = 0, lead = 1;
+    int32_t digit_w = 0, lead_w = 0;
+    for (int n = 0; n <= 9; n++) {
+        const char c[2] = { (char)('0' + n), 0 };
+        const int32_t w = layout_text_width(f, c);
+        if (w > digit_w) { digit = n; digit_w = w; }
+        if (n > 0 && w > lead_w) { lead = n; lead_w = w; }
+    }
+    char text[16];
+    snprintf(text, sizeof(text), FABLE_LABEL, lead * 100 + digit * 11);
+    const FableDot dot = layout_fable_dot(f);
+    return (int16_t)(dot.d + dot.gap + layout_text_width(f, text));
+}
+
+// The reset line's own font, else the smaller pace font: a number that
+// drops a size still says more than none.
+const lv_font_t* layout_fable_font(const Layout& L, int room) {
+    const lv_font_t* const fonts[] = { L.reset_font, L.pace_font };
+    for (const lv_font_t* f : fonts)
+        if (layout_fable_label_w(f) <= room) return f;
+    return nullptr;
+}
+
+// Two of the reset font's spaces: a word gap and then some, so the label
+// reads as its own item.
+static void fit_fable(Layout& L) {
+    L.fable_gap = (int16_t)(2 * layout_text_width(L.reset_font, " "));
+}
+
 Layout layout_compute(const LayoutShape& shape) {
     Layout L = {};
     L.w = shape.w;
@@ -636,6 +675,7 @@ Layout layout_compute(const LayoutShape& shape) {
     fit_pairing(L, *d);
     fit_period(L);
     fit_resets(L);
+    fit_fable(L);
     return L;
 }
 

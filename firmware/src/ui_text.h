@@ -32,6 +32,10 @@ static const char* const RESETS_EMPTY[]    = { "No resets available", "None avai
 static const char* const RESETS_UNDATED[]  = { "Expiry dates unknown", "Dates unknown", "---" };
 #define PERIOD_TEXT_WIDEST "Under pace - Resets May 30"
 #define PERIOD_TEXT_SHORT_WIDEST "Resets May 30"   // where no size fits the pace word too
+// Fable's number at the right end of the weekly reset line, after a dot in
+// the strip's colour (layout.cpp layout_fable_font). `wf` runs 0-999, so the
+// layout sizes it for three digits.
+#define FABLE_LABEL "%d%%"
 
 // Status-line words every panel must fit (the whimsical verbs are skipped
 // when they don't): "<spinner> <word>…".

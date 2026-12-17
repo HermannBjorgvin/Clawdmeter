@@ -39,6 +39,10 @@ typedef int (*ResetTimeWidth)(const char* s, void* ctx);
 // countdown always fits.
 bool reset_time_fits(ResetTimeMode mode, int clock_fmt, bool day, ResetTimeWidth width, void* ctx, int max_w);
 
+// The width of the widest line `mode` draws in one form, measured the same
+// way, the countdown's included ("Resets in 2Fh N#m" with the widest digits):
+// what a label beside the line has to clear (ui.cpp, the Fable label).
+int reset_time_widest(ResetTimeMode mode, int clock_fmt, bool day, ResetTimeWidth width, void* ctx);
 // The mode a line of that form is drawn in: `mode` if it fits, else the clock
 // alone (Both's time without its countdown), else the countdown.
 ResetTimeMode reset_time_shown(ResetTimeMode mode, int clock_fmt, bool day, ResetTimeWidth width, void* ctx,

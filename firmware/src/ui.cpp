@@ -400,14 +400,19 @@ static long reset_epoch = 0;
 
 static int reset_font_width(const char* s, void*) { return layout_text_width(L.reset_font, s); }
 
+// The narrower card's inside width, which the reset lines are fitted to.
+static int reset_inner(void) {
+    const int w0 = L.card[0].w, w1 = L.card[1].w;
+    return (w1 > 0 && w1 < w0 ? w1 : w0) - 2 * L.pad_x;
+}
+
 // The mode a reset line is drawn in: the chosen one if its widest line of
 // that form (under a day, or a day or more out) fits the narrower card, else
 // Both's time alone, else the countdown. Both cards get the same answer for
 // the same form.
 static ResetTimeMode shown_reset_time(bool day, int fmt) {
     if (reset_time_mode == RESET_TIME_COUNTDOWN || reset_epoch <= 0) return RESET_TIME_COUNTDOWN;
-    const int w0 = L.card[0].w, w1 = L.card[1].w;
-    const int inner = (w1 > 0 && w1 < w0 ? w1 : w0) - 2 * L.pad_x;
+    const int inner = reset_inner();
     // Measuring every digit takes a few hundred glyph lookups: keep each
     // form's answer until the mode, the clock format or the room changes.
     static int fit_key = -1;
@@ -440,6 +445,93 @@ static void draw_weekly_reset(const UsageData* d) {
     format_reset_time(d->weekly_reset_mins, d->weekly_shift, d->clock_fmt, buf, sizeof(buf), "---");
     lv_obj_set_style_text_font(lbl_weekly_reset, L.reset_font, 0);
     lv_label_set_text(lbl_weekly_reset, buf);
+}
+
+// ---- Fable label (`wf`). At the right end of the reset line under the
+// Fable strip: a dot in the strip's colour (`fc`), which says whose number it
+// is, and Fable's %, "40%". When it shows is fable_label_shown() (fable.h):
+// from 1 %, never on a Codex screen, a spend-capped account or a 1-bit
+// panel. It takes the reset line's font where it fits beside the widest line
+// the reset line can draw in its form (a day or more out, or less) and mode,
+// else the pace font (layout_fable_font), so it holds as the digits change;
+// where neither fits there's no label, and the strip alone shows Fable.
+struct FableLabelObjs { lv_obj_t* dot; lv_obj_t* text; };
+static FableLabelObjs fable_label_session = {};
+static FableLabelObjs fable_label_weekly  = {};
+
+static FableLabelObjs make_fable_label(lv_obj_t* panel) {
+    FableLabelObjs f;
+    f.dot = make_plain(panel, 0);
+    lv_obj_set_style_bg_opa(f.dot, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(f.dot, LV_RADIUS_CIRCLE, 0);
+    lv_obj_add_flag(f.dot, LV_OBJ_FLAG_HIDDEN);
+    f.text = lv_label_create(panel);
+    lv_label_set_text(f.text, "");
+    themed_text(f.text, TH_DIM);
+    lv_obj_add_flag(f.text, LV_OBJ_FLAG_HIDDEN);
+    return f;
+}
+
+static void hide_fable_label(const FableLabelObjs& f) {
+    if (!f.text) return;
+    lv_obj_add_flag(f.dot, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(f.text, LV_OBJ_FLAG_HIDDEN);
+}
+
+// The label's font beside a reset line of that form. Measuring the widest
+// lines takes a few hundred glyph lookups, so each form's answer is kept
+// until the room, the line's font, the clock format or its mode changes.
+static const lv_font_t* fable_label_font(bool day, int fmt) {
+    struct Key { int inner, fmt, mode; const lv_font_t* font; };
+    static Key key[2] = { { -1, 0, 0, nullptr }, { -1, 0, 0, nullptr } };
+    static const lv_font_t* font[2];
+    const ResetTimeMode mode = shown_reset_time(day, fmt);
+    const Key k = { reset_inner(), fmt, mode, L.reset_font };
+    Key& c = key[day];
+    if (k.inner != c.inner || k.fmt != c.fmt || k.mode != c.mode || k.font != c.font) {
+        const int room = k.inner - reset_time_widest(mode, fmt, day, reset_font_width, nullptr) - L.fable_gap;
+        font[day] = layout_fable_font(L, room);
+        c = k;
+    }
+    return font[day];
+}
+
+// Right-aligned in the card, its baseline on the reset line's.
+static void place_fable_label(const FableLabelObjs& f, int card, int pct, int reset_mins, int fmt) {
+    if (!f.text) return;
+    const lv_font_t* font = fable_label_font(reset_mins >= 1440, fmt);
+    if (!font) {
+        hide_fable_label(f);
+        return;
+    }
+    char buf[16];
+    snprintf(buf, sizeof(buf), FABLE_LABEL, pct);
+    lv_obj_set_style_text_font(f.text, font, 0);
+    lv_label_set_text(f.text, buf);
+    const int baseline = L.reset_y + L.reset_font->line_height - L.reset_font->base_line;
+    const int x = L.card[card].w - 2 * L.pad_x - (int)layout_text_width(font, buf);
+    lv_obj_set_pos(f.text, x, baseline - (font->line_height - font->base_line));
+    const FableDot dot = layout_fable_dot(font);
+    lv_obj_set_size(f.dot, dot.d, dot.d);
+    lv_obj_set_pos(f.dot, x - dot.gap - dot.d, baseline - dot.rise - dot.d / 2);
+    lv_obj_set_style_bg_color(f.dot, lv_color_hex(theme_fable_hex()), 0);   // `fc`
+    lv_obj_clear_flag(f.dot, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_clear_flag(f.text, LV_OBJ_FLAG_HIDDEN);
+}
+
+// Beside the card with the strip: the week's, or the first card for an
+// account with no 5-hour limit.
+static void draw_fable_label(const UsageData* d) {
+    if (!fable_label_shown(d->fable_pct, d->codex, d->enterprise, board_caps().mono_panel)) {
+        hide_fable_label(fable_label_session);
+        hide_fable_label(fable_label_weekly);
+    } else if (d->weekly_only) {
+        hide_fable_label(fable_label_weekly);
+        place_fable_label(fable_label_session, 0, d->fable_pct, d->session_reset_mins, d->clock_fmt);
+    } else {
+        hide_fable_label(fable_label_session);
+        place_fable_label(fable_label_weekly, 1, d->fable_pct, d->weekly_reset_mins, d->clock_fmt);
+    }
 }
 
 static lv_obj_t* make_panel(lv_obj_t* parent, int x, int y, int w, int h) {
@@ -761,6 +853,8 @@ static void init_usage_screen(lv_obj_t* scr) {
     // The Fable overlay first, so the pace line draws over it.
     fable_session = make_fable_overlay(bar_session);
     fable_weekly  = make_fable_overlay(bar_weekly);
+    fable_label_session = make_fable_label(panel_session);
+    fable_label_weekly  = make_fable_label(panel_weekly);
     tick_session = make_pace_tick(bar_session);
     tick_weekly  = make_pace_tick(bar_weekly);
 
@@ -1051,6 +1145,7 @@ void ui_set_reset_time(ResetTimeMode mode) {
     if (!have_last_data || last_data.enterprise) return;
     draw_session_reset(&last_data);
     if (!codex_resets_card(&last_data)) draw_weekly_reset(&last_data);
+    draw_fable_label(&last_data);
 }
 
 void ui_apply_theme(void) {
@@ -1058,6 +1153,7 @@ void ui_apply_theme(void) {
     apply_pair_text();   // its last line follows the hold state
     if (have_last_data) {
         apply_bar_colors(&last_data);
+        draw_fable_label(&last_data);   // the dot's colour (`fc`)
         if (codex_resets_card(&last_data)) draw_resets_card(&last_data);
         if (last_data.enterprise) apply_period_colors(&last_data);
     }
@@ -1158,6 +1254,7 @@ static void show_data(const UsageData* data, lv_anim_enable_t anim) {
     }
     if (!resets_card) hide_resets_card();
     apply_bar_colors(data);
+    draw_fable_label(data);
 }
 
 // Pick the usage-view sub-screen: pairing hint (BLE down), stale meters
@@ -1391,6 +1488,7 @@ void ui_relayout(void) {
     tick_session = tick_weekly = nullptr;
     resets_group = nullptr;
     fable_session = fable_weekly = FableOverlay{};
+    fable_label_session = fable_label_weekly = FableLabelObjs{};
     for (lv_obj_t*& l : pair_lines) l = nullptr;
     usage_group = pair_group = nullptr;
     view_state = -1;
