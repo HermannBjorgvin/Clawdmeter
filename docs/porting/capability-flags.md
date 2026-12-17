@@ -22,7 +22,7 @@ Keep runtime fields consistent with board flags. For example:
 
 | Macro                          | Conventional value when absent | Purpose |
 |--------------------------------|---------|---------------|
-| `BOARD_HAS_SECONDARY_BUTTON`   | 0       | A second physical button (HID Shift+Tab on the reference ports). `caps.button_count = 1 + this`. UI uses `caps.button_count >= 2` to decide whether to poll/handle the secondary button — there is no `#ifdef` in shared code. |
+| `BOARD_HAS_SECONDARY_BUTTON`   | 0       | A second physical button (HID Shift+Tab on the reference ports). Use `caps.button_count = 1 + this` when a primary button exists, or zero with neither button. UI uses `caps.button_count >= 2` to decide whether to poll/handle the secondary button — there is no `#ifdef` in shared code. |
 | `BOARD_ORIENT_TURNS`           | absent (0) | Bit n set: the display driver can show the picture n clockwise quarter turns from the board's upright (`BoardCaps.orient_turns`, see `orientation.h`). Advertise only turns the driver does natively (controller `setRotation`, an existing proven MADCTL mapping, or the CO5300 boards' CPU remap); the app offers exactly these, and the firmware ignores any `ro` outside them. `BoardCaps.width`/`height` stay the upright size; an odd turn swaps them live (`display_geometry.h`), so a portrait panel can show landscape without a separate image. 0: `display_hal_tick` is a no-op. |
 | `BOARD_ORIENT_AUTO`            | absent (`ORIENT_AUTO_NONE`) | What turns the picture on `ro` -1: `ORIENT_AUTO_IMU` (an accelerometer), `ORIENT_AUTO_BUTTON` (the AMOLED 1.32's BOOT, one quarter turn per press) or `ORIENT_AUTO_NONE` (fixed turns only, like the CYDs). The app names the choice after it. |
 | `BOARD_HAS_IMU`                | 0       | Whether the accelerometer is populated and initialized. Distinct from orientation support: the AMOLED-1.8 has the QMI8658 (so `BOARD_HAS_IMU=1`) but the kit's enclosure mounts the panel at a fixed orientation, so it advertises no turns. |
@@ -34,21 +34,30 @@ Keep runtime fields consistent with board flags. For example:
 Some `BoardCaps` fields have no `BOARD_HAS_*` macro because no per-board code
 is compiled differently for them; set them directly in `caps.cpp`.
 
-| Field          | Conventional value when absent | Purpose |
+| Field | Typical setting | Purpose |
 |----------------|---------|---------------|
 | `round_panel` | `false` | The glass is a circle inscribed in `width` × `height` (round AMOLEDs). The meters layout keeps everything inside the circle (`layout.cpp`). `SIM_CIRCLE=1` sets the simulator capability and draws the corners as a bezel. |
 | `minimal_ui` | `false` | Board-only minimal display: meters and a still corner Clawd, without performances, face, or lurk trips. Set `true` for e-ink or slow panels. `minimal_mode()` returns `board_caps().minimal_ui`; there is no NVS override, desktop setting, or serial toggle. Attention uses a held pointing frame and a non-scrolling message; a tap or the 2-minute device timeout dismisses it and notifies the app. `SIM_MINIMAL=1` sets the simulator capability. |
 | `has_pwr_button` | `false` | A PWR-role button reaches the firmware (AXP PKEY, IO-expander pin or GPIO): brightness, hold ~3 s and release to pair. `false` when there is none (LCD-4, whose KEY/PWR is a hardware reset): the pairing hint then says to pair from the computer, and a 5 s touch hold on it clears the bonds (`pair_hold.h`). The `unpair` serial command clears them on every board. |
-| `has_touch` | `true` | The board has a touchscreen. `false` (a screen without a touch controller): a BOOT press (the PWR-role key when it is the only button, `button_count = 0`) first dismisses an active alert (`director_button`) and only then does its normal job (push to talk), since there is no tap to do it. A board with neither touch nor buttons lets the alert time out after 2 minutes. `SIM_NO_TOUCH=1` sets the simulator capability. |
+| `has_touch` | `false` without touch | The board has a touchscreen. `false` (a screen without a touch controller): a BOOT press (the PWR-role key when it is the only button, `button_count = 0`) first dismisses an active alert (`director_button`) and only then does its normal job (push to talk), since there is no tap to do it. A board with neither touch nor buttons lets the alert time out after 2 minutes. `SIM_NO_TOUCH=1` sets the simulator capability. |
 | `rgb_panel` | `false` | An RGB parallel panel refreshed from a PSRAM frame buffer through SRAM bounce buffers (`Arduino_ESP32RGBPanel` with `bounce_buffer_size_px`: the LCD-4, LCD-2.1/2.8C, 4848S040, SenseCap D1L). An interrupt refills those buffers, and the prebuilt core leaves `CONFIG_LCD_RGB_ISR_IRAM_SAFE` off, so it can't run while flash is written. `true`: the board takes firmware over USB only, reporting an update slot of 0 in INFO (`ota.cpp`), until a Bluetooth update has been run on one and the picture held through it. |
 | `mono_panel` | `false` | A 1-bit panel (e-paper) whose driver prints each pixel by the rule in `hal/mono_panel.h`: BT.601 luminance 64 or more is ink, darker is paper. `true`: the board keeps the default palette and ignores the app's colours (`th`), since most themes would turn bar tracks, cards or the background into ink. The meters adapt to 1 bit (`ui.cpp`): each bar gets a 2 px ink outline, because its track prints as paper; each pill is paper text on a fixed ink grey (`THEME_MONO_PILL`); the pace marker is ink with a 1 px paper edge on each side, so it reads over the fill, the track and the fill's end alike; and stale meters keep full strength, since faded text prints broken, so the status line holds "Stale" / "No data" as the only cue. Set it together with `minimal_ui`: a 1-bit panel is slow, and only minimal mode keeps the status line still. `SIM_MONO=1` sets the simulator capability and shows what the panel prints. |
+| `pwr_button_is_boot` | `false` | The PWR-role button is labelled BOOT. |
+| `ble_power_save` | `false` | Enables the C6 e-paper preset's low-power radio settings. |
+| `legacy_gap_no_ppcp` | `false` | Only for existing 2.9.x presets whose Bluetooth service handles change. Leave false for new ports. |
 | `loop_ms` | `0` | The main loop's delay in ms (`board_loop_ms()`); 0 keeps the 5 ms default. A longer delay leaves idle time for automatic light sleep (the C6 ePaper-1.54 uses 50). The trade-offs: a second BLE write can replace the first before the loop parses it, and a button press shorter than one loop pass can fall between reads. |
 
-## Build-flag macros
+## Memory and updates
 
-The shared ESP32 and S3 builds support PSRAM. Check available memory
-at runtime before allocating buffers. Custom boards and the 4 MiB CYDs
-can run on internal memory alone. C6 has no PSRAM and disables snapshots.
+`BOARD_HAS_PSRAM` describes the build's support for external memory.
+The registry requires PSRAM for ESP32 and S3 presets above 4 MiB.
+`main.cpp` uses the available heap to size buffers. Custom boards and
+the 4 MiB CYDs can run on internal memory alone. C6 has no PSRAM.
+
+Flash capacity and installed partition layout are separate from RAM.
+See [flash and Bluetooth updates](adding-a-board.md#flash-and-bluetooth-updates).
+The board's reported `ota` takes both the spare slot and `rgb_panel`
+into account.
 
 ## Adding capabilities
 

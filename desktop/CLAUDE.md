@@ -86,6 +86,11 @@ is faked behind `FlashHardware`.
 - `clawdmeter-flash` reads `manifest-v3.json` (schema 2) and builds the preset
   list from firmware's `board_presets.def` and `legacy_boards.def`.
   The stable board ID selects a family application and USB preset.
+  A blank board is matched by chip and available flash. Exact sizes rank
+  first, and DIY stays in explicit custom setup. Respect the
+  [preset layout](../docs/porting/adding-a-board.md#flash-and-bluetooth-updates)
+  and the live BLE INFO slot. Extra physical flash cannot turn a
+  single-slot layout into an OTA-capable device.
   `delivery::Firmware` checks asset sizes, SHA-256, chip, application marker
   and embedded digest. For USB it also checks the partition table and preset
   record. espflash writes the boot prefix around NVS, the application at

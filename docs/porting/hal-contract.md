@@ -4,6 +4,19 @@ Each board implements the interfaces in `firmware/src/hal/`. Shared code
 uses these interfaces for hardware access. Initialization order, bounded
 I2C work, and edge-triggered input are part of the contract.
 
+## Preset dispatch
+
+`firmware/src/board_registry.cpp` binds the functions in `HAL_METHODS`
+for each preset in the family. Include the public headers outside
+`namespace CLAWD_BOARD` and implement the functions inside it. Use
+ordinary C++ linkage for the preset's `board_init()`. Only the shared
+dispatcher exports the entry point called by `main.cpp`.
+
+Keep constructors that touch pins, start buses or allocate buffers out
+of global scope. Initialize only after preset selection. A missing required
+hook breaks the entire family build. For an absent peripheral implement
+a safe stub and declare the capability accurately.
+
 ## `board_caps.h`
 
 Runtime description of the board. Provided by your `caps.cpp` as a
@@ -91,16 +104,19 @@ nothing) is decided in its own `sound.cpp`, and shared code only calls the HAL.
 
 ## `board_info_hal.h` (optional)
 
-Weak defaults live in `firmware/src/board_info_default.cpp`; implement a
-function in your board folder only when it has something to report.
+The registry supplies defaults for optional hooks. Provide an override
+inside the preset namespace when the hardware needs it.
 
 | Function         | Responsibility |
 |------------------|----------------|
+| `board_serial_command` | Handle preset-specific commands and return true when consumed. The default returns false. DIY uses this for wiring setup. |
 | `board_hal_rev`  | Short, stable hardware-revision token for the `info` serial command (`{"env","ver","rev","link"}`), which the desktop flasher uses to identify a board before re-flashing. Default `""`. Valid after `board_init()`; return a static string. AMOLED-1.8 returns `sh8601_ft3168` or `co5300_cst816` from its boot-time probe. |
 
 ## Serial console commands
 
-`check_serial_cmd()` in `main.cpp` (115200 baud, newline-terminated):
+Use `device_console()` from `hal/console.h` for diagnostics. The 4848S040
+uses UART0 because its panel uses the S3 USB pins. See `check_serial_cmd()`
+in `main.cpp` for commands at 115200 baud, newline-terminated.
 
 | Command                   | Reply |
 |---------------------------|-------|

@@ -2,7 +2,7 @@
 
 Hardware notes for this board. Shared firmware rules are in `firmware/CLAUDE.md`.
 
-M5Stack Core2: classic ESP32 (D0WDQ6-V3), 16 MB flash, 8 MB PSRAM, the same ILI9342C 320×240 panel as the FIRE (`m5stack_fire`, the reference port) on different pins. Build env: `m5stack_core2`. USB is a UART bridge (CP2104 on v1.0, CH9102 on v1.1), so Serial is UART0 and the env must **not** set `ARDUINO_USB_CDC_ON_BOOT`.
+M5Stack Core2: classic ESP32 (D0WDQ6-V3), 16 MB flash, 8 MB PSRAM, the same ILI9342C 320×240 panel as the FIRE (`m5stack_fire`, the reference port) on different pins. Preset `m5stack_core2`. USB is a UART bridge (CP2104 on v1.0, CH9102 on v1.1), so Serial is UART0 and `shared_esp32` leaves `ARDUINO_USB_CDC_ON_BOOT` off.
 
 - **Two revisions, one image.** The power chip at I2C 0x34 is an AXP192 (v1.0) or an AXP2101 (v1.1); `pmu.cpp` reads register 0x03 (0x4A = AXP2101) and drives either with raw register writes, following M5Unified / M5GFX. `info` reports `rev` as `v1.1_axp2101` or `v1.0_axp192`. Only the v1.1 has been tested on hardware.
 - **The panel hangs off the power chip.** Panel power, reset and backlight are power-chip outputs, so `board_init()` must run `pmu_init()` before `display_hal_init()`: v1.1 ALDO2 is the panel reset (pulsed low), ALDO4 panel/microSD power, BLDO1 the backlight (brightness = its voltage, 2.5–3.3 V); v1.0 GPIO4 is the reset, LDO2 the panel logic, DCDC3 the backlight. The 5 V bus is on at boot: v1.1 BLDO2, v1.0 GPIO0-as-LDO plus EXTEN (as M5Unified's `setExtOutput(true)`; untested on v1.0). Arduino_GFX gets no RST pin. The microSD shares the SPI bus: its CS (GPIO 4) is held high.

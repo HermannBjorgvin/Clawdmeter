@@ -1,11 +1,12 @@
 # Custom ESP32 displays
 
-The three DIY presets use the same HAL, internal SRAM and a single
-3 MB application slot in 4 MB of flash. Bluetooth carries usage data.
+The three DIY presets share this HAL and can run without PSRAM.
+Each uses the 4 MiB layout with one 3 MiB app slot, even if the
+module has more flash. Bluetooth carries usage data.
 Setup and firmware updates require USB. BOOT is the PWR key for brightness
 and hold-to-pair. There is no touch, battery monitor, motion sensor or audio.
 
-| Environment | Setup port | BOOT |
+| Preset ID | Setup port | BOOT |
 | --- | --- | --- |
 | `diy_esp32` | UART0 via USB bridge | GPIO 0 |
 | `diy_esp32s3` | Native USB Serial/JTAG | GPIO 0 |
@@ -13,8 +14,10 @@ and hold-to-pair. There is no touch, battery monitor, motion sensor or audio.
 
 `catalog.def` supplies controller pin lists, defaults, stable panel IDs,
 address windows and supported turns to both `profile.h` and the Rust
-flasher. Append panel IDs and keep each macro on one line. The controller
-comes from the build target. Only the panel and wiring travel over USB.
+flasher. Append panel IDs and keep each macro on one line. USB installs a chip-specific shared
+app and a `diy_*` preset sector. The separate `profile` command stores
+the chosen panel and wiring in NVS. Keep that distinction when debugging
+setup or reinstalling on another computer.
 
 - SPI TFTs use 40 MHz write-only SPI. RST and active-high PWM backlight
   are optional. The 135×240 ST7789 supports only 0° and 180° since the

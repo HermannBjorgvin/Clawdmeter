@@ -1,24 +1,43 @@
 ---
 name: porting-a-board
-description: Adds a new display board (ESP32 dev kit) to Clawdmeter end to end - firmware board folder from the template, PlatformIO env, BoardCaps, the board's CLAUDE.md, desktop SVG art, boards.rs / ui/mod.rs / README / release-manifest entries, and the PR requirements (buy link, photo, hardware testing). Use when asked to port, add or support a new board, panel or dev kit, or to finish or review a board-port PR.
+description: Add or review an integrated ESP32 board preset or a standalone SPI/QSPI screen profile in Clawdmeter. Covers the shared firmware registry, flash and Bluetooth update limits, drivers, desktop support, packaging and port checks.
 ---
 
 # Porting a board
 
-The guide is [docs/porting/adding-a-board.md](../../../docs/porting/adding-a-board.md):
-read it first. It has the reference-board table, the implementation steps and a
-symptom → check table for black screens, edge strips, touch offsets and
-brownouts. The HAL each board implements is in
-[docs/porting/hal-contract.md](../../../docs/porting/hal-contract.md); optional
-hardware is declared per [docs/porting/capability-flags.md](../../../docs/porting/capability-flags.md).
+Start with [Add a board](../../../docs/porting/adding-a-board.md). Check the
+schematic, exact chip, flash, PSRAM, screen bus and USB route. Search
+`gh pr list --state all --search "<board name>"` before duplicating a port.
 
-Before writing code, search for an existing PR for the board
-(`gh pr list --state all --search "<board name>"`). Testing someone's port
-helps more than a duplicate.
+## Pick the right path
 
-## Checklist
+- **Integrated board** — use the stock checklist below. An existing board
+  revision with a safe hardware probe may fit its current preset.
+- **Standalone display** — try the controller and screen in Flash first.
+  For a new panel follow [custom displays](../../../docs/porting/adding-a-board.md#custom-displays).
+  Append its wire ID in `firmware/src/boards/diy_esp32/catalog.def` and keep
+  existing IDs stable. Verify pin constraints, driver, offsets, turns,
+  saved wiring and reinstall. Test all affected controllers. Skip the stock
+  catalog, board art and new build target for a wiring combination.
+- **Detection failure** — check serial `info`, the USB adapter and the
+  existing catalog first. A blank device reports no preset.
 
-Copy this and tick it off. Every item is part of the port, not follow-up work.
+## Flash budget and update path
+
+Each chip family has one application. Use `shared_esp32`, `shared_esp32s3`
+or `shared_esp32c6` with PlatformIO. Use the stable preset ID as `env`
+in the registry, USB packaging and desktop. Review the
+[layout table](../../../docs/porting/adding-a-board.md#flash-and-bluetooth-updates)
+before choosing the preset size.
+
+Every family must fit its smallest **3 MiB app slot**. Compare the raw
+application size and RAM use before and after the change. Document any
+need for another binary and discuss the tradeoff before splitting a family.
+A 4 MiB layout has a single slot. DIY and RGB parallel panels also update
+over USB only. Check BLE INFO for the actual spare slot and protocol.
+New presets start over USB and have no 2.9.x migration entry.
+
+## Stock board checklist
 
 ```
 Port progress:
@@ -27,23 +46,27 @@ Port progress:
 - [ ] PRESET(chip, <env>, flash_mb) in firmware/src/board_presets.def
 - [ ] firmware/src/boards/<env>/CLAUDE.md with pins and hardware gotchas
 - [ ] Row for the board in the root CLAUDE.md "Boards" table
-- [ ] caps.cpp: round_panel = true if the glass is round; no layout code anywhere
-- [ ] caps.cpp: rgb_panel = true for an RGB parallel panel (Bluetooth updates stay off until tested on it)
-- [ ] Panel size in PANELS (firmware/test/test_layout) if it's a new shape
-- [ ] pio run -d firmware -e shared_<chip> builds; pio test -d firmware -e native passes
+- [ ] Set round_panel for round glass and keep layout rules in layout.cpp
+- [ ] Set rgb_panel on RGB parallel panels and verify BLE INFO reports ota = 0
+- [ ] Panel shape in firmware/test/test_layout and matching tools/simgrid/profiles.py cell
+- [ ] Registry boot tests pass for the family and existing presets
+- [ ] Family build and native tests pass. Record application size and remaining slot space.
 - [ ] desktop/crates/clawdmeter-app/assets/boards/<env>.svg (original art)
-- [ ] boards.rs entry + SVG registered in ui/mod.rs; cargo test -p clawdmeter-app boards passes
+- [ ] boards.rs matches chip, dimensions, controls and orientation. Register SVG in ui/mod.rs
 - [ ] README "Experimental" row
-- [ ] DISPLAY_NAMES entry in tools/ci/make_manifest.py; python3 -m unittest discover -s tools/ci/tests passes
+- [ ] DISPLAY_NAMES in tools/ci/make_manifest.py and expected counts in tools/ci/tests/test_ci_scripts.py
 - [ ] UI checked at the panel's native size (verifying-firmware-ui skill)
 - [ ] PR body: buy link, photo or "no photo", exact hardware tested
 ```
 
 ## Firmware
 
-- Add a preset to the chip section and keep the HAL inside `namespace CLAWD_BOARD`.
-  All the boards on that chip share one application. Verify dispatch with
-  `python3 firmware/test/registry/run.py`.
+- Copy the template into `firmware/src/boards/<env>/`. Keep the
+  [HAL](../../../docs/porting/hal-contract.md) inside `namespace CLAWD_BOARD`
+  with includes outside it. Initialize hardware only after preset selection.
+  Every board in the family runs any global constructors.
+- Set [capabilities](../../../docs/porting/capability-flags.md) explicitly.
+  Disable absent controls and remove unused GPIO initialization.
 - Shared code never gets `#ifdef BOARD_*`. If the board needs different
   behaviour, add a `BoardCaps` field or extend the HAL.
 - The meters layout comes from `BoardCaps` width, height and `round_panel`
@@ -74,8 +97,9 @@ Port progress:
   display name and buy link. A board moves to Stable once someone reports it
   working in the "Board support reports" discussion (env name, firmware
   version, a photo).
-- `tools/ci/make_manifest.py` `DISPLAY_NAMES`: without it the release ships the
-  board under its env name and prints a warning.
+- Keep `tools/ci/make_manifest.py`'s `DISPLAY_NAMES` in sync with the registry.
+  A missing or extra ID fails catalog generation. Keep the legacy catalog
+  and the three-family count unchanged.
 - Buy links: Waveshare links carry `?aff_id=149786` (`&aff_id=149786` when the
   URL already has a query); other vendors use a plain product link to the
   maker's own store, or a marketplace listing (Amazon, AliExpress) when the
@@ -83,11 +107,11 @@ Port progress:
 
 ## Verifying
 
-Simulator captures at the panel size are a first pass, not hardware testing
-(`verifying-firmware-ui` skill). On hardware, check touch coordinates, every
-button, battery state, Bluetooth pairing, brightness, and audio/rotation if
-the board has them (`flashing-and-probing-boards` skill). Only flash when the
-board is attached and the user has asked for it.
+Run the [port checks](../../../docs/porting/adding-a-board.md#verify-a-port)
+and inspect simulated screens with `verifying-firmware-ui`. The host tests
+simulate hardware. With an attached board and approval to flash, use
+`flashing-and-probing-boards` to check startup, controls, pairing and the
+supported update path. Record untested hardware explicitly.
 
 ## Pull request
 

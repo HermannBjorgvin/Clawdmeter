@@ -2,7 +2,7 @@
 
 Hardware notes for this board. Shared firmware rules are in `firmware/CLAUDE.md`.
 
-original Waveshare ESP32-S3-Touch-AMOLED-2.16 (CO5300, 480×480 square, CST9220 touch, IMU rotation). Build env: `waveshare_amoled_216`.
+original Waveshare ESP32-S3-Touch-AMOLED-2.16 (CO5300, 480×480 square, CST9220 touch, IMU rotation). Preset `waveshare_amoled_216`.
 
 ## Hardware (critical pins)
 

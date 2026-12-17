@@ -26,6 +26,22 @@ leaving NVS settings and Bluetooth bonds intact. Direct PlatformIO upload
 cannot select the board or install its layout. For normal installations,
 use Flash in the desktop app.
 
+For a complete test package, download and extract the **shared-catalog**
+artifact from a successful Firmware run. The first command below validates
+the assets offline. The second opens Flash with this catalog. Run both
+from `desktop/` and set `dist` to the extracted directory.
+
+```bash
+dist=/absolute/path/to/shared-catalog
+cargo run --locked -p clawdmeter-flash --example flash_local -- "$dist" --verify
+cargo run --locked -p clawdmeter-app --bin clawdmeter -- --window flash --manifest "$dist/manifest-v3.json"
+```
+
+For Bluetooth testing use a tray built from the same source. Quit the
+installed tray first, then run `cargo run --locked -p clawdmeter-app --bin clawdmeter`
+in another terminal in `desktop/`. Keep it running through reboot and
+confirmation. See [update eligibility](porting/adding-a-board.md#flash-and-bluetooth-updates).
+
 If a build fails on a framework header that exists, such as
 `SD.cpp: fatal error: ff.h`, an env with `lib_ignore` has left the shared
 framework package edited (a metadata scan, which the VS Code extension runs
@@ -54,7 +70,7 @@ Desktop reference images are in
 [desktop/docs/screenshots](../desktop/docs/screenshots/).
 
 The [release workflow](../.github/workflows/release.yml) accepts tags in the
-form `vMAJOR.MINOR.PATCH`, with an optional prerelease suffix. It packages
+form `vMAJOR.MINOR.PATCH` from major 3, with an optional prerelease suffix. It packages
 one application per chip, USB assets, desktop archives, checksums and
 ESP Web Tools manifests. The v3 desktop uses `manifest-v3.json`. Each row
 names a shared application, a USB boot prefix for the chip and flash size,
@@ -77,7 +93,8 @@ images and computes the release checksums afterwards.
 
 See the [porting guide](porting/adding-a-board.md) for the full checklist.
 A new board needs a display-name entry in `tools/ci/make_manifest.py` as
-well as its firmware environment and desktop board assets. Firmware CI
-builds the boards, runs native tests, and captures the simulator. Desktop
+well as its registry entry and desktop board assets. Firmware CI builds
+three applications, verifies the catalog, exercises the host registry,
+runs native tests and captures the simulator. Desktop
 CI runs formatting, linting, and workspace tests on Linux, plus core tests
 on macOS and Windows.

@@ -2,7 +2,7 @@
 
 Hardware notes for this board. Shared firmware rules are in `firmware/CLAUDE.md`.
 
-LilyGO T4-S3 (RM690B0 450×600 portrait AMOLED over QSPI, CST226SE touch @ 0x5A, SY6970 charger, ESP32-S3R8: 16 MB flash + 8 MB octal PSRAM). Build env: `lilygo_t4s3`.
+LilyGO T4-S3 (RM690B0 450×600 portrait AMOLED over QSPI, CST226SE touch @ 0x5A, SY6970 charger, ESP32-S3R8: 16 MB flash + 8 MB octal PSRAM). Preset `lilygo_t4s3`.
 
 - The RM690B0 addresses a 482-wide RAM and only the middle 450 columns are glass: every draw needs `LCD_COL_OFFSET` (16).
 - `PMICEN` (GPIO 9) gates the panel/PMU rails and is driven HIGH in `board_init()`. GPIO 18 is the panel TE line: don't reuse it.

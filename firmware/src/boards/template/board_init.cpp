@@ -4,7 +4,7 @@
 
 namespace CLAWD_BOARD {
 
-// Called once at the very start of setup(), before any HAL device init.
+// Called once after validating the preset and before initializing HAL devices.
 // At minimum bring up the shared I2C bus. If your board has an IO expander
 // gating the LCD or touch reset lines, initialize and release it here too
 // (otherwise display_hal_init() will fail to probe the panel).

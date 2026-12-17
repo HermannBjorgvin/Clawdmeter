@@ -33,7 +33,7 @@ pub const ENV_MAX: usize = 40;
 /// What the board's INFO characteristic says about itself.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct DeviceInfo {
-    /// PlatformIO env: which release image fits it.
+    /// Stable board preset ID reported as `env`.
     pub env: String,
     /// Firmware version (`v1.10.0`, `dev` for a local build).
     pub ver: String,

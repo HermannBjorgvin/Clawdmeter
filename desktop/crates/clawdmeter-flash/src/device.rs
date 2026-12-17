@@ -194,7 +194,7 @@ fn ports(include_bridges: bool) -> Vec<EspPort> {
 /// What running Clawdmeter firmware says about itself (`info` command).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct FirmwareInfo {
-    /// PlatformIO env.
+    /// Stable board preset ID reported as `env`.
     pub env: String,
     /// Firmware version.
     pub ver: String,

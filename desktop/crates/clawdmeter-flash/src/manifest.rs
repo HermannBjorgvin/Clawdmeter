@@ -20,7 +20,7 @@ pub struct Manifest {
 /// One board's installation files.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BoardImage {
-    /// PlatformIO env name.
+    /// Stable board preset ID reported as `env`.
     pub env: String,
     /// SoC, e.g. `esp32s3`.
     pub chip: String,

@@ -10,8 +10,9 @@ tag without the owner's explicit go-ahead for that exact tag.
 
 ## Tags
 
-`vMAJOR.MINOR.PATCH`, with an optional prerelease suffix (`v3.1.0-rc.1`). Shared
-firmware requires major version 3 or higher. Tags with a hyphen publish as prereleases,
+`vMAJOR.MINOR.PATCH`, with an optional prerelease suffix (`v3.1.0-rc.1`). The shared catalog workflow accepts v3 and later tags. The current desktop
+installer understands schema 2 for v3. Check desktop compatibility before
+any future major release. Tags with a hyphen publish as prereleases,
 which the desktop app's update check skips. See existing tags with
 `git tag --sort=-creatordate | head`.
 
@@ -24,8 +25,10 @@ Release checks:
 - [ ] python3 tools/packaging/make_icons.py --check   (icons match the firmware art)
 - [ ] python3 tools/packaging/make_dmg_background.py --check   (the disk image's picture and layout match its script)
 - [ ] python3 -m unittest discover -s tools/ci/tests
+- [ ] Run python3 firmware/test/registry/run.py
+- [ ] Check the final raw applications fit the smallest 3 MiB slots
 - [ ] Verify three application hashes and a distinct USB preset per board in manifest-v3.json
-- [ ] Check the pinned v2.9.1 manifest.json and its 35 dedicated images stay separate
+- [ ] Verify the configured legacy pin and its original manifest.json, filenames and hashes
 - [ ] Confirm hardware coverage for USB setup and eligible Bluetooth upgrades, including rollback
 - [ ] Packaging changed? Run the local checks below
 - [ ] .github/ changed? actionlint (+ shellcheck) passes
@@ -48,6 +51,7 @@ upload does not provision the USB preset.
 set -e
 tag=v3.0.0
 dist=$(mktemp -d)
+dist=$(cd "$dist" && pwd)
 export PLATFORMIO_BUILD_FLAGS="-DCLAWD_VERSION=\\\"${tag}\\\""
 for family in shared_esp32 shared_esp32s3 shared_esp32c6; do
     pio run -d firmware -e "$family"
@@ -55,8 +59,16 @@ for family in shared_esp32 shared_esp32s3 shared_esp32c6; do
 done
 python tools/ci/make_manifest.py --dist "$dist" --version "$tag"
 python tools/ci/make_webtools_manifest.py --dist "$dist"
+(cd desktop && cargo run --locked -p clawdmeter-flash --example flash_local -- "$dist" --verify)
 echo "$dist"
 ```
+
+The [flash and Bluetooth limits](../../../docs/porting/adding-a-board.md#flash-and-bluetooth-updates)
+apply to every release. Check USB identification and the actual installed
+version after reboot. For the first shared release, verify migration and
+rollback from eligible 2.9.x hardware, then a shared-to-shared update.
+On a bonded Waveshare LCD 1.54 check Bluetooth service rediscovery.
+Keep USB-only presets out of Bluetooth update offers.
 
 ## What release.yml builds
 
@@ -73,6 +85,10 @@ The release workflow publishes the following assets.
 - `manifest.json` (schema 1) and its dedicated images come from the pinned
   `LEGACY_FIRMWARE_TAG`. `tools/ci/package_firmware.py` checks their
   original hashes before copying them alongside the current catalog.
+  Check the pin if another dedicated 2.x patch ships. The migration
+  fingerprints are a separate allowlist. A new legacy download alone
+  cannot enable Bluetooth migration. Empty the pin only on an explicit
+  decision to retire those downloads.
 - Desktop archives built with `CLAWDMETER_VERSION=${tag#v}`: Linux binary,
   macOS universal `Clawdmeter.app` (ad-hoc signed, `NSBluetoothAlwaysUsageDescription`
   + `LSUIElement`), Windows exe.

@@ -1,21 +1,70 @@
 ---
 name: flashing-and-probing-boards
-description: Flashes firmware to a connected Clawdmeter board over USB and talks to it over serial - upload commands, picking the port, and the serial command set (info, ble, unpair, disconnect, perf, chime tuning, clawd beats). Use when asked to flash or upload firmware, read the board's state, debug pairing or BLE on a device, tune the chime, or run any serial command on hardware.
+description: Verify a Clawdmeter v3 package, install a board preset over USB, test an eligible Bluetooth update or probe a device using serial commands. Use for flashing, identity checks, pairing diagnostics and hardware QA.
 ---
 
 # Flashing and probing boards
 
-Only flash when a board is attached and the user asked for it: an upload
-replaces whatever the board runs. Serial commands are safe to use for QA
-without asking, except `unpair` and `disconnect`, which drop the user's
-pairing or link.
+Flash only an attached board the user has asked you to update. Start with
+read-only checks. Commands such as `unpair`, `disconnect`, `profile` and
+`ota_allow` can change settings, disrupt a link or authorize installation.
 
-## Flash
+## Identify the hardware
 
-Use the desktop Flash page for releases. For source builds follow
-`docs/development.md` with the exact chip family and `--usb-preset`.
-Check the port and board before running the printed command. The raw
-app alone cannot select a board and direct PlatformIO upload is blocked.
+Read serial `info` when available. The reported `env` is a preset ID such
+as `waveshare_amoled_216`. Confirm the chip, board revision and flash
+capacity. A chip and memory match alone cannot identify the panel or pins.
+For a blank stock board, use Flash to select the exact model. For separate
+displays use **Set up a custom board** or **Update a configured board**.
+
+## Verify before flashing
+
+Use an extracted **shared-catalog** CI artifact or the complete local
+release directory. From the repository root, this checks the files offline
+without opening a port.
+
+```bash
+dist=/absolute/path/to/catalog
+(cd desktop && cargo run --locked -p clawdmeter-flash --example flash_local -- "$dist" --verify)
+```
+
+Use `manifest-v3.json` with the v3 desktop. The unversioned
+`manifest.json` belongs to legacy installers.
+
+## USB
+
+For releases use the desktop Flash page. For a stock board built locally,
+follow [Build from source](../../../docs/development.md#build-from-source).
+Pass the family to `--env` and the exact board ID to `--usb-preset`. Check
+the port and preset before running the printed command. It provisions
+the boot prefix, app and preset while skipping NVS. Direct PlatformIO
+upload is blocked. Never write a raw `shared_*.bin` at address zero.
+Read `info` after restart and verify the model, version and revision.
+
+## Bluetooth firmware updates
+
+Read the [flash limits](../../../docs/porting/adding-a-board.md#flash-and-bluetooth-updates).
+BLE INFO includes `ota` (spare bytes, zero means USB only) and `otav`
+(protocol). All 4 MiB layouts, DIY controllers and RGB panels use USB
+for updates. A board can receive usage data over Bluetooth
+while requiring USB for updates.
+
+Use the desktop Flash page for a supported board. For an authorized
+hardware test with a local catalog, quit the tray and run this from
+the repository root with the directory above and the actual board ID.
+
+```bash
+(cd desktop && cargo run --locked -p clawdmeter-ble --example ota -- "$dist" waveshare_amoled_216)
+```
+
+The test installs firmware. Approve on the board, keep the updater
+running through reboot and check the final result. A transfer ending
+in DONE still needs [boot confirmation](../../../docs/protocol.md#firmware-updates).
+The desktop verifies the peripheral, preset and version, sends ACCEPT
+and waits for ACCEPTED. A reset before acceptance or a three-minute
+timeout triggers rollback. Verify the running version before retrying.
+For a 2.9.x migration use an eligible official 2.9.0 or 2.9.1 source.
+Unknown builds require USB.
 
 ## Serial commands
 
@@ -26,14 +75,16 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/serial_cmd.py info
 python3 ${CLAUDE_SKILL_DIR}/scripts/serial_cmd.py clawd show --port /dev/ttyACM1
 ```
 
-The script picks the only attached board, waits until the board goes quiet,
-and fails with a clear message when no board or several are attached. If
+Auto-selection checks `/dev/ttyACM*` and `/dev/cu.usbmodem*` only.
+Pass `--port` explicitly for USB bridges such as `/dev/ttyUSB0`, Windows
+COM ports or multiple devices. If
 `pyserial` is missing, run it with `~/.platformio/penv/bin/python`. Close any
 `pio device monitor` first; it holds the port.
 
 | Command | Reply / effect |
 | --- | --- |
-| `info` | JSON: env, version, panel revision, link state |
+| `info` | JSON with `env`, `ver`, `rev` and `link`. DIY reports `setup` until wiring is valid. |
+| `profile <value>` | DIY only. Persists wiring and restarts on success. Prefer the desktop wiring editor. |
 | `ble` | Link state, bonds, owner, peers |
 | `perf` | Redraw cost of the last face rise / settle / drop / performance |
 | `clawd <show\|screensaver\|attention\|joy\|lurk\|home>` | Force a director beat |

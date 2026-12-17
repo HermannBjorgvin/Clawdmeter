@@ -89,12 +89,12 @@ the flasher reports serial-port permission problems and how to resolve them.
 
 ![Choose a board](../desktop/docs/screenshots/flash-identify.png)
 
-For a browser-based flash, download the board's merged `<env>-<version>.bin`
-from the release. In Chrome or Edge, open [Espressif's web flasher](https://espressif.github.io/esptool-js/),
-connect the board, select the image at address `0x0`, and choose **Program**.
-The web flasher does not check that the image matches the chip on your board.
-Pick the image for your exact board. For example, the S3 and C6 ePaper-1.54
-boards look alike but need different images.
+For a browser install, use an ESP Web Tools installer with the
+`webtools-<board>.json` manifest for your exact model. It selects the
+matching boot files, application and board preset. The S3 and C6
+ePaper-1.54 boards look alike but use different chips. If you only have
+the release files, use **Flash** in the desktop app. Writing a
+`shared_*.bin` file at address zero would overwrite the boot area.
 
 ### Wire your own display
 
@@ -156,7 +156,10 @@ no touch input and use USB for firmware updates.
 
 ### Update over Bluetooth
 
-Once a board runs firmware that supports it, later updates need no cable.
+Bluetooth can carry usage data even when updates require USB.
+An update needs a second space in flash to hold the new firmware while
+the board keeps a working copy for recovery.
+
 With the board connected over Bluetooth, open **Flash** (or follow the
 update notice in the tray or on the Overview): the page leads with **Update
 over Bluetooth**, naming the board, the version it runs and the latest
@@ -174,9 +177,10 @@ on the computer's Bluetooth. Pairing and settings are kept.
   opens Flash.
 - The first firmware with Bluetooth updates has to be installed over USB.
   Until then the Flash page says so under the USB prompt.
-- Boards with 4 MB of flash (the Sunton ESP32-2432S024C and ESP32-2432S028R,
-  and the non-touch Waveshare ESP32-C6-LCD-1.47) have no room for a second
-  copy of the firmware and update over USB only.
+- The two Sunton boards (ESP32-2432S024C and ESP32-2432S028R) and the
+  non-touch Waveshare ESP32-C6-LCD-1.47 use a 4 MB layout with space
+  for one firmware copy. Update them over USB. Custom setups use that
+  same layout even on controllers with more flash.
 - The RGB-panel boards (Waveshare ESP32-S3-Touch-LCD-4, LCD-2.1 and LCD-2.8C,
   the 4848S040 and the SenseCap Indicator D1L) update over USB only for now:
   writing flash pauses their screen refresh, and a Bluetooth update hasn't

@@ -8,7 +8,7 @@ use clawdmeter_core::config::Rotation;
 /// One supported board.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BoardInfo {
-    /// PlatformIO env.
+    /// Stable board preset ID reported as `env`.
     pub env: &'static str,
     /// Short name.
     pub name: &'static str,
@@ -763,7 +763,7 @@ mod tests {
         assert!(!Orientation::NONE.any());
     }
 
-    /// One image per physical board: no orientation-only envs, and the
+    /// One preset per physical board. No orientation-only IDs, and the
     /// retired ones still find their board.
     #[test]
     fn no_orientation_envs() {

@@ -1,22 +1,71 @@
 # Add a board
 
-A port consists of `firmware/src/boards/<name>/` and a preset.
-Board-specific drivers implement the [HAL contract](hal-contract.md).
-Shared code uses capabilities, not board-name conditionals. If the HAL
-cannot express a required behavior, propose an interface change before
-adding special cases to `main.cpp` or `ui.cpp`.
+## Choose what to add
 
-Before starting, check for an existing pull request for the board. Testing
-the same hardware helps more than a duplicate port.
+Check the exact model, chip, flash capacity, PSRAM, display bus and pinout
+against the schematic. Check existing presets and open pull requests first.
+
+| Hardware | Where to work |
+| --- | --- |
+| Board with an integrated display, buttons, sensors or power circuitry | Add a stock preset and its hardware drivers below. |
+| Separate SPI or QSPI panel connected to a supported controller | Start with [custom displays](#custom-displays). A new wiring combination usually needs no code. |
+| Unrecognized USB device | Check the port, USB bridge, chip and serial `info` first. A blank board has no saved identity. |
+| New chip family or unsupported memory layout | Check bootloader, memory, USB detection and migration support before proposing a new binary. |
+
+A release has three applications, one each for ESP32, ESP32-S3 and ESP32-C6.
+Stock and DIY presets on the same chip run identical application bytes.
+Keep the preset ID stable across releases. It identifies the hardware in
+serial and Bluetooth `env`, the desktop catalog and the USB preset sector.
+
+## Flash and Bluetooth updates
+
+An **app slot** is a flash partition that holds one executable. A Bluetooth
+update writes the spare slot while the running firmware stays available for
+rollback. The preset determines the layout. A larger physical flash chip
+alone cannot add a second slot.
+
+| Preset layout | App slots | Capacity per slot | Bluetooth firmware updates |
+| --- | ---: | ---: | --- |
+| 4 MiB | 1 | 3,072 KiB | No spare slot. Use USB. |
+| 8 MiB | 2 | 3,264 KiB | Eligible if the checks below pass |
+| 16 MiB | 2 | 6,400 KiB | Eligible if the checks below pass |
+| 32 MiB | 2 | 12,800 KiB | Eligible if the checks below pass |
+
+- **Build budget.** Every family supports a 4 MiB preset, so the final raw
+  `firmware.bin` must fit **3,145,728 bytes** even when adding a 32 MiB
+  board. Compare actual file sizes before and after adding drivers or
+  assets. Leave room for growth. The single-slot layout lets the app grow
+  beyond 2 MiB. All DIY controllers use this layout, even on larger modules.
+- **USB only.** Both Sunton CYDs and the non-touch C6 LCD 1.47 use one
+  slot. RGB parallel panels set `BoardCaps.rgb_panel` because flash writes
+  can interrupt display refresh. They advertise zero update space even
+  with two slots. Bluetooth usage data still works on USB-only boards.
+- **Bluetooth eligibility.** In BLE INFO, `ota` gives spare bytes (zero
+  means USB only) and `otav` gives the protocol version. The desktop checks
+  the protocol, exact slot size, source version and target size. Verify
+  the user can approve by touch or a double button press. A board without
+  either needs a USB path.
+- **First installation.** Use USB for blank boards and new presets. The
+  Bluetooth bridge covers eligible official v2.9.0 and v2.9.1 builds.
+  Unknown builds need USB. A new board has no legacy fingerprint. Keep
+  the historical entries in `firmware/src/legacy_boards.def` and the
+  legacy catalog unchanged.
+
+[Packaging](../../tools/ci/merge_firmware.py) defines the layout.
+[Boot validation](../../firmware/src/profile_store.cpp) and the
+[desktop installer](../../desktop/crates/clawdmeter-flash/src/delivery.rs)
+check it independently. Changing partition boundaries requires a migration
+plan because Bluetooth writes only the application.
 
 ## Choose a reference
 
-The supported ports include ESP32-S3 boards with PSRAM and ESP32-C6 boards
-without it. Start from a board with the same SoC and display bus. Do not
-copy S3 memory settings into a C6 environment.
+Choose a reference with the same chip, memory and display bus. Use the
+[registry](../../firmware/src/board_presets.def) for supported combinations.
 
 | Hardware | Reference |
 | --- | --- |
+| Classic ESP32 without PSRAM | `esp32_2432s024c`, `esp32_2432s028r` |
+| Classic ESP32 with PSRAM | `m5stack_core2`, `m5stack_fire` |
 | QSPI AMOLED with software rotation | `waveshare_amoled_216` |
 | Two panel revisions and an IO expander | `waveshare_amoled_18` |
 | C6 without PSRAM | `waveshare_amoled_216_c6`, `waveshare_amoled_18_c6` |
@@ -24,14 +73,16 @@ copy S3 memory settings into a C6 environment.
 | SPI TFT, PWM backlight, ADC battery | `waveshare_lcd_154` |
 | RGB parallel panel and expander backlight | `waveshare_lcd_4` |
 
-The board needs a supported display driver, touch input, and a primary
-button. Battery monitoring, a secondary button, rotation, and sound are
-optional. Implement no-op HAL functions for absent features and declare
-the corresponding capabilities accurately.
+Declare the actual controls in `caps.cpp`. Use `button_count = 0` for
+no primary or secondary buttons and set `has_pwr_button` separately.
+Set `has_touch = false` for non-touch panels. Provide no-op implementations
+of required [HAL functions](hal-contract.md) for absent peripherals.
 
 ## Implement the port
 
-1. Copy `firmware/src/boards/template` to a new board folder.
+1. Copy `firmware/src/boards/template` to `firmware/src/boards/my_board`.
+   Use a unique lowercase C++ identifier of at most 40 ASCII characters
+   (letters, digits and underscores). Reserve `diy_` for custom controllers.
 2. Fill in `board.h`: pins, I2C addresses, display dimensions, and flags.
    Keep these local to the board. In `caps.cpp`, set `round_panel = true`
    if the glass is round (see [the meters layout](#the-meters-layout)).
@@ -40,35 +91,84 @@ the corresponding capabilities accurately.
    rails before initializing the display or touch controller.
 4. Add `PRESET(esp32s3, my_board, 16)` to the matching chip section of
    `firmware/src/board_presets.def`, using the real chip and flash size in MiB.
-   Register the public ID and display name in the desktop board catalog
-   and `tools/ci/make_manifest.py`.
-5. Build the family (`pio run -d firmware -e shared_esp32s3` in this example)
-   and run `python3 firmware/test/registry/run.py`. Follow
-   [the local USB instructions](../development.md#build-from-source) to package it.
-6. Flash the target and inspect startup diagnostics. The device should boot
-   to the meters. Check touch coordinates, buttons, battery state, Bluetooth,
-   brightness, and any supported audio or rotation.
-7. Review all device states at the panel's native resolution. On PSRAM boards,
-   `.claude/skills/capturing-device-screenshots/scripts/screenshot.py out.png` captures the framebuffer
-   as a PNG. C6 builds disable
-   snapshots; inspect the physical display. Simulator captures supplement
-   hardware checks but do not replace them.
+   Keep the row on its own line with the spacing shown. Register the same
+   ID in [the app and release catalog](#include-the-board-in-the-app-and-docs).
+5. Run the [port checks](#verify-a-port) and package the family using the
+   [local USB instructions](../development.md#build-from-source).
+   Use `shared_esp32s3` as the build target and `my_board` as the USB preset
+   in this example.
 
 ## Hardware profiles
 
-The registry links every preset for a chip into one application.
-`hardware_profile.py` sets the `CLAWD_BOARD` namespace for each HAL folder.
-Keep pins, driver instances and initialization inside that namespace.
-Construct drivers only after selection. A global constructor that touches
-hardware would also run on every other board in the family.
+The family build includes all its HAL folders. `firmware/hardware_profile.py`
+sets `CLAWD_BOARD` to the preset ID for each folder. Put includes before
+`namespace CLAWD_BOARD` and implement the HAL functions inside it. Keep
+`board.h` private to the preset. Defer hardware access and expensive driver
+construction until the preset is selected. A global constructor runs on
+every board in the family. Check static RAM as well as flash consumption.
 
-The public preset name is the serial and Bluetooth `env` and the OTA
-target ID. USB installs it in a dedicated data sector. A Bluetooth
-upgrade preserves the existing partition table and derives the preset
-from the verified previous application on the first shared boot.
 `profile_store.cpp` validates the layout and `board_registry.cpp` checks
-available memory before starting the HAL. Custom controllers use the same
-registry and receive their separate panel wiring over USB.
+memory before the first HAL call. ESP32 and S3 presets above 4 MiB currently
+require PSRAM. C6 uses internal RAM. Use `device_console()` for diagnostic
+output because the serial route depends on the board.
+
+USB provisions the preset and preserves NVS. On a v2.9.x Bluetooth upgrade,
+the first shared boot identifies the previous app by its verified digest.
+The desktop checks the original device, ID and version before sending
+ACCEPT. Firmware on the legacy layout saves the preset per slot and reads
+it back before confirming. See [boot and rollback](../protocol.md#selecting-the-board-on-boot).
+
+## Custom displays
+
+Use [Flash → Set up a custom board](../user-guide.md#wire-your-own-display)
+to try a supported controller and panel first. The app saves the wiring
+on the board. A new cable layout or rotation needs no additional binary.
+
+For a new standalone panel, extend the
+[shared catalog](../../firmware/src/boards/diy_esp32/catalog.def).
+Append a single `PANEL(...)` line with the next sequential ID. Existing IDs
+are stored on devices. Check the bus, driver initialization, dimensions,
+address offsets, round mask and valid turns. Check `display.cpp` and
+`profile.h` in the same folder, plus `clawdmeter-flash/src/diy.rs`.
+The desktop generates its catalog in `clawdmeter-flash/build.rs`.
+
+For a controller change, verify the `PINS` and `CONTROLLER` rows against
+the pinout. Protect flash, PSRAM, USB, UART, BOOT and input-only pins.
+Check boot strapping and the default wiring. See the [DIY hardware notes](../../firmware/src/boards/diy_esp32/CLAUDE.md).
+Changes to this shared driver can affect all three chip families.
+
+## Verify a port
+
+Run these checks from the repository root, replacing the build target
+with the affected family. Build all three for shared code or asset changes.
+
+```bash
+pio run -d firmware -e shared_esp32s3
+wc -c firmware/.pio/build/shared_esp32s3/firmware.bin
+pio test -d firmware -e native
+python3 firmware/test/registry/run.py
+python3 -m unittest discover -s tools/ci/tests
+(cd desktop && cargo test --locked -p clawdmeter-flash)
+(cd desktop && cargo test --locked -p clawdmeter-app boards)
+```
+
+Check the application byte count against the [flash budget](#flash-and-bluetooth-updates).
+Use [the offline catalog verifier](../development.md#build-from-source)
+on the packaged files before installing them.
+
+The host registry test exercises preset dispatch and migration with fake
+peripherals and storage. Check new panel sizes in `firmware/test/test_layout`
+and add the board to the matching cell in `tools/simgrid/profiles.py`.
+Compare the new board with an existing preset on the same family.
+
+On hardware, check identification before and after flashing, battery
+startup, display alignment, touch, buttons, sensors, brightness, pairing,
+sound and supported rotations. Check DIY wiring survives reinstall.
+For eligible devices test a successful Bluetooth update and a reset
+before acceptance, then verify the previous version, preset, pairing
+and settings survive rollback. The Waveshare LCD 1.54 also needs a
+bonded reconnect check because its Bluetooth service handles change.
+Report which checks ran on physical boards and which remain outstanding.
 
 ## The meters layout
 
@@ -128,7 +228,8 @@ A new port must include:
   photos as reference, not as copied or embedded artwork.
 - An entry with the display name and buy link in
   `desktop/crates/clawdmeter-app/src/boards.rs`, plus the SVG registration
-  in `desktop/crates/clawdmeter-app/src/ui/mod.rs`.
+  in `desktop/crates/clawdmeter-app/src/ui/mod.rs`. Match the chip, dimensions,
+  button roles and supported orientations to the firmware capabilities.
 - An entry with the display name and buy link in the README's
   **Experimental** table, under **Other supported boards** (a report in the
   "Board support reports" discussion moves it to Stable).
@@ -138,7 +239,10 @@ A new port must include:
   the maker has no store of its own, a marketplace listing (Amazon,
   AliExpress) is fine. Apply this to the app entry too.
 - A display-name entry in `tools/ci/make_manifest.py`'s `DISPLAY_NAMES`.
-  Confirm that the environment, release manifest, and app catalog agree.
+  Catalog generation fails if the preset IDs and display names differ.
+  Update the expected stock, preset and boot-layout counts in
+  `tools/ci/tests/test_ci_scripts.py` where the new hardware changes them.
+  Keep the three-application assertion and the historical migration counts.
 
 In the PR, include the buy link and preferably a photo of the actual board
 running Clawdmeter. If no photo is available, say so. State the exact board

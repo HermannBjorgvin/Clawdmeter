@@ -55,9 +55,15 @@ Needs ImageMagick. Sources are the official assets in
 rest from GIFs). What the converter does (55×37 stage crops, ≤16-colour
 palettes, loop detection, synthesized eyes, contrast recolors) is in
 [tools/README.md](../../../tools/README.md); asset provenance and format
-facts are in `research/clawd-official/CLAUDE.md`. Rebuild the firmware
-afterwards and check the new or changed animation in the simulator.
+facts are in `research/clawd-official/CLAUDE.md`. Check the animation in the simulator after regeneration.
 
 Clawd sprites come only from the official art: don't draw or retouch sprite
 frames by hand. To find new official animations, use the
 `hunting-clawd-animations` skill.
+
+## Check firmware size
+
+Fonts, icons and animation frames contribute to all three applications.
+Build each family and compare the final `firmware.bin` sizes against the
+[3 MiB slot limit](../../../docs/porting/adding-a-board.md#flash-and-bluetooth-updates).
+A large-flash development board can hide a regression on the smallest layout.

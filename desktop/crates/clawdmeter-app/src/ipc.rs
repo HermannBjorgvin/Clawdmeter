@@ -585,7 +585,7 @@ pub fn window_open_elsewhere(paths: &Paths) -> bool {
 /// What the device last told us about its firmware.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FirmwareRecord {
-    /// PlatformIO env.
+    /// Stable board preset ID reported as `env`.
     pub env: String,
     /// Version.
     pub ver: String,
