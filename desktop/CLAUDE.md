@@ -54,9 +54,9 @@ is faked behind `FlashHardware`.
   last good one stands in for `PATIENCE` polls, then it counts as on
   battery with no charge, which pauses).
 - `clawdmeter-ble`: btleplug link. The manager and adapter come from one
-  `Bluetooth` handle per runtime (`bluetooth.rs`), kept for good: on Linux
-  every btleplug `Manager` is a D-Bus connection that is never closed, on
-  macOS every `adapters()` call a CoreBluetooth thread that never exits.
+  `Bluetooth` handle per runtime (`bluetooth.rs`). Sharing avoids leaking
+  D-Bus connections on Linux and restarting CoreBluetooth on each reconnect
+  on macOS.
   On a failed `adapters()` a throwaway connection checks whether a new one
   would fare better; only then, and if a retry on the same connection fails
   too (bluetoothd may just have come back), is the manager replaced and the

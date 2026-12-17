@@ -2,22 +2,20 @@
 //! one `Adapter`, shared by the reconnect loop, the wakeup watcher and every
 //! link.
 //!
-//! btleplug's stacks never give back what creating these takes. On Linux a
-//! `Manager` is a D-Bus system-bus connection whose I/O task btleplug spawns
-//! detached, so dropping the manager never closes it; a manager per connect
-//! attempt leaked one connection per attempt until the per-user limit (256)
-//! starved the whole session. On macOS every `adapters()` call starts a
-//! CoreBluetooth thread with its own `CBCentralManager` that never exits, and
-//! on Windows every listing builds a new radio watcher. So both are made
-//! once and kept, and replaced only when they stop working:
+//! On Linux, dropping a manager leaves its D-Bus connection open. Creating
+//! one per reconnect can exhaust the per-user connection limit. On macOS,
+//! each adapter listing starts a CoreBluetooth thread that exits when the
+//! adapter, its peripherals and their streams are dropped. On Windows each
+//! listing builds a new radio watcher. Both handles are shared across
+//! reconnects. Only two cases warrant replacement.
 //!
-//! * the manager, once its D-Bus connection is proven dead: a listing fails,
+//! * Replace the manager once its D-Bus connection is proven dead. A listing fails,
 //!   a throwaway connection shows that a new one would fare better, and a
-//!   retry on the old one fails too (bluetoothd may just have come back);
-//! * the adapter, on Linux and Windows, when it reads as off: BlueZ reports
-//!   an unplugged adapter (and any failed read) as off, so the adapters are
-//!   listed again, and a different first one replaces it. On macOS off just
-//!   means off, and listing is what leaks.
+//!   retry on the old one fails too (bluetoothd may just have come back).
+//! * On Linux and Windows, check for a replacement when the adapter reads
+//!   as off. BlueZ reports an unplugged adapter or a failed read as off.
+//!   Replace it only if the first adapter in a fresh listing is different.
+//!   On macOS the same adapter reports when Bluetooth is turned back on.
 //!
 //! [`Bluetooth::replaced`] counts both, so the wakeup watcher reopens its
 //! stream on the new ones.
@@ -80,8 +78,7 @@ trait Stack {
     type Adapter: Clone + Send + Sync;
     /// Tells adapters apart.
     type Identity: PartialEq;
-    /// Listing adapters costs nothing lasting, so an adapter that reads as
-    /// off is listed again in case it was unplugged.
+    /// Whether an off adapter may have been unplugged and should be relisted.
     fn relist_when_off(&self) -> bool;
     async fn manager(&self) -> Result<Self::Manager, String>;
     async fn adapters(&self, manager: &Self::Manager) -> Result<Vec<Self::Adapter>, String>;
@@ -115,9 +112,8 @@ impl Stack for Btleplug {
         connection_lost().await
     }
 
-    /// btleplug 0.13 can't fail this: BlueZ reports any error as off, WinRT
-    /// can't fail, and CoreBluetooth only if its thread died (the thread
-    /// never ends otherwise).
+    /// BlueZ reports read errors as off. A failed CoreBluetooth query
+    /// leaves the adapter state unknown.
     async fn state(&self, adapter: &Adapter) -> CentralState {
         adapter.adapter_state().await.unwrap_or(CentralState::Unknown)
     }
@@ -299,7 +295,7 @@ mod tests {
             Fake { relist_when_off: true, adapters: std::sync::Mutex::new(adapters.to_vec()), ..Fake::default() }
         }
 
-        /// macOS: off is just off, and listing is what leaks.
+        /// macOS keeps the same adapter across power changes.
         fn mac(adapters: &[(usize, bool)]) -> Self {
             Fake { relist_when_off: false, ..Fake::new(adapters) }
         }
