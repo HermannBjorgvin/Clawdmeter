@@ -345,6 +345,17 @@ impl StatusSnapshot {
         self.fable_pct.filter(|_| !self.codex && !self.spend)
     }
 
+    /// Fable's own number beside the Weekly meter, "Fable 40%": on the
+    /// Overview and the macOS tray panel at the right of its reset line, in
+    /// the Linux/Windows Weekly row, in the tray icon's tooltip and, with
+    /// `menu_bar_usage`, in the menu bar. The strip's rule
+    /// ([`Self::shown_fable`]), beside a weekly reading only, and at 0 %
+    /// too, where the strip has nothing to draw.
+    pub fn fable_label(&self) -> Option<String> {
+        self.week_pct?;
+        self.shown_fable().map(|p| format!("Fable {p}%"))
+    }
+
     /// Seconds since the numbers were read.
     pub fn age(&self, now: i64) -> Option<i64> {
         self.read_at.map(|t| (now - t).max(0))
@@ -727,6 +738,18 @@ mod tests {
         // the snapshot carries.
         assert_eq!(StatusSnapshot { codex: true, ..snap.clone() }.shown_fable(), None);
         assert_eq!(StatusSnapshot { spend: true, ..snap.clone() }.shown_fable(), None);
+        // Its number goes where the strip goes, a real 0 % included (no
+        // strip there), and only beside a weekly reading.
+        assert_eq!(snap.fable_label().as_deref(), Some("Fable 40%"));
+        assert_eq!(StatusSnapshot { fable_pct: Some(0), ..snap.clone() }.fable_label().as_deref(), Some("Fable 0%"));
+        assert_eq!(
+            StatusSnapshot { fable_pct: Some(104), ..snap.clone() }.fable_label().as_deref(),
+            Some("Fable 104%")
+        );
+        assert_eq!(StatusSnapshot { fable_pct: None, ..snap.clone() }.fable_label(), None, "unknown is never 0 %");
+        assert_eq!(StatusSnapshot { week_pct: None, ..snap.clone() }.fable_label(), None);
+        assert_eq!(StatusSnapshot { codex: true, ..snap.clone() }.fable_label(), None);
+        assert_eq!(StatusSnapshot { spend: true, ..snap.clone() }.fable_label(), None);
         // A status file from before the field reads as unknown.
         let mut old = serde_json::to_value(&snap).unwrap();
         old.as_object_mut().unwrap().remove("fable_pct");

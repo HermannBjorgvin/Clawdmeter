@@ -2268,7 +2268,8 @@ impl SettingsView {
             pane = pane.child(field(
                 t,
                 "Show usage in the menu bar",
-                "Shows the higher of your session and weekly usage beside the Clawd icon.",
+                "Shows the higher of your session and weekly usage beside the Clawd icon, then your Fable usage if \
+                 you have a Fable limit, such as 91% · 100%.",
                 toggle(t, "menu-bar-usage", on, true, move |_, _, cx| {
                     let _ = me.update(cx, |v, cx| {
                         v.save(|s, _| s.menu_bar_usage = !on);
