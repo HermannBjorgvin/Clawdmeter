@@ -4,6 +4,8 @@
 #include "io_expander.h"
 #include <Arduino.h>
 
+namespace CLAWD_BOARD {
+
 // The LCD-2.1's buzzer is an active one switched by expander EXIO8: on/off
 // only, no pitch or volume, so it can't play the ding. sound_hal_chime()
 // plays three short beeps instead (alerts and session resets), and it beeps
@@ -25,3 +27,5 @@ void sound_hal_tune(float gain, int volume) {
     (void)volume;
     buzzer_start(millis(), BUZZER_BEEPS);
 }
+
+}  // namespace CLAWD_BOARD

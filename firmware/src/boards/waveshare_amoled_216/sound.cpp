@@ -4,6 +4,8 @@
 #include <Arduino.h>
 #include "../../chime.h"
 
+namespace CLAWD_BOARD {
+
 // AMOLED-2.16: ES8311 codec + speaker. The power amp is a plain GPIO. All the
 // codec/I2S/playback work lives in the shared chime engine (../../chime.cpp);
 // this file only supplies the board's pins and the amp-enable hook.
@@ -28,3 +30,5 @@ void sound_hal_init(void) {
 void sound_hal_chime(void) { chime_play(); }
 void sound_hal_tune(float gain, int volume) { chime_tune(gain, volume); }
 void sound_hal_tick(void)       { chime_tick(); }
+
+}  // namespace CLAWD_BOARD

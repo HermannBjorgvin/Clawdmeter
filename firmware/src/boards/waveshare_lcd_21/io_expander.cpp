@@ -3,6 +3,8 @@
 #include <Arduino.h>
 #include <Wire.h>
 
+namespace CLAWD_BOARD {
+
 // TCA9554: 0x01 = output latch, 0x03 = config (1 = input). Power-on state is
 // all inputs with the latch at 0xFF, so the latch is written before the
 // config. EXIO5-7 carry the IMU and RTC interrupts and stay inputs (the
@@ -110,3 +112,5 @@ bool io_expander_set(uint8_t bit, bool high) {
     output_latch = next;
     return true;
 }
+
+}  // namespace CLAWD_BOARD

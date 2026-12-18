@@ -1,5 +1,5 @@
 //! GitHub Releases: find the release this app should flash and its
-//! `manifest.json`, download and verify images, and remember when we last
+//! firmware catalog, download and verify images, and remember when we last
 //! checked (every 6 hours; an hour after a check that couldn't reach GitHub).
 //!
 //! `releases/latest` never returns a prerelease, so a stable app is only
@@ -17,7 +17,7 @@ use std::time::Duration;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
-use crate::manifest::{BoardImage, Manifest};
+use crate::manifest::{Asset, Manifest};
 
 /// Manifest filename for releases through v2. Older installers only know this name.
 pub const MANIFEST_ASSET: &str = "manifest.json";
@@ -43,7 +43,7 @@ pub enum ReleaseError {
     RateLimited,
     /// Any other HTTP failure, or an API reply that isn't GitHub's JSON.
     Http(String),
-    /// The release has no `manifest.json`, or it doesn't parse.
+    /// The release has no firmware catalog, or it doesn't parse.
     Manifest(String),
     /// The desktop can still offer this release as an app update.
     NewerAppRequired(String),
@@ -115,7 +115,7 @@ impl std::fmt::Display for ReleaseError {
             }
             ReleaseError::Http(_) => write!(f, "Couldn't read the release response from GitHub. Try again later."),
             ReleaseError::Manifest(_) => {
-                write!(f, "Couldn't read this release's manifest.json. Check that the app supports this release.")
+                write!(f, "Couldn't read this release's firmware catalog. Check that the app supports this release.")
             }
             ReleaseError::NewerAppRequired(_) => {
                 write!(f, "Update Clawdmeter first to install this firmware.")
@@ -355,10 +355,10 @@ fn open_download(url: &str) -> Result<(Box<dyn Read>, u64), ReleaseError> {
 /// Development builds have a placeholder Cargo version. They target the
 /// firmware line this checkout implements, just like a tagged desktop build.
 pub fn installer_version() -> &'static str {
-    option_env!("CLAWDMETER_VERSION").filter(|v| !v.trim().is_empty()).unwrap_or("2.9.0")
+    option_env!("CLAWDMETER_VERSION").filter(|v| !v.trim().is_empty()).unwrap_or("3.0.0")
 }
 
-fn parse_version(raw: &str) -> Result<semver::Version, ReleaseError> {
+pub(crate) fn parse_version(raw: &str) -> Result<semver::Version, ReleaseError> {
     let v = raw.trim();
     semver::Version::parse(v.strip_prefix(['v', 'V']).unwrap_or(v))
         .map_err(|_| ReleaseError::Manifest(format!("invalid version {raw:?}")))
@@ -400,6 +400,7 @@ fn release_from_api(
     if parse_version(&manifest.version)? != tag {
         return Err(ReleaseError::Manifest(format!("manifest {} disagrees with tag {tag}", manifest.version)));
     }
+    let manifest = if tag.major == 3 { crate::delivery::for_installer(manifest)? } else { manifest };
     Ok(Release { tag: gh.tag_name, manifest, assets })
 }
 
@@ -453,49 +454,55 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 /// Check `data` against a manifest entry.
-pub fn verify(board: &BoardImage, data: &[u8]) -> Result<(), ReleaseError> {
+pub(crate) fn verify(asset: &Asset, data: &[u8]) -> Result<(), ReleaseError> {
+    if asset.size.is_some_and(|n| n as usize != data.len()) {
+        return Err(ReleaseError::Manifest(format!("wrong size for {}", asset.file)));
+    }
     let actual = sha256_hex(data);
-    if actual.eq_ignore_ascii_case(board.sha256.trim()) {
+    if actual.eq_ignore_ascii_case(asset.sha256.trim()) {
         Ok(())
     } else {
-        Err(ReleaseError::HashMismatch { file: board.file.clone(), expected: board.sha256.clone(), actual })
+        Err(ReleaseError::HashMismatch { file: asset.file.clone(), expected: asset.sha256.clone(), actual })
     }
 }
 
-/// Download `board`'s image into `cache_dir` (reusing a cached copy whose
+/// Download `asset` into `cache_dir` (reusing a cached copy whose
 /// hash still matches), verify it, and return its bytes. `progress` gets
 /// `(downloaded, total)`; total is 0 when unknown.
-pub fn fetch_image(
+pub(crate) fn fetch_asset(
     release: &Release,
-    board: &BoardImage,
+    asset: &Asset,
     cache_dir: &Path,
     mut progress: impl FnMut(u64, u64),
 ) -> Result<Vec<u8>, ReleaseError> {
     // The file name comes from the network: never let it escape the cache.
-    let name = Path::new(&board.file)
+    let name = Path::new(&asset.file)
         .file_name()
         .and_then(|n| n.to_str())
-        .ok_or_else(|| ReleaseError::Manifest(format!("bad file name {:?}", board.file)))?;
+        .ok_or_else(|| ReleaseError::Manifest(format!("bad file name {:?}", asset.file)))?;
     let path = cache_dir.join(name);
     if let Ok(data) = fs::read(&path) {
-        if verify(board, &data).is_ok() {
+        if verify(asset, &data).is_ok() {
             progress(data.len() as u64, data.len() as u64);
             return Ok(data);
         }
     }
-    let url = release.assets.get(&board.file).ok_or_else(|| ReleaseError::MissingAsset(board.file.clone()))?;
+    let url = release.assets.get(&asset.file).ok_or_else(|| ReleaseError::MissingAsset(asset.file.clone()))?;
     let (mut reader, total) = open_download(url)?;
-    let mut data = Vec::with_capacity(total as usize);
+    let mut data = Vec::with_capacity(asset.size.unwrap_or_default() as usize);
     let mut buf = [0u8; 16 * 1024];
     loop {
         let n = reader.read(&mut buf).map_err(|e| ReleaseError::Offline(format!("{url}: {e}")))?;
         if n == 0 {
             break;
         }
+        if asset.size.is_some_and(|size| data.len() + n > size as usize) {
+            return Err(ReleaseError::Manifest(format!("{} exceeds declared size", asset.file)));
+        }
         data.extend_from_slice(&buf[..n]);
         progress(data.len() as u64, total);
     }
-    verify(board, &data)?;
+    verify(asset, &data)?;
     fs::create_dir_all(cache_dir)?;
     let tmp = path.with_extension("part");
     fs::File::create(&tmp)?.write_all(&data)?;
@@ -867,6 +874,22 @@ impl UpdateCheck {
 }
 
 #[cfg(test)]
+pub(crate) fn shared_manifest() -> Manifest {
+    let hash = sha256_hex(b"fixture");
+    serde_json::from_value(serde_json::json!({
+        "schema": 2, "version": "3.0.0", "boards": [{
+            "env": "waveshare_amoled_18", "chip": "esp32s3", "flash_size":"16MB", "display_name":"1.8",
+            "file":"shared_esp32s3-v3.0.0.bin", "sha256":hash, "size":4096,"offset":65536,
+            "usb":[
+                {"file":"boot_esp32s3_16MB-v3.0.0.bin", "sha256":hash, "size":65536,"offset":0},
+                {"file":"preset_waveshare_amoled_18-v3.0.0.bin", "sha256":hash, "size":4096,"offset":0xc90000}
+            ]
+        }]
+    }))
+    .unwrap()
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -890,12 +913,14 @@ mod tests {
 
     #[test]
     fn a_major_upgrade_needs_the_app_before_any_asset_fetch() {
-        let future = api("v3.0.0").replace("manifest.json", "manifest-v3.json");
-        let result = release_from_api(&future, "2.9.0", |_| panic!("fetched a future manifest"));
+        let future = r#"{"tag_name":"v3.0.0","assets":[
+            {"name":"manifest.json","browser_download_url":"https://x/manifest.json"},
+            {"name":"manifest-v3.json","browser_download_url":"https://x/manifest-v3.json"}]}"#;
+        let result = release_from_api(future, "2.9.0", |_| panic!("fetched a future manifest"));
         assert!(matches!(result, Err(ReleaseError::NewerAppRequired(tag)) if tag == "v3.0.0"));
-        let rel = release_from_api(&future, "3.0.0", |url| {
+        let rel = release_from_api(future, "3.0.0", |url| {
             assert!(url.ends_with("/manifest-v3.json"));
-            Ok(manifest("3.0.0"))
+            Ok(serde_json::to_string(&shared_manifest()).unwrap())
         })
         .unwrap();
         assert_eq!(rel.manifest.version, "3.0.0");
@@ -986,20 +1011,20 @@ mod tests {
         assert_eq!(sha256_hex(b"hello"), "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824");
         let r = release_from_api(API, "1.9.0", |_| Ok(MANIFEST.to_owned())).unwrap();
         let b = &r.manifest.boards[0];
-        assert!(verify(b, b"hello").is_ok());
-        assert!(matches!(verify(b, b"nope"), Err(ReleaseError::HashMismatch { .. })));
+        assert!(verify(&b.app, b"hello").is_ok());
+        assert!(matches!(verify(&b.app, b"nope"), Err(ReleaseError::HashMismatch { .. })));
 
         let dir = std::env::temp_dir().join(format!("cm-rel-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("a-v1.9.0.bin"), b"hello").unwrap();
         let mut seen = None;
-        let data = fetch_image(&r, b, &dir, |d, t| seen = Some((d, t))).unwrap();
+        let data = fetch_asset(&r, &b.app, &dir, |d, t| seen = Some((d, t))).unwrap();
         assert_eq!((data.as_slice(), seen), (&b"hello"[..], Some((5, 5))));
 
-        let evil = BoardImage { file: "../../etc/passwd".into(), ..b.clone() };
+        let evil = Asset { file: "../../etc/passwd".into(), ..b.app.clone() };
         // Path components are stripped: it looks for `passwd` in the cache.
-        assert!(fetch_image(&r, &evil, &dir, |_, _| {}).is_err());
+        assert!(fetch_asset(&r, &evil, &dir, |_, _| {}).is_err());
         let _ = fs::remove_dir_all(&dir);
     }
 

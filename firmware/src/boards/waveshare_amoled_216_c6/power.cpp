@@ -1,8 +1,11 @@
+#include "../../hal/driver_instance.h"
 #include "../../hal/power_hal.h"
 #include "board.h"
 #include <Arduino.h>
 #include <Wire.h>
 #include <XPowersLib.h>
+
+namespace CLAWD_BOARD {
 
 // AXP2101 PMU — identical chip and protocol to the S3 variant.
 
@@ -13,8 +16,6 @@
 // The PMU instance is owned by board_init.cpp on this board — it has to
 // come up before display_hal_init() to enable the LCD power rails. We
 // reuse the same handle here for battery polling and PKEY IRQ wiring.
-extern XPowersPMU board_pmu;
-#define pmu board_pmu
 
 static int      cached_pct        = -1;
 static bool     cached_charging   = false;
@@ -27,6 +28,7 @@ static uint32_t last_charging_ms  = 0;
 static uint32_t last_pwr_ms       = 0;
 
 void power_hal_init(void) {
+    auto& pmu = driver_instance<XPowersPMU>();
     // pmu.begin() already ran in board_init(); just configure battery +
     // IRQ wiring here.
     pmu.enableBattDetection();
@@ -60,6 +62,7 @@ void power_hal_init(void) {
 }
 
 void power_hal_tick(void) {
+    auto& pmu = driver_instance<XPowersPMU>();
     uint32_t now = millis(); 
 
     if (now - last_charging_ms >= CHARGING_POLL_MS) {
@@ -99,3 +102,5 @@ bool power_hal_pwr_released(void) {
     if (pwr_released_flag) { pwr_released_flag = false; return true; }
     return false;
 }
+
+}  // namespace CLAWD_BOARD

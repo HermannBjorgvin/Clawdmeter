@@ -8,6 +8,8 @@
 #include <Arduino_GFX_Library.h>
 #include <lvgl.h>
 
+namespace CLAWD_BOARD {
+
 // C6 AMOLED-2.16 uses a CO5300 AMOLED panel (per the Waveshare
 // ESP32-C6-Touch-AMOLED-2.16 spec) — the same controller as the S3
 // AMOLED-2.16 sibling, so we drive it with Arduino_CO5300 and reuse that
@@ -100,3 +102,5 @@ void display_hal_round_area(int32_t* x1, int32_t* y1, int32_t* x2, int32_t* y2) 
     *x2 = *x2 | 1;
     *y2 = *y2 | 1;
 }
+
+}  // namespace CLAWD_BOARD

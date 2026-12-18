@@ -843,7 +843,7 @@ mod tests {
             };
             ipc::write_status(&paths, &snap).unwrap();
         };
-        status("v2.99.0");
+        status("v3.99.0");
         let p = paths.clone();
         let (view, cx) = cx.add_window_view(move |window, cx| {
             let overview = cx.new(|cx| OverviewView::new(p.clone(), cx));
@@ -857,16 +857,16 @@ mod tests {
         click(cx, "skip-firmware");
         overview.read_with(cx, |o, _| assert!(!o.update_available(), "no nudge and no Flash badge"));
         let saved = clawdmeter_core::Settings::load(&paths).unwrap().skipped_firmware;
-        assert_eq!(saved.as_deref(), Some("v2.99.0"));
+        assert_eq!(saved.as_deref(), Some("v3.99.0"));
 
         // The same release written without its `v` is still skipped.
-        status("2.99.0");
+        status("3.99.0");
         cx.executor().advance_clock(REFRESH * 2);
         cx.run_until_parked();
         overview.read_with(cx, |o, _| assert!(!o.update_available()));
 
         // A later release nudges again.
-        status("v2.99.1");
+        status("v3.99.1");
         cx.executor().advance_clock(REFRESH * 2);
         cx.run_until_parked();
         overview.read_with(cx, |o, _| assert!(o.update_available()));

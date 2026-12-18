@@ -3,9 +3,11 @@
 #include <Wire.h>
 #include <driver/gpio.h>
 
+namespace CLAWD_BOARD {
+
 // Assert the battery power-hold latch first (the board browns out on battery
 // otherwise), then bring up the shared I2C bus. Same shape as the LCD-1.54.
-extern "C" void board_init(void) {
+void board_init(void) {
     // Release the pad hold a power-off left behind (power.cpp latches BAT_EN
     // low before deep sleep), or the HIGH write below never reaches the pin.
     gpio_hold_dis((gpio_num_t)BAT_EN);
@@ -14,3 +16,5 @@ extern "C" void board_init(void) {
 
     Wire.begin(IIC_SDA, IIC_SCL);
 }
+
+}  // namespace CLAWD_BOARD

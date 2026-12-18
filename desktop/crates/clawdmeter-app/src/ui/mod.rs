@@ -63,6 +63,8 @@ macro_rules! bundled {
 
 const ASSETS: &[(&str, &[u8])] = bundled![
     "boards": [
+        "diy_esp32",
+        "wroom",
         "waveshare_amoled_216",
         "waveshare_amoled_216_c6",
         "waveshare_amoled_18",
@@ -155,7 +157,7 @@ impl AssetSource for Assets {
 /// Options for the window.
 #[derive(Debug, Clone, Default)]
 pub struct WindowArgs {
-    /// Flash page: a local release `manifest.json` to use instead of GitHub.
+    /// Flash page: a local release `manifest-v3.json` to use instead of GitHub.
     pub manifest: Option<std::path::PathBuf>,
 }
 

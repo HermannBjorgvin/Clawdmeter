@@ -6,7 +6,9 @@
 #include <esp_pm.h>
 #include <esp_system.h>
 
-extern "C" void board_init(void) {
+namespace CLAWD_BOARD {
+
+void board_init(void) {
     // First thing: on battery the PWR button holds the rail only while it is
     // pressed, until the expander's EXIO5 latches it.
     Wire.begin(IIC_SDA, IIC_SCL);
@@ -36,3 +38,5 @@ extern "C" void board_init(void) {
     // boot when debugging on battery.
     Serial.printf("{\"reset_reason\":%d}\n", (int)esp_reset_reason());
 }
+
+}  // namespace CLAWD_BOARD

@@ -1,3 +1,4 @@
+#include "../../hal/driver_instance.h"
 #include "../../hal/touch_hal.h"
 #include "board.h"
 #include <Arduino.h>
@@ -5,9 +6,11 @@
 
 // Built for the 2.1 (CST820) or, with BOARD_LCD28C, the 2.8C (GT911).
 
-#ifdef BOARD_LCD28C
-
 #include <TouchDrvGoodix.hpp>
+
+namespace CLAWD_BOARD {
+
+#ifdef BOARD_LCD28C
 
 // GT911 via SensorLib, the same driver the LCD-4 and 4848S040 ports use.
 // TP_RST is expander EXIO2, so SensorLib gets no pins: board_init() already
@@ -16,14 +19,13 @@
 // given, so the log reports the address it settled on. The controller is
 // polled. The Waveshare demo uses no swap or mirror.
 
-static TouchDrvGT911 touch;
-
 static bool     touch_ok      = false;
 static bool     touch_pressed = false;
 static uint16_t touch_x       = 0;
 static uint16_t touch_y       = 0;
 
 void touch_hal_init(void) {
+    auto& touch = driver_instance<TouchDrvGT911>();
     touch.setPins(-1, -1);
     // No pins passed to begin(): board_init() already started Wire, and
     // SensorLib would call Wire.setPins() on the running bus (an [E] log).
@@ -42,6 +44,7 @@ void touch_hal_init(void) {
 }
 
 void touch_hal_read(uint16_t* x, uint16_t* y, bool* pressed) {
+    auto& touch = driver_instance<TouchDrvGT911>();
     if (touch_ok) {
         const TouchPoints &pts = touch.getTouchPoints();
         if (pts.hasPoints()) {
@@ -120,3 +123,5 @@ void touch_hal_read(uint16_t* x, uint16_t* y, bool* pressed) {
 }
 
 #endif  // BOARD_LCD28C
+
+}  // namespace CLAWD_BOARD

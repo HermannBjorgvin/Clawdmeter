@@ -89,16 +89,77 @@ the flasher reports serial-port permission problems and how to resolve them.
 
 ![Choose a board](../desktop/docs/screenshots/flash-identify.png)
 
-For a browser-based flash, download the board's merged `<env>-<version>.bin`
-from the release. In Chrome or Edge, open [Espressif's web flasher](https://espressif.github.io/esptool-js/),
-connect the board, select the image at address `0x0`, and choose **Program**.
-The web flasher does not check that the image matches the chip on your board.
-Pick the image for your exact board. For example, the S3 and C6 ePaper-1.54
-boards look alike but need different images.
+For a browser install, use an ESP Web Tools installer with the
+`webtools-<board>.json` manifest for your exact model. It selects the
+matching boot files, application and board preset. The S3 and C6
+ePaper-1.54 boards look alike but use different chips. If you only have
+the release files, use **Flash** in the desktop app. Writing a
+`shared_*.bin` file at address zero would overwrite the boot area.
+
+### Wire your own display
+
+Use an ESP32, ESP32-S3 or ESP32-C6 with at least 4 MB of flash and a
+separately powered display module. For a board with a built-in display,
+choose its model in **Flash** to keep its buttons, power management and touch support.
+
+1. Connect a classic ESP32 through its USB serial adapter, or use the native USB
+   port on an S3 or C6. Open **Flash → Set up a custom board**.
+   Choose the controller, then select the USB port if prompted. Flash checks
+   your choice against the chip.
+2. Choose the screen by driver, resolution and bus. For a round CO5300
+   with 466×466 pixels, also match the module size so the image is centered.
+3. Match the GPIOs to your wiring. On SPI screens, SCK and MOSI may be
+   labelled SCL and SDA. Choose **None** for a hardwired reset or backlight.
+   BL expects an active-high PWM input. QSPI uses D0–D3 and requires reset.
+4. Select **Review firmware**, check the pins and install. Keep USB connected
+   until Flash verifies the saved settings.
+
+| Bus | Driver | Screen profiles |
+| --- | --- | --- |
+| SPI | ST7789 | 135×240, 170×320, 172×320, 240×240, 240×284, 240×320 |
+| SPI | ILI9341, ILI9342C or ILI9342E | 240×320 for ILI9341, 320×240 for ILI9342C/E |
+| SPI | ST7796 or JD9853 | 320×480 for ST7796, 172×320 for JD9853 |
+| QSPI | CO5300 | 368×448, 410×502, 466×466 round (two variants), 480×480 |
+| QSPI | SH8601 or RM690B0 | 368×448 or 466×466 round for SH8601, 450×600 for RM690B0 |
+
+If your hardware is missing, expand **Controller not listed?**, **Board not detected?**
+or **Screen not listed?** and choose **Copy prompt**. Paste it into your coding
+agent with a product link or datasheet. The prompt includes the controller family
+when known. It omits USB paths, device addresses and wiring.
+
+QSPI modules stay upright. The 135×240 screen supports 0° and 180°.
+Other SPI screens support all four rotations. If you’re changing the wiring
+on an existing build, disconnect the old screen before setup. Power down
+before attaching the replacement. The board can drive its saved pins until it
+receives the new settings.
+
+For example, [alexscemo’s 1.9″ ST7789 build](https://github.com/HermannBjorgvin/Clawdmeter/pull/242)
+uses 170×320, CS on GPIO 15, DC on GPIO 2 and an initial rotation of 180°.
+The other settings match the classic ESP32 defaults.
+
+![Choose a controller](../desktop/docs/screenshots/flash-controller.png)
+
+![Custom ESP32 wiring editor](../desktop/docs/screenshots/flash-wiring.png)
+
+A rotation chosen in **Device** takes precedence when Bluetooth reconnects.
+For updates, reconnect over USB. On a classic ESP32, choose **Set up a custom
+board → Update a configured board** and select the port.
+The app reads the display and wiring from the board, even on another computer.
+Select **Continue** to keep them or **Change display or wiring** to edit them.
+If setup was interrupted or the saved settings were erased, enter the wiring again.
+If the board won’t enter the bootloader, hold **BOOT**, tap **EN**, then
+release **BOOT** when the write starts.
+
+To clear Bluetooth pairings, hold **BOOT** for 3 seconds and release. Tap it for
+brightness on AMOLEDs and screens with a wired backlight. Custom boards have
+no touch input and use USB for firmware updates.
 
 ### Update over Bluetooth
 
-Once a board runs firmware that supports it, later updates need no cable.
+Bluetooth can carry usage data even when updates require USB.
+An update needs a second space in flash to hold the new firmware while
+the board keeps a working copy for recovery.
+
 With the board connected over Bluetooth, open **Flash** (or follow the
 update notice in the tray or on the Overview): the page leads with **Update
 over Bluetooth**, naming the board, the version it runs and the latest
@@ -116,9 +177,10 @@ on the computer's Bluetooth. Pairing and settings are kept.
   opens Flash.
 - The first firmware with Bluetooth updates has to be installed over USB.
   Until then the Flash page says so under the USB prompt.
-- Boards with 4 MB of flash (the Sunton ESP32-2432S024C and ESP32-2432S028R,
-  and the non-touch Waveshare ESP32-C6-LCD-1.47) have no room for a second
-  copy of the firmware and update over USB only.
+- The two Sunton boards (ESP32-2432S024C and ESP32-2432S028R) and the
+  non-touch Waveshare ESP32-C6-LCD-1.47 use a 4 MB layout with space
+  for one firmware copy. Update them over USB. Custom setups use that
+  same layout even on controllers with more flash.
 - The RGB-panel boards (Waveshare ESP32-S3-Touch-LCD-4, LCD-2.1 and LCD-2.8C,
   the 4848S040 and the SenseCap Indicator D1L) update over USB only for now:
   writing flash pauses their screen refresh, and a Bluetooth update hasn't
@@ -126,10 +188,18 @@ on the computer's Bluetooth. Pairing and settings are kept.
 - Keep the board on and near the computer. If the transfer stops partway
   (the link drops, you choose **Cancel**, or the board loses power), the
   board keeps the firmware it had.
-- The new firmware is kept once the board has reconnected to your computer
-  and taken the app's first update (or a minute after reconnecting). If it
-  can't get that far, turn the board off and on: it goes back to the
-  previous firmware. A USB flash always works as a fallback.
+- Moving from 2.9.0, 2.9.1 or 2.9.2 firmware to v3? Install the
+  [latest desktop app](https://github.com/HermannBjorgvin/Clawdmeter/releases/latest)
+  first. Older apps may offer a desktop download for 2.9.2, which only
+  exists as firmware. You can go straight to v3 over Bluetooth on a
+  compatible board with official firmware. Use USB for a custom build.
+- Firmware 2.9.2 shows a reminder at startup for 15 seconds. Tap the
+  screen or press a supported input button to dismiss it early. It goes away
+  permanently when you install v3 firmware.
+- Leave the app running until it confirms the board and version after
+  restart. If the board resets first or gets no confirmation within
+  three minutes, it returns to the previous firmware. If Bluetooth
+  doesn't reconnect, try pairing again or use USB.
 - Only the computer the board is paired with can start an update, only with
   firmware built for that board, and only after someone allows it on the
   board itself. Nothing is installed without that tap or press.

@@ -1,5 +1,7 @@
 #pragma once
 
+namespace CLAWD_BOARD {
+
 // Two shipping hardware revisions of the Waveshare 1.8" AMOLED differ only in
 // their bonded panel module:
 //   - original: SH8601 display (QSPI) + FT3168 touch (I2C 0x38)
@@ -16,3 +18,5 @@ enum BoardRev {
 
 // Valid only after board_init() has run.
 BoardRev board_rev(void);
+
+}  // namespace CLAWD_BOARD

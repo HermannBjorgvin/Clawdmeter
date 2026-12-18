@@ -1,78 +1,56 @@
-//! Send a firmware image to the paired Clawdmeter over Bluetooth without the
-//! app, for trying updates on hardware:
+//! Test a v3 release on hardware with the normal identity checks and boot confirmation.
 //!
 //! ```text
-//! cargo run -p clawdmeter-ble --example ota -- <image.bin> [env] [--with-response]
+//! cargo run -p clawdmeter-ble --example ota -- <dist-dir> [env] [--with-response]
 //! ```
 //!
-//! `--with-response` sends every data frame with response, the path a
-//! stalled transfer falls back to.
-//!
-//! `image.bin` is PlatformIO's application image
-//! (`firmware/.pio/build/<env>/firmware.bin`) or a release's merged image
-//! (its app partition is cut out). `env` defaults to the one the board
-//! reports. Quit the Clawdmeter app first so nothing else writes to the
-//! board meanwhile. Ctrl-C cancels (the board keeps its firmware).
+//! Quit the desktop app first. Use the directory containing manifest-v3.json
+//! and the shared application. The optional env must match the paired device.
+//! `--with-response` uses acknowledged writes for every DATA frame.
+//! Ctrl-C cancels the transfer before verification.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use clawdmeter_ble::{AddressCache, Bluetooth, DeviceLink, LinkOptions, UpdateProgress};
+use clawdmeter_ble::{AddressCache, Bluetooth, DeviceLink, LinkOptions, UpdateError, UpdateProgress};
+use clawdmeter_flash::delivery::{self, Firmware, Via};
+use clawdmeter_flash::{release, Manifest};
 
-/// A merged image's application part (partition table at 0x8000, first
-/// `app` entry), or the file itself when it has no partition table.
-fn app_part(image: &[u8]) -> &[u8] {
-    let Some(table) = image.get(0x8000..0x8C00) else { return image };
-    let off = table
-        .as_chunks::<32>()
-        .0
-        .iter()
-        .take_while(|e| e[..2] == [0xAA, 0x50])
-        .find_map(|e| (e[2] == 0x00).then(|| u32::from_le_bytes([e[4], e[5], e[6], e[7]]) as usize));
-    match off.and_then(|o| image.get(o..)) {
-        Some(app) => app,
-        None => image,
-    }
-}
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 #[tokio::main(flavor = "current_thread")]
-async fn main() {
+async fn main() -> Result<()> {
     let with_response = std::env::args().any(|a| a == "--with-response");
     let mut args = std::env::args().skip(1).filter(|a| a != "--with-response");
-    let Some(path) = args.next() else {
-        eprintln!("usage: ota <image.bin> [env]");
-        std::process::exit(2);
-    };
-    let file = std::fs::read(&path).unwrap_or_else(|e| {
-        eprintln!("{path}: {e}");
-        std::process::exit(1);
-    });
-    let image = app_part(&file).to_vec();
-    if image.first() != Some(&0xE9) {
-        eprintln!("{path} isn't an ESP application image");
-        std::process::exit(1);
-    }
-
+    let dist = std::path::PathBuf::from(args.next().ok_or("usage: ota <dist-dir> [env] [--with-response]")?);
+    let manifest = Manifest::parse(&std::fs::read_to_string(dist.join(delivery::CATALOG))?)?;
+    release::check_firmware(release::installer_version(), &manifest.version)?;
+    let manifest = delivery::for_installer(manifest)?;
     let bt = Bluetooth::default();
     let cache = AddressCache::new(std::env::temp_dir().join("clawdmeter-ota-example-address"));
-    let (link, _events) = DeviceLink::open(&bt, &cache, &LinkOptions::default()).await.unwrap_or_else(|e| {
-        eprintln!("couldn't connect: {e}");
-        std::process::exit(1);
-    });
-    let Some(info) = link.info().cloned() else {
-        eprintln!("the board's firmware predates Bluetooth updates; flash it over USB once");
-        std::process::exit(1);
-    };
-    println!("board: {} {} (update slot {} bytes)", info.env, info.ver, info.ota_slot);
-    let Some(mut updater) = link.updater() else {
-        eprintln!("this board can't take updates over Bluetooth");
-        std::process::exit(1);
-    };
+    let (link, _events) = DeviceLink::open(&bt, &cache, &LinkOptions::default()).await?;
+    let mut updater = link.updater().ok_or("this board cannot update over Bluetooth")?;
     if with_response {
         updater = updater.with_response();
     }
-    let env = args.next().unwrap_or(info.env);
+    let info = updater.info();
+    let env = args.next().unwrap_or_else(|| info.env.clone());
+    let board = manifest.board(&env).ok_or("unknown board")?;
+    if env != info.env
+        || !delivery::can_update(
+            &env,
+            &info.ver,
+            &manifest.version,
+            info.ota_slot,
+            board.app.size.unwrap_or_default() as usize,
+        )
+    {
+        return Err("the paired board, version or update slot does not match this release".into());
+    }
+    println!("board: {} {} (update slot {} bytes)", info.env, info.ver, info.ota_slot);
+    let firmware = Firmware::local(&manifest, board, &dist, Via::Bluetooth)?;
+    let image = firmware.app();
 
     let cancel = Arc::new(AtomicBool::new(false));
     let c = cancel.clone();
@@ -84,7 +62,7 @@ async fn main() {
     let mut shown = u32::MAX;
     let r = updater
         .run(
-            &image,
+            image,
             &env,
             |p| match p {
                 UpdateProgress::Starting => println!("starting ({} bytes for {env})", image.len()),
@@ -105,10 +83,34 @@ async fn main() {
         )
         .await;
     match r {
-        Ok(()) => println!("done in {:.0} s; the board restarts into it", start.elapsed().as_secs_f32()),
-        Err(e) => {
-            eprintln!("{e}");
-            std::process::exit(1);
-        }
+        Ok(()) | Err(UpdateError::LostAfterEnd) => println!("waiting for reboot and confirmation"),
+        Err(e) => return Err(e.into()),
     }
+    let key = link.key().to_owned();
+    link.close().await;
+    drop(updater);
+    drop(link);
+    let opts = LinkOptions { required_key: Some(key.clone()), ..Default::default() };
+    tokio::time::timeout(Duration::from_secs(180), async {
+        loop {
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            let Ok((link, _events)) = DeviceLink::open(&bt, &cache, &opts).await else { continue };
+            let updater = link.updater().ok_or("no update service after restart")?;
+            let info = updater.info();
+            if !key.eq_ignore_ascii_case(link.key())
+                || info.env != env
+                || info.ver.trim_start_matches(['v', 'V']) != manifest.version.trim_start_matches(['v', 'V'])
+            {
+                return Err("peripheral, board ID or version changed after restart".into());
+            }
+            match updater.accept_boot().await {
+                Ok(()) => return Ok::<(), Box<dyn std::error::Error>>(()),
+                Err(UpdateError::Link(_) | UpdateError::Timeout(_)) => link.close().await,
+                Err(e) => return Err(e.into()),
+            }
+        }
+    })
+    .await??;
+    println!("confirmed {} on {env} in {:.0}s", manifest.version, start.elapsed().as_secs_f32());
+    Ok(())
 }

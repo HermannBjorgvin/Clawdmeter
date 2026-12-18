@@ -3,6 +3,8 @@
 #include <Arduino.h>
 #include <Arduino_GFX_Library.h>
 
+namespace CLAWD_BOARD {
+
 // ST7789 over an 8-bit i80 parallel bus (Arduino_ESP32LCD8). The panel has no
 // brightness command; brightness is a LEDC PWM duty on the backlight GPIO, so
 // the idle fade works unchanged.
@@ -44,3 +46,5 @@ void display_hal_tick(void) {
 void display_hal_round_area(int32_t* x1, int32_t* y1, int32_t* x2, int32_t* y2) {
     (void)x1; (void)y1; (void)x2; (void)y2;
 }
+
+}  // namespace CLAWD_BOARD

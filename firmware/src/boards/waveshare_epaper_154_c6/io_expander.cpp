@@ -3,6 +3,8 @@
 #include <Arduino.h>
 #include <Wire.h>
 
+namespace CLAWD_BOARD {
+
 // TCA9554 register map
 #define IOX_REG_INPUT    0x00
 #define IOX_REG_OUTPUT   0x01
@@ -60,3 +62,5 @@ bool io_expander_get(uint8_t pin) {
     if (!read_reg(IOX_REG_INPUT, v)) return false;
     return (v & (1u << pin)) != 0;
 }
+
+}  // namespace CLAWD_BOARD

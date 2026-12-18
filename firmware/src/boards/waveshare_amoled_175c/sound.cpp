@@ -4,6 +4,8 @@
 #include <Arduino.h>
 #include "../../chime.h"
 
+namespace CLAWD_BOARD {
+
 static void amp_enable(bool on) {
     digitalWrite(SND_PA_PIN, on ? HIGH : LOW);
 }
@@ -20,3 +22,5 @@ void sound_hal_init(void) {
 void sound_hal_tick(void) { chime_tick(); }
 void sound_hal_chime(void) { chime_play(); }
 void sound_hal_tune(float gain, int volume) { chime_tune(gain, volume); }
+
+}  // namespace CLAWD_BOARD

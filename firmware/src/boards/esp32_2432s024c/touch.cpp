@@ -5,6 +5,8 @@
 #include <Arduino.h>
 #include <Wire.h>
 
+namespace CLAWD_BOARD {
+
 static bool read_touch_sample(uint8_t* data, size_t size) {
     Wire.beginTransmission(TP_ADDR);
     Wire.write(0x01);
@@ -67,3 +69,5 @@ void touch_hal_read(uint16_t* x, uint16_t* y, bool* pressed) {
     }
     *pressed = true;
 }
+
+}  // namespace CLAWD_BOARD

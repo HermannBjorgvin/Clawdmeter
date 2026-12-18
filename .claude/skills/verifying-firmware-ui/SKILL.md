@@ -1,6 +1,6 @@
 ---
 name: verifying-firmware-ui
-description: Checks firmware UI and Clawd behaviour changes visually - the simulator grid (every panel at once, scripted, deterministic), single-sim screenshots (SIM_SHOTS, SIM_CMDS, SIM_TAPS), director walkthroughs, then `clawd <beat>` + `screenshot` on a connected board, with the C6 no-screenshot limit. Use after any change to the meters, Clawd, the face, layouts or LVGL drawing, when asked to screenshot the device or simulator, or before opening a firmware UI PR.
+description: Checks firmware UI and Clawd behaviour changes visually - the simulator grid (every panel at once, scripted, deterministic), single-sim screenshots (SIM_SHOTS, SIM_CMDS, SIM_TAPS), director walkthroughs, then `clawd <beat>` + `screenshot` on a connected board, including boards without PSRAM. Use after any change to the meters, Clawd, the face, layouts or LVGL drawing, when asked to screenshot the device or simulator, or before opening a firmware UI PR.
 ---
 
 # Verifying firmware UI
@@ -40,11 +40,10 @@ run the same script on both versions.
 
 ## Single simulator
 
-The sim runs the full firmware loop unmodified in an SDL2 window (director,
-meters, idle fade, pair gesture, payload/signals, rate math, chime logic);
-only `ble.cpp`/`chime.cpp` are stubs. It needs SDL2 dev files
-(`libsdl2-dev` / `brew install sdl2`); if they're missing, ask the user to
-install them. Build from the repo root, run from `firmware/`:
+The simulator exercises the UI, director, idle fade, gestures and payload
+handling. It uses a simulated HAL, BLE and OTA. A screenshot cannot verify
+preset selection, actual flash writes or rollback. Use SDL2 development
+files (`libsdl2-dev` or `brew install sdl2`). Build from the repo root, run from `firmware/`:
 
 ```bash
 pio run -d firmware -e sim
@@ -90,7 +89,7 @@ sizes in `firmware/test/test_layout` (466×466 with `SIM_CIRCLE=1`, 450×600,
 meters text): run `pio test -d firmware -e native -f test_layout` first. It
 checks every supported panel shape with the real fonts and names what leaves
 the glass, overlaps or doesn't fit. Then diff before/after sim captures at
-the four sizes on main: they should be pixel-identical unless the change is
+the affected grid profiles: they should be pixel-identical unless the change is
 meant to show there. Attention captures vary run to run (sprite and scroll
 timing), so compare those against several base runs.
 
@@ -123,9 +122,10 @@ each UI iteration:
 
 There's no need to edit the boot screen in `main.cpp` to reach a state.
 
-**C6 boards can't be captured** (no PSRAM for the snapshot). Verify C6
-changes in the sim at 480×480 / 368×448 and say in the PR that the C6 panel
-needs eyeballing on hardware.
+**Snapshots need PSRAM.** On C6, both Sunton CYDs and other boards
+without PSRAM, inspect the panel directly. For a simulator check use
+the actual dimensions, shape, rotation and controls of the preset.
+Use a photo for physical color, offsets or touch alignment.
 
 ## Reporting
 

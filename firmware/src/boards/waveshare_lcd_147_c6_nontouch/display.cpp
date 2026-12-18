@@ -3,6 +3,8 @@
 #include <Arduino.h>
 #include <Arduino_GFX_Library.h>
 
+namespace CLAWD_BOARD {
+
 // Matches the Waveshare C6 LCD pin definition used by the LVGL 9 example
 // linked from Waveshare's board documentation. The SD card shares this bus.
 static Arduino_DataBus* bus;
@@ -37,3 +39,5 @@ void display_hal_tick(void) {}
 void display_hal_round_area(int32_t* x1, int32_t* y1, int32_t* x2, int32_t* y2) {
     (void)x1; (void)y1; (void)x2; (void)y2;
 }
+
+}  // namespace CLAWD_BOARD

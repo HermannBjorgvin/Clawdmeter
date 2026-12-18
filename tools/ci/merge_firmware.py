@@ -1,208 +1,166 @@
 #!/usr/bin/env python3
-"""Merge one built PlatformIO env into a single image flashed at offset 0x0.
+"""Package one raw family application, plus USB boot prefixes and preset data.
 
-Run with the Python that has PlatformIO installed (its API resolves the board
-config) and after `pio run -e <env>` has finished, in the same environment
-(same PLATFORMIO_BUILD_FLAGS): `pio project metadata` re-runs the build graph,
-and a flag mismatch would make PlatformIO clean the build directory.
+    pio run -d firmware -e shared_esp32s3
+    python tools/ci/merge_firmware.py --env shared_esp32s3 --version v3.0.0 --out-dir dist
 
-    python tools/ci/merge_firmware.py --env waveshare_amoled_216 \
-        --version v1.9.0 --out-dir dist
-
-Produces, in --out-dir:
-    <env>-<version>.bin    bootloader + partition table + boot_app0 + app
-    <env>-<version>.json   sidecar {env, chip, flash_size, file, sha256, ...}
-                           consumed by make_manifest.py
-
-Where each input comes from:
-  * images + offsets   `pio project metadata` (extra.flash_images), the same
-                       list `pio run -t upload` writes
-  * app offset         the first app partition in the built partitions.bin
-  * chip               the chip id in bootloader.bin's extended header
-  * flash mode/freq/size  the board config (with board_* overrides from
-                       platformio.ini), using the same rules as the
-                       pioarduino builder's own firmware.factory.bin step
-
-If PlatformIO also produced firmware.factory.bin, the merged image must match
-it byte for byte; a mismatch fails the run, since it means the rules above
-have drifted from the platform's.
+Only bootloaders and partition tables vary with flash size. Never merge the
+application into these assets or edit its header: OTA and USB use the same file.
 """
 
 import argparse
 import hashlib
 import json
 import os
+import shlex
+from pathlib import Path
 import struct
 import subprocess
 import sys
-from pathlib import Path
+import tempfile
 
-REPO = Path(__file__).resolve().parents[2]
+from hardware_envs import DEFAULT_INI, presets
 
-# esptool's chip ids (esp_image_header_t.chip_id) -> esptool --chip names
-CHIP_IDS = {
-    0x0000: "esp32",
-    0x0002: "esp32s2",
-    0x0005: "esp32c3",
-    0x0009: "esp32s3",
-    0x000C: "esp32c2",
-    0x000D: "esp32c6",
-    0x0010: "esp32h2",
-    0x0012: "esp32p4",
-    0x0017: "esp32c5",
-}
+CHIP_IDS = {"esp32": 0x00, "esp32s3": 0x09, "esp32c6": 0x0D}
+APP_OFFSET = 0x10000
+PROFILE_SIZE = 0x1000
+# Match v2.9.x exactly through the end of the last app slot. USB allocates
+# one sector of the unused SPIFFS space to a profile, leaving NVS intact.
+SLOT_SIZES = {4: 0x300000, 8: 0x330000, 16: 0x640000, 32: 0xC80000}
 
 
-def run_json(cmd: list[str], cwd: Path) -> dict:
-    out = subprocess.run(cmd, cwd=cwd, check=True, capture_output=True, text=True)
-    # pio may print notices before the JSON; take the first line that parses
-    for line in out.stdout.splitlines():
-        line = line.strip()
-        if line.startswith("{"):
-            return json.loads(line)
-    raise RuntimeError(f"no JSON in output of {' '.join(cmd)}:\n{out.stdout}")
+def profile_offset(mb: int) -> int:
+    return APP_OFFSET + SLOT_SIZES[mb] * (1 if mb == 4 else 2)
 
 
-def chip_from_bootloader(path: Path) -> str:
-    data = path.read_bytes()[:24]
-    if len(data) < 24 or data[0] != 0xE9:
-        raise ValueError(f"{path} is not an ESP image (magic {data[:1].hex()})")
-    # 8-byte common header, then extended header: wp_pin(1) spi_drv(3) chip_id(2)
-    (chip_id,) = struct.unpack_from("<H", data, 12)
-    if chip_id not in CHIP_IDS:
-        raise ValueError(f"unknown chip id 0x{chip_id:04x} in {path}")
-    return CHIP_IDS[chip_id]
+def profile_data(env: str) -> bytes:
+    body = f"CM-PROFILE-1\n{env}\n".encode("ascii")
+    if len(env) > 40:  # firmware profile::MAX_ID and OTA BEGIN
+        raise ValueError(f"preset name too long: {env}")
+    body = body.ljust(64, b"\x00")
+    return (body + hashlib.sha256(body).digest()).ljust(PROFILE_SIZE, b"\xff")
 
 
-def app_offset_from_partitions(path: Path) -> int:
-    data = path.read_bytes()
-    for i in range(0, len(data) - 31, 32):
-        magic, ptype, _subtype, offset, _size = struct.unpack_from("<HBBII", data, i)
-        if magic == 0xEBEB:  # MD5 checksum entry
-            continue
-        if magic != 0x50AA:  # end of table
-            break
-        if ptype == 0x00:  # first app partition (factory or ota_0) is the boot target
-            return offset
-    raise ValueError(f"no app partition in {path}")
+def partition_csv(mb: int) -> str:
+    slot = SLOT_SIZES[mb]
+    profile = profile_offset(mb)
+    spiffs = profile + PROFILE_SIZE
+    coredump = (mb << 20) - 0x10000
+    # The published 32 MiB table has a gap before coredump.
+    end = 0x1FD0000 if mb == 32 else coredump
+    rows = [
+        "nvs, data, nvs, 0x9000, 0x5000",
+        "otadata, data, ota, 0xe000, 0x2000",
+        f"app0, app, ota_0, {APP_OFFSET:#x}, {slot:#x}",
+    ]
+    if mb != 4:
+        rows.append(f"app1, app, ota_1, {APP_OFFSET + slot:#x}, {slot:#x}")
+    rows.extend([
+        f"cm_profile, 0x40, 0x00, {profile:#x}, {PROFILE_SIZE:#x}",
+        f"spiffs, data, spiffs, {spiffs:#x}, {end - spiffs:#x}",
+        f"coredump, data, coredump, {coredump:#x}, 0x10000",
+    ])
+    return "\n".join(rows) + "\n"
 
 
-def normalize_freq(freq: str) -> str:
-    return f"{int(str(freq).replace('L', '')) // 1_000_000}m"
+def check_chip(data: bytes, chip: str) -> None:
+    if len(data) < 24 or data[0] != 0xE9 or struct.unpack_from("<H", data, 12)[0] != CHIP_IDS[chip]:
+        raise ValueError(f"expected an ESP image for {chip}")
 
 
-def board_flash_params(project_dir: Path, env: str) -> dict:
-    """Flash mode/freq/size exactly as pioarduino's esp32_create_combined_bin."""
-    from platformio.platform.factory import PlatformFactory
-    from platformio.project.config import ProjectConfig
-
-    os.chdir(project_dir)
-    cfg = ProjectConfig.get_instance(str(project_dir / "platformio.ini"))
-    section = f"env:{env}"
-    platform = PlatformFactory.from_env(env, autoinstall=False)
-    board = platform.board_config(cfg.get(section, "board"))
-    # board_build.x / board_upload.x in platformio.ini override the board JSON
-    for opt in cfg.options(section):
-        if opt.startswith("board_") and "." in opt:
-            board.update(opt[len("board_"):], cfg.get(section, opt))
-
-    framework = "_".join(cfg.get(section, "framework", []) or ["arduino"])
-    default_mem = f"{board.get('build.flash_mode', 'dio')}_{board.get('build.psram_type', 'qspi')}"
-    memory_type = board.get("build.memory_type",
-                            board.get(f"build.{framework}.memory_type", default_mem))
-
-    mode = board.get("build.flash_mode", "dio")
-    if memory_type in ("opi_opi", "opi_qspi"):
-        mode = "dout"
-    elif mode in ("qio", "qout"):
-        mode = "dio"
-
-    freq = board.get("build.f_image", board.get("build.f_flash", "40000000L"))
-    return {
-        "mcu": board.get("build.mcu"),
-        "flash_mode": mode,
-        "flash_freq": normalize_freq(freq),
-        "flash_size": board.get("upload.flash_size", "4MB"),
-    }
+def check_app(app: bytes, chip: str, mb: int) -> None:
+    check_chip(app, chip)
+    if len(app) > SLOT_SIZES[mb]:
+        raise ValueError(f"{chip} application ({len(app)} bytes) exceeds {mb}MB layout's app slot")
+    if app[23] != 1 or hashlib.sha256(app[:-32]).digest() != app[-32:]:
+        raise ValueError(f"invalid {chip} application digest")
+    if f"CM-SHARED-1:{chip}\0".encode() not in app:
+        raise ValueError(f"missing shared application marker for {chip}")
+    for env, (family, _) in presets().items():
+        if family == chip and env.encode() + b"\0" not in app:
+            raise ValueError(f"missing preset ID {env} in {chip} application")
 
 
-def sha256(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
+def boot_prefix(factory: bytes, chip: str, mb: int, generator: Path) -> bytes:
+    """Retain PlatformIO's flash mode, frequency and OTA selection image."""
+    start = 0x1000 if chip == "esp32" else 0
+    check_chip(factory[start:0x8000], chip)
+    with tempfile.TemporaryDirectory() as tmp:
+        src = Path(tmp) / "partitions.csv"
+        table = Path(tmp) / "partitions.bin"
+        boot = Path(tmp) / "bootloader.bin"
+        ota = Path(tmp) / "boot_app0.bin"
+        out = Path(tmp) / "prefix.bin"
+        src.write_text(partition_csv(mb))
+        subprocess.run([sys.executable, str(generator), "--flash-size", f"{mb}MB",
+                        str(src), str(table)], check=True)
+        boot.write_bytes(factory[start:0x8000])
+        ota.write_bytes(factory[0xE000:APP_OFFSET])
+        subprocess.run([sys.executable, "-m", "esptool", "--chip", chip, "merge-bin",
+                        "--flash-size", f"{mb}MB", "-o", str(out),
+                        hex(start), str(boot), "0x8000", str(table), "0xe000", str(ota)],
+                       check=True)
+        data = out.read_bytes()
+    if len(data) != APP_OFFSET or data[start + 3] >> 4 != mb.bit_length() - 1:
+        raise ValueError(f"incorrect bootloader flash size for {chip} {mb}MB")
+    return data
 
 
-def main() -> int:
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--env", required=True)
-    ap.add_argument("--version", required=True, help="release tag, e.g. v1.9.0")
-    ap.add_argument("--project-dir", type=Path, default=REPO / "firmware")
-    ap.add_argument("--out-dir", type=Path, default=REPO / "dist")
-    ap.add_argument("--pio", default=os.environ.get("PIO", "pio"),
-                    help="pio executable (default: $PIO or 'pio')")
-    args = ap.parse_args()
+def package_family(chip: str, version: str, build: Path, dist: Path, generator: Path) -> None:
+    boards = {env: mb for env, (family, mb) in presets().items() if family == chip}
+    app = (build / "firmware.bin").read_bytes()
+    factory = (build / "firmware.factory.bin").read_bytes()
+    if factory[APP_OFFSET:] != app:
+        raise ValueError(f"factory image does not contain this build at {APP_OFFSET:#x}")
+    check_app(app, chip, min(boards.values()))
+    dist.mkdir(parents=True, exist_ok=True)
+    hashes = {}
 
-    project_dir = args.project_dir.resolve()
-    out_dir = args.out_dir.resolve()
-    out_dir.mkdir(parents=True, exist_ok=True)
-    build_dir = project_dir / ".pio" / "build" / args.env
+    def emit(stem: str, data: bytes) -> None:
+        name = f"{stem}-{version}.bin"
+        (dist / name).write_bytes(data)
+        hashes[name] = hashlib.sha256(data).hexdigest()
 
-    meta = run_json([args.pio, "project", "metadata", "-d", str(project_dir),
-                     "-e", args.env, "--json-output"], cwd=project_dir)[args.env]
-    images = [(int(i["offset"], 16), Path(i["path"])) for i in meta["extra"]["flash_images"]]
-    app = build_dir / "firmware.bin"
-    partitions = next((p for _, p in images if p.name == "partitions.bin"),
-                      build_dir / "partitions.bin")
-    bootloader = next((p for o, p in images if o == 0), build_dir / "bootloader.bin")
-    for p in [app, partitions, bootloader, *(p for _, p in images)]:
-        if not p.is_file():
-            print(f"missing build output: {p} (run `pio run -e {args.env}` first)",
-                  file=sys.stderr)
-            return 1
+    emit(f"shared_{chip}", app)
+    for mb in sorted(set(boards.values())):
+        emit(f"boot_{chip}_{mb}MB", boot_prefix(factory, chip, mb, generator))
+    for env in boards:
+        emit(f"preset_{env}", profile_data(env))
+    (dist / f"shared_{chip}-{version}.json").write_text(json.dumps(hashes, indent=2) + "\n")
+    print(f"{chip}: {len(app)} application bytes, {len(boards)} presets")
 
-    app_offset = app_offset_from_partitions(partitions)
-    chip = chip_from_bootloader(bootloader)
-    params = board_flash_params(project_dir, args.env)
-    if params["mcu"] and params["mcu"] != chip:
-        print(f"board mcu {params['mcu']} != bootloader chip {chip}", file=sys.stderr)
-        return 1
 
-    name = f"{args.env}-{args.version}.bin"
-    out = out_dir / name
-    parts: list[str] = []
-    for offset, path in sorted([*images, (app_offset, app)]):
-        parts += [hex(offset), str(path)]
-    cmd = [sys.executable, "-m", "esptool", "--chip", chip, "merge-bin",
-           "-o", str(out),
-           "--flash-mode", params["flash_mode"],
-           "--flash-freq", params["flash_freq"],
-           "--flash-size", params["flash_size"], *parts]
-    print("+", " ".join(cmd), flush=True)
-    subprocess.run(cmd, check=True)
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--env", required=True, choices=[f"shared_{chip}" for chip in CHIP_IDS])
+    parser.add_argument("--version", required=True)
+    parser.add_argument("--out-dir", type=Path, default=Path("dist"))
+    parser.add_argument("--usb-preset", help="also print a local USB flash command for this preset")
+    args = parser.parse_args()
+    chip = args.env.removeprefix("shared_")
+    if args.usb_preset and presets().get(args.usb_preset, (None,))[0] != chip:
+        parser.error("USB preset must belong to the selected family")
+    core = Path(os.environ.get("PLATFORMIO_CORE_DIR", Path.home() / ".platformio"))
+    packages = Path(os.environ.get("PLATFORMIO_PACKAGES_DIR", core / "packages"))
+    workspace = Path(os.environ.get("PLATFORMIO_WORKSPACE_DIR", DEFAULT_INI.parent / ".pio"))
+    build = Path(os.environ.get("PLATFORMIO_BUILD_DIR", workspace / "build"))
+    package_family(chip, args.version, build / args.env, args.out_dir,
+                   packages / "framework-arduinoespressif32/tools/gen_esp32part.py")
+    if args.usb_preset:
+        from make_webtools_manifest import split_image
 
-    factory = build_dir / "firmware.factory.bin"
-    if factory.is_file() and factory.read_bytes() != out.read_bytes():
-        print(f"{out.name} differs from PlatformIO's {factory}; the flash-parameter "
-              "rules in this script no longer match the platform's", file=sys.stderr)
-        return 1
-
-    info = {
-        "env": args.env,
-        "chip": chip,
-        "flash_size": params["flash_size"],
-        "flash_mode": params["flash_mode"],
-        "flash_freq": params["flash_freq"],
-        "app_offset": hex(app_offset),
-        "file": name,
-        "size": out.stat().st_size,
-        "sha256": sha256(out),
-    }
-    (out_dir / f"{args.env}-{args.version}.json").write_text(json.dumps(info, indent=2) + "\n")
-    print(json.dumps(info, indent=2))
-    return 0
+        mb = presets()[args.usb_preset][1]
+        suffix = f"-{args.version}.bin"
+        parts = split_image(args.out_dir, f"boot_{chip}_{mb}MB{suffix}", 0)
+        parts.extend([
+            {"offset": APP_OFFSET, "path": f"shared_{chip}{suffix}"},
+            {"offset": profile_offset(mb), "path": f"preset_{args.usb_preset}{suffix}"},
+        ])
+        command = ["python", "-m", "esptool", "--chip", chip, "--port", "PORT", "write-flash"]
+        for part in parts:
+            command.extend([hex(part["offset"]), str(args.out_dir / part["path"])])
+        print(shlex.join(command))
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    main()

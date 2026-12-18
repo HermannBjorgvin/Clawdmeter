@@ -32,9 +32,11 @@ frames.
 | --- | --- |
 | `--page overview\|device\|flash\|accounts\|hooks\|settings` | A sidebar page |
 | `--setup welcome\|board\|flash\|pair\|hooks\|done` | A setup-wizard step |
-| `--board none\|fresh\|current\|old` | No board / board needing firmware / up to date / outdated |
-| `--env ENV` | The env a `current`/`old` board's firmware reports (default `waveshare_amoled_216`); `waveshare_lcd_21` shows the Identify page with a sibling (the 2.8C) and the rest folded |
-| `--flash-to identify\|firmware\|flash\|done` | The flasher advanced to a step |
+| `--board none\|fresh\|current\|old\|custom` | No USB board, blank board, current firmware, old firmware or a fresh custom setup |
+| `--env ENV` | Stable preset ID. Use `--board old --env diy_esp32` for a configured custom board. |
+| `--flash-to identify\|controller\|ports\|wiring\|firmware\|flash\|done` | Walk Flash to the requested screen |
+| `--panel N` | With `--board custom --env diy_esp32s3 --flash-to wiring`, select a panel by its ID in `firmware/src/boards/diy_esp32/catalog.def` |
+| `--bluetooth on\|same\|newer\|usb-only\|old` | Use with `--page flash --board none` to compare update, reinstall, newer firmware, single-slot and pre-OTA states. The transfer is simulated. |
 | `--status off` | The daemon not running |
 | `--accounts retrying` | A second, rate-limited account |
 | `--refresh wait\|checking` | Overview refresh button waiting out the gap / mid-check |

@@ -1473,7 +1473,7 @@ mod tests {
         assert!(shape.session && shape.weekly);
 
         let older = StatusSnapshot {
-            latest_firmware: Some("2.5.0".into()),
+            latest_firmware: Some("3.0.0".into()),
             device_firmware: Some("2.4.0".into()),
             ..Default::default()
         };
@@ -1532,24 +1532,24 @@ mod tests {
     fn the_update_offer_puts_the_app_first() {
         let settings = Settings::from_config(&Default::default(), &Paths::under(std::path::Path::new("/home/u")), None);
         let both_behind = StatusSnapshot {
-            latest_firmware: Some("2.9.0".into()),
-            device_firmware: Some("2.8.0".into()),
+            latest_firmware: Some("3.0.0".into()),
+            device_firmware: Some("2.9.1".into()),
             ..Default::default()
         };
-        let app = Some(Update::App("v2.9.0".into()));
-        let firmware = Some(Update::Firmware("v2.9.0".into()));
-        assert_eq!(update_offer(&both_behind, &settings, true, "2.8.0"), app, "the app first");
-        assert_eq!(update_offer(&both_behind, &settings, true, "2.9.0"), firmware, "then the board");
-        assert_eq!(update_offer(&both_behind, &settings, false, "2.8.0"), firmware, "dev builds get no app offer");
-        let skipped = Settings { skipped_update: Some("2.9.0".into()), ..settings.clone() };
-        assert_eq!(update_offer(&both_behind, &skipped, true, "2.8.0"), None, "the firmware waits for the app");
+        let app = Some(Update::App("v3.0.0".into()));
+        let firmware = Some(Update::Firmware("v3.0.0".into()));
+        assert_eq!(update_offer(&both_behind, &settings, true, "2.9.1"), app, "the app first");
+        assert_eq!(update_offer(&both_behind, &settings, true, "3.0.0"), firmware, "then the board");
+        assert_eq!(update_offer(&both_behind, &settings, false, "2.9.1"), firmware, "dev builds get no app offer");
+        let skipped = Settings { skipped_update: Some("3.0.0".into()), ..settings.clone() };
+        assert_eq!(update_offer(&both_behind, &skipped, true, "2.9.1"), None, "the firmware waits for the app");
         let no_checks = Settings { update_check: false, ..settings.clone() };
-        assert_eq!(update_offer(&both_behind, &no_checks, true, "2.8.0"), None);
-        assert_eq!(update_offer(&both_behind, &no_checks, true, "2.9.0"), firmware, "as the Overview's nudge does");
-        let board_current = StatusSnapshot { device_firmware: Some("2.9.0".into()), ..both_behind.clone() };
-        assert_eq!(update_offer(&board_current, &settings, true, "2.8.0"), app, "the board flashed elsewhere");
-        assert_eq!(update_offer(&board_current, &settings, true, "2.9.0"), None);
-        assert_eq!(Update::App("v2.9.0".into()).label(), "Update Clawdmeter to v2.9.0");
-        assert_eq!(Update::Firmware("v2.9.0".into()).label(), "Update firmware to v2.9.0");
+        assert_eq!(update_offer(&both_behind, &no_checks, true, "2.9.1"), None);
+        assert_eq!(update_offer(&both_behind, &no_checks, true, "3.0.0"), firmware, "as the Overview's nudge does");
+        let board_current = StatusSnapshot { device_firmware: Some("3.0.0".into()), ..both_behind.clone() };
+        assert_eq!(update_offer(&board_current, &settings, true, "2.9.1"), app, "the board flashed elsewhere");
+        assert_eq!(update_offer(&board_current, &settings, true, "3.0.0"), None);
+        assert_eq!(Update::App("v3.0.0".into()).label(), "Update Clawdmeter to v3.0.0");
+        assert_eq!(Update::Firmware("v3.0.0".into()).label(), "Update firmware to v3.0.0");
     }
 }

@@ -1,5 +1,7 @@
 #include "../../hal/power_hal.h"
 
+namespace CLAWD_BOARD {
+
 // No PMU and no PWR-role button (RST is EN, a hardware reset). Battery state
 // is unknown (BOARD_HAS_BATTERY=0 hides the indicator). With
 // BoardCaps.has_pwr_button=false the pairing hint says to pair from the
@@ -14,3 +16,5 @@ bool power_hal_is_vbus_in(void)       { return false; }
 bool power_hal_pwr_pressed(void)      { return false; }
 bool power_hal_pwr_long_pressed(void) { return false; }
 bool power_hal_pwr_released(void)     { return false; }
+
+}  // namespace CLAWD_BOARD

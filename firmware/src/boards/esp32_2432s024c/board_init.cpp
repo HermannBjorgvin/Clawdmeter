@@ -3,7 +3,9 @@
 #include <Arduino.h>
 #include <Wire.h>
 
-extern "C" void board_init(void) {
+namespace CLAWD_BOARD {
+
+void board_init(void) {
     Wire.begin(IIC_SDA, IIC_SCL);
     Wire.setClock(400000);
 
@@ -13,3 +15,5 @@ extern "C" void board_init(void) {
     digitalWrite(TP_RESET, HIGH);
     delay(50);
 }
+
+}  // namespace CLAWD_BOARD

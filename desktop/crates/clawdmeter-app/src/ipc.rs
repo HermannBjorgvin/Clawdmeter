@@ -85,8 +85,7 @@ pub struct UpdateSnapshot {
     /// What went wrong (`failed`).
     #[serde(default)]
     pub error: Option<String>,
-    /// The board ran `version` before too (`restarting`, `done`): a `done`
-    /// says only that it runs it, not that the new copy was kept.
+    /// The board ran `version` before too (`restarting`, `done`).
     #[serde(default)]
     pub reinstall: bool,
 }
@@ -244,6 +243,9 @@ pub struct StatusSnapshot {
     /// The connected board's firmware version, from INFO.
     #[serde(default)]
     pub device_ver: Option<String>,
+    /// The connected board's revision from INFO. Custom boards encode their display profile here.
+    #[serde(default)]
+    pub device_rev: Option<String>,
     /// The connected board takes firmware updates over Bluetooth (`None`:
     /// unknown, as for `device_env`).
     #[serde(default)]
@@ -324,6 +326,7 @@ impl StatusSnapshot {
             resets_expiries: resets.map(|c| c.expiries.iter().map(|t| t.timestamp()).collect()).unwrap_or_default(),
             device_env: s.device.as_ref().map(|d| d.env.clone()),
             device_ver: s.device.as_ref().map(|d| d.ver.clone()),
+            device_rev: s.device.as_ref().filter(|d| !d.rev.is_empty()).map(|d| d.rev.clone()),
             device_ota: s.device.as_ref().map(clawdmeter_ble::DeviceInfo::can_update),
             device_ota_slot: s.device.as_ref().map(|d| d.ota_slot),
             firmware_update: s.firmware_update.as_ref().map(|u| UpdateSnapshot::from_update(s.firmware_update_id, u)),
@@ -373,10 +376,15 @@ impl StatusSnapshot {
 
     /// An update is available for the device.
     pub fn update_available(&self) -> Option<&str> {
+        self.update_for(self.device_firmware.as_deref())
+    }
+
+    /// Compare against the selected board, which may be on USB while another is paired.
+    pub(crate) fn update_for(&self, installed: Option<&str>) -> Option<&str> {
         let latest = self.latest_firmware.as_deref()?;
         use clawdmeter_flash::release;
         release::check_firmware(release::installer_version(), latest).ok()?;
-        match self.device_firmware.as_deref() {
+        match installed {
             // Local builds report `dev` (CLAWD_VERSION's default): not a
             // release, so nothing to compare against.
             Some(have) if !have.trim_start_matches(['v', 'V']).starts_with(|c: char| c.is_ascii_digit()) => None,
@@ -577,7 +585,7 @@ pub fn window_open_elsewhere(paths: &Paths) -> bool {
 /// What the device last told us about its firmware.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FirmwareRecord {
-    /// PlatformIO env.
+    /// Stable board preset ID reported as `env`.
     pub env: String,
     /// Version.
     pub ver: String,
@@ -754,6 +762,20 @@ mod tests {
     }
 
     #[test]
+    fn bluetooth_revision_reaches_the_device_page() {
+        let mut s = status(connected(), true, None);
+        s.device =
+            clawdmeter_ble::DeviceInfo::parse(br#"{"env":"diy_esp32","ver":"dev","rev":"spi1-000612170f020420ab"}"#);
+        let snap = StatusSnapshot::from_status(&s, 1000);
+        assert_eq!(snap.device_rev.as_deref(), Some("spi1-000612170f020420ab"));
+
+        // Older trays did not include the revision.
+        let mut old = serde_json::to_value(&snap).unwrap();
+        old.as_object_mut().unwrap().remove("device_rev");
+        assert_eq!(serde_json::from_value::<StatusSnapshot>(old).unwrap().device_rev, None);
+    }
+
+    #[test]
     fn a_bluetooth_update_reaches_the_window() {
         let info = clawdmeter_ble::DeviceInfo::parse(
             br#"{"env":"waveshare_amoled_216","ver":"v1.9.0","ota":3342336,"otav":1}"#,
@@ -782,6 +804,7 @@ mod tests {
         let paths = Paths::under(&dir);
         assert_eq!(load_firmware_request(&paths), None);
         let req = FirmwareRequest {
+            device_key: "AA".into(),
             image: dir.join("a b/fw.bin"),
             env: "waveshare_amoled_216".into(),
             version: "v1.10.0".into(),
@@ -853,16 +876,20 @@ mod tests {
 
     #[test]
     fn update_available_needs_a_known_device_version() {
-        let mut s = StatusSnapshot { latest_firmware: Some("v2.9.0".into()), ..Default::default() };
+        let mut s = StatusSnapshot { latest_firmware: Some("v3.0.0".into()), ..Default::default() };
         assert_eq!(s.update_available(), None);
         s.device_firmware = Some("2.8.2".into());
-        assert_eq!(s.update_available(), Some("v2.9.0"));
-        s.device_firmware = Some("2.9.0".into());
+        assert_eq!(s.update_available(), Some("v3.0.0"));
+        s.device_firmware = Some("3.0.0".into());
         assert_eq!(s.update_available(), None);
-        s.latest_firmware = Some("v3.0.0".into());
+        assert_eq!(s.update_for(Some("2.9.1")), Some("v3.0.0"));
+        s.latest_firmware = Some("v4.0.0".into());
         assert_eq!(s.update_available(), None, "only the desktop update is available");
-        assert_eq!(s.app_update("2.9.0").as_deref(), Some("v3.0.0"));
-        s.latest_firmware = Some("v2.9.0".into());
+        assert_eq!(s.update_for(Some("2.9.1")), None, "the selected USB board also needs a compatible app");
+        assert_eq!(s.app_update("3.0.0").as_deref(), Some("v4.0.0"));
+        s.latest_firmware = Some("v2.9.1".into());
+        assert_eq!(s.update_for(Some("2.8.0")), None, "ignore a cached legacy catalog");
+        s.latest_firmware = Some("v3.0.0".into());
         s.device_firmware = Some("dev".into());
         assert_eq!(s.update_available(), None, "a local build is not offered a release");
     }

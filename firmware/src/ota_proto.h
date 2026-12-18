@@ -9,6 +9,7 @@
 //   DATA   0x02 | u32 offset | payload            (write without response)
 //   END    0x03
 //   ABORT  0x04
+//   ACCEPT 0x05 | env (after reboot, once the desktop verified INFO)
 // Device → host replies are notified on TX. Their first byte is 0x80 or
 // above, so they never read as the JSON acks TX also carries:
 //   CONFIRM 0x86 | u8 seconds                (BEGIN is valid; waiting for a tap or
@@ -18,6 +19,7 @@
 //   RESEND 0x83 | u32 offset                 (a chunk went missing; resend from here)
 //   DONE   0x84                              (verified, boot slot switched, restarting)
 //   ERROR  0x85 | u8 code
+//   ACCEPTED 0x87 (preset and boot slot committed)
 #include <stddef.h>
 #include <stdint.h>
 
@@ -46,6 +48,7 @@ enum OtaOp : uint8_t {
     OTA_OP_DATA  = 0x02,
     OTA_OP_END   = 0x03,
     OTA_OP_ABORT = 0x04,
+    OTA_OP_ACCEPT = 0x05,
 };
 
 enum OtaReply : uint8_t {
@@ -55,6 +58,7 @@ enum OtaReply : uint8_t {
     OTA_REPLY_DONE   = 0x84,
     OTA_REPLY_ERROR  = 0x85,
     OTA_REPLY_CONFIRM = 0x86,
+    OTA_REPLY_ACCEPTED = 0x87,
 };
 
 // ERROR codes. The app maps them to messages (clawdmeter-ble's ota.rs).
@@ -84,6 +88,8 @@ struct OtaBegin {
 // A BEGIN frame (op byte included). False when it's too short or its env
 // is empty, too long or not printable ASCII.
 bool ota_parse_begin(const uint8_t* frame, size_t len, OtaBegin* out);
+
+bool ota_accepts_preset(const uint8_t* frame, size_t len, const char* env);
 
 // Whether this board takes the update: OTA_ERR_NONE, or why not.
 // `slot_size` 0 = no second app slot.

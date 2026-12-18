@@ -6,6 +6,8 @@
 #include <esp_heap_caps.h>
 #include <lvgl.h>
 
+namespace CLAWD_BOARD {
+
 // Render strip used when rotating in software. Sized to the largest LVGL
 // partial flush we ever do (LCD_WIDTH × BUF_LINES, set in main.cpp).
 #define ROT_BUF_LINES 40
@@ -104,3 +106,5 @@ void display_hal_round_area(int32_t* x1, int32_t* y1, int32_t* x2, int32_t* y2) 
     *x2 = *x2 | 1;
     *y2 = *y2 | 1;
 }
+
+}  // namespace CLAWD_BOARD

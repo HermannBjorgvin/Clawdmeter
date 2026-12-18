@@ -3,6 +3,8 @@
 #include <Arduino.h>
 #include <Wire.h>
 
+namespace CLAWD_BOARD {
+
 // Minimal AXS5106L reader, vendored (like the FocalTech/CST readers on the
 // other ports) to keep the dependency tree copyleft-free. The same reader as
 // waveshare_lcd_147: the controller and its mapping don't depend on the SoC,
@@ -113,3 +115,5 @@ void touch_hal_read(uint16_t* x, uint16_t* y, bool* pressed) {
     *y = touch_y;
     *pressed = touch_pressed;
 }
+
+}  // namespace CLAWD_BOARD
