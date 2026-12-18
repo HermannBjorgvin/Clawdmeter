@@ -34,7 +34,7 @@ jobs:
       issues: read
       checks: read
       statuses: read
-    uses: HermannBjorgvin/swamped/.github/workflows/intake.yml@f76d675f16e7883e1db3f4bbf98b22d86bf273aa
+    uses: HermannBjorgvin/swamped/.github/workflows/intake.yml@3ba3da756383af6666376481ba9ad72fc5bc4dc4
     with:
       auto_review_all_prs: ${{ vars.CLAWDMETER_AUTO_REVIEW == 'true' }}
       excluded_prs: "136,191,242"
