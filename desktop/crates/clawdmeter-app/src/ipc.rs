@@ -25,7 +25,7 @@ use clawdmeter_core::Paths;
 use serde::{Deserialize, Serialize};
 
 use crate::art::TrayState;
-use crate::daemon::{FirmwareRequest, FirmwareUpdate, LinkState, Status};
+use crate::daemon::{FirmwareRequest, FirmwareUpdate, LinkState, ShotState, ShotStatus, Status};
 
 /// `DATA_FRESH_MS` in the firmware: no write for this long reads as stale.
 pub const DATA_FRESH_SECS: i64 = 90;
@@ -63,6 +63,37 @@ pub fn save_firmware_request(paths: &Paths, req: &FirmwareRequest) -> io::Result
 /// The request the window left, if readable.
 pub fn load_firmware_request(paths: &Paths) -> Option<FirmwareRequest> {
     serde_json::from_slice(&fs::read(firmware_request_file(paths)).ok()?).ok()
+}
+
+/// A screenshot request's outcome, for `clawdmeter screenshot`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShotSnapshot {
+    /// The request it belongs to.
+    pub id: u64,
+    /// `taking` | `done` | `failed`.
+    pub state: String,
+    /// The picture's size (`done`).
+    #[serde(default)]
+    pub width: u16,
+    /// Its height.
+    #[serde(default)]
+    pub height: u16,
+    /// What went wrong (`failed`).
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+impl ShotSnapshot {
+    fn from_status(s: &ShotStatus) -> Self {
+        let base = ShotSnapshot { id: s.id, ..Default::default() };
+        match &s.state {
+            ShotState::Taking => ShotSnapshot { state: "taking".into(), ..base },
+            ShotState::Done { width, height } => {
+                ShotSnapshot { state: "done".into(), width: *width, height: *height, ..base }
+            }
+            ShotState::Failed(e) => ShotSnapshot { state: "failed".into(), error: Some(e.clone()), ..base },
+        }
+    }
 }
 
 /// A firmware update over Bluetooth, for the window.
@@ -256,6 +287,10 @@ pub struct StatusSnapshot {
     /// A firmware update over Bluetooth, running or just finished.
     #[serde(default)]
     pub firmware_update: Option<UpdateSnapshot>,
+    /// Screenshot requests (`clawdmeter screenshot`), running or finished in
+    /// the last minute.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub screenshots: Vec<ShotSnapshot>,
 }
 
 impl StatusSnapshot {
@@ -327,6 +362,7 @@ impl StatusSnapshot {
             device_ota: s.device.as_ref().map(clawdmeter_ble::DeviceInfo::can_update),
             device_ota_slot: s.device.as_ref().map(|d| d.ota_slot),
             firmware_update: s.firmware_update.as_ref().map(|u| UpdateSnapshot::from_update(s.firmware_update_id, u)),
+            screenshots: s.screenshots.iter().map(ShotSnapshot::from_status).collect(),
         }
     }
 
@@ -448,6 +484,12 @@ pub enum AppCommand {
     FirmwareUpdate,
     /// Stop that update.
     CancelFirmwareUpdate,
+    /// Take a screenshot of the board over Bluetooth into
+    /// [`shot_file`]; the outcome shows in the status under `id`.
+    Screenshot {
+        /// Tells the outcome apart from other requests'.
+        id: u64,
+    },
     /// Stop the daemon and exit.
     Quit,
 }
@@ -464,6 +506,7 @@ impl AppCommand {
             AppCommand::SettingsChanged => "settings-changed".into(),
             AppCommand::FirmwareUpdate => "firmware-update".into(),
             AppCommand::CancelFirmwareUpdate => "cancel-firmware-update".into(),
+            AppCommand::Screenshot { id } => format!("screenshot {id}"),
             AppCommand::Quit => "quit".into(),
         }
     }
@@ -477,6 +520,8 @@ impl AppCommand {
             ("forget", None) => AppCommand::Forget,
             ("open", Some(w)) if crate::Page::parse(w).is_some() => AppCommand::Open(w.to_owned()),
             ("check-update", None) => AppCommand::CheckUpdate,
+            // Nothing after the id: a path there is a form no app reads.
+            ("screenshot", Some(id)) if it.clone().next().is_none() => AppCommand::Screenshot { id: id.parse().ok()? },
             ("settings-changed", None) => AppCommand::SettingsChanged,
             ("firmware-update", None) => AppCommand::FirmwareUpdate,
             ("cancel-firmware-update", None) => AppCommand::CancelFirmwareUpdate,
@@ -507,6 +552,15 @@ pub fn take_commands(paths: &Paths) -> Vec<AppCommand> {
     let text = fs::read_to_string(&taking).unwrap_or_default();
     let _ = fs::remove_file(&taking);
     text.lines().filter_map(AppCommand::decode).collect()
+}
+
+/// `<state>/screenshot-<id>.png`: where the tray saves the screenshot
+/// `clawdmeter screenshot` asked for under `id`, for the command to move
+/// where it's wanted. The tray writes only into its own state dir, so the
+/// command's path never has to cross the queue, and macOS never asks the app
+/// for a protected folder.
+pub fn shot_file(paths: &Paths, id: u64) -> PathBuf {
+    paths.state_dir.join(format!("screenshot-{id}.png"))
 }
 
 /// `<state>/app.lock`: held for the life of the process that runs the daemon.
@@ -754,6 +808,29 @@ mod tests {
     }
 
     #[test]
+    fn screenshot_outcomes_reach_the_status_file() {
+        use crate::daemon::{ShotState, ShotStatus};
+        let mut s = status(connected(), true, None);
+        let snap = StatusSnapshot::from_status(&s, 1000);
+        assert!(snap.screenshots.is_empty());
+        assert!(!String::from_utf8(serde_json::to_vec(&snap).unwrap()).unwrap().contains("screenshots"));
+        s.screenshots = vec![
+            ShotStatus { id: 1, state: ShotState::Done { width: 480, height: 368 }, at: 990 },
+            ShotStatus { id: 2, state: ShotState::Failed("nope".into()), at: 995 },
+            ShotStatus { id: 3, state: ShotState::Taking, at: 999 },
+        ];
+        let snap = StatusSnapshot::from_status(&s, 1000);
+        let got: Vec<_> =
+            snap.screenshots.iter().map(|x| (x.id, x.state.as_str(), x.width, x.height, x.error.as_deref())).collect();
+        assert_eq!(
+            got,
+            vec![(1, "done", 480, 368, None), (2, "failed", 0, 0, Some("nope")), (3, "taking", 0, 0, None)]
+        );
+        let back: StatusSnapshot = serde_json::from_slice(&serde_json::to_vec(&snap).unwrap()).unwrap();
+        assert_eq!(back, snap);
+    }
+
+    #[test]
     fn a_bluetooth_update_reaches_the_window() {
         let info = clawdmeter_ble::DeviceInfo::parse(
             br#"{"env":"waveshare_amoled_216","ver":"v1.9.0","ota":3342336,"otav":1}"#,
@@ -804,6 +881,7 @@ mod tests {
             AppCommand::SettingsChanged,
             AppCommand::FirmwareUpdate,
             AppCommand::CancelFirmwareUpdate,
+            AppCommand::Screenshot { id: 7 },
             AppCommand::Quit,
         ];
         for c in &cmds {
@@ -812,6 +890,8 @@ mod tests {
         }
         assert_eq!(AppCommand::decode("open nowhere"), None);
         assert_eq!(AppCommand::decode("rm -rf"), None);
+        assert_eq!(AppCommand::decode("screenshot 7 /tmp/a.png"), None);
+        assert_eq!(AppCommand::decode("screenshot seven"), None);
         assert_eq!(take_commands(&paths), cmds.to_vec());
         assert!(take_commands(&paths).is_empty());
         let _ = fs::remove_dir_all(dir);

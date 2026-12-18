@@ -25,6 +25,8 @@
 #include "ota.h"
 #include "ota_ui.h"
 #include "display_geometry.h"
+#include "screenshot.h"
+#include "shot.h"
 
 #include "hal/board_caps.h"
 #include "hal/display_hal.h"
@@ -143,45 +145,26 @@ static char cmd_buf[CMD_BUF_SIZE];
 static int cmd_pos = 0;
 
 static void send_screenshot() {
-#ifndef BOARD_HAS_PSRAM
-    // A full RGB565 framebuffer doesn't fit in internal SRAM on PSRAM-free
-    // boards (e.g. 480×480×2 = 460 KB). Capture is unsupported there.
-    Serial.println("SCREENSHOT_UNSUPPORTED");
-    return;
-#else
-    const DisplayGeometry g = display_geometry();
-    const uint32_t w = g.width;
-    const uint32_t h = g.height;
-    const uint32_t row_bytes = w * 2;
-    const uint32_t buf_size = row_bytes * h;
-    uint8_t* sbuf = (uint8_t*)heap_caps_malloc(buf_size, MALLOC_CAP_SPIRAM);
-    if (!sbuf) {
+    if (!screenshot_supported()) {
+        // A full RGB565 framebuffer doesn't fit in internal SRAM on PSRAM-free
+        // boards (e.g. 480×480×2 = 460 KB). Capture is unsupported there.
+        Serial.println("SCREENSHOT_UNSUPPORTED");
+        return;
+    }
+    Screenshot s = screenshot_take();
+    if (!s.pixels) {
         Serial.println("SCREENSHOT_ERR");
         return;
     }
-
-    lv_draw_buf_t draw_buf;
-    lv_draw_buf_init(&draw_buf, w, h, LV_COLOR_FORMAT_RGB565, row_bytes, sbuf, buf_size);
-
-    // The update screen covers everything from the top layer, which a
-    // snapshot of the active screen leaves out.
-    lv_obj_t* shown = ota_ui_visible() ? lv_layer_top() : lv_screen_active();
-    lv_result_t res = lv_snapshot_take_to_draw_buf(shown, LV_COLOR_FORMAT_RGB565, &draw_buf);
-    if (res != LV_RESULT_OK) {
-        heap_caps_free(sbuf);
-        Serial.println("SCREENSHOT_ERR");
-        return;
-    }
-
+    const uint32_t size = (uint32_t)s.w * s.h * 2;
     Serial.printf("SCREENSHOT_START %lu %lu %lu\n",
-        (unsigned long)w, (unsigned long)h, (unsigned long)buf_size);
+        (unsigned long)s.w, (unsigned long)s.h, (unsigned long)size);
     Serial.flush();
-    Serial.write(sbuf, buf_size);
+    Serial.write(s.pixels, size);
     Serial.flush();
     Serial.println();
     Serial.println("SCREENSHOT_END");
-    heap_caps_free(sbuf);
-#endif
+    screenshot_free(s);
 }
 
 // One JSON line identifying this build, for the desktop flasher's first
@@ -582,6 +565,7 @@ void loop() {
     ui_tick_anim();
     ble_tick();
     ota_tick();
+    shot_tick();
     power_hal_tick();
     imu_hal_tick();
     sound_hal_tick();

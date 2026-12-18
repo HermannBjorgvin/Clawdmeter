@@ -32,7 +32,7 @@ use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, PredefinedMenuItem, Submen
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
 use crate::art::{tray_icon_rgba, TrayState};
-use crate::daemon::{self, Command, DaemonHandle};
+use crate::daemon::{self, Command, DaemonHandle, ShotRequest};
 use crate::ipc::{self, AppCommand, StatusSnapshot};
 use crate::ui::overview::{refresh_settled, refresh_state, MOST_RECENT};
 use crate::Page;
@@ -845,6 +845,7 @@ impl TrayApp {
                 ),
             },
             AppCommand::CancelFirmwareUpdate => self.send(Command::CancelFirmwareUpdate),
+            AppCommand::Screenshot { id } => self.send(Command::Screenshot(ShotRequest { id })),
             AppCommand::Quit => return false,
         }
         true
