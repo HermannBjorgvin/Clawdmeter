@@ -7,9 +7,11 @@
 //! values), so a hand-edited config and the GUI never disagree. The daemon
 //! re-reads the file every few seconds.
 
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::LazyLock;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use clawdmeter_core::autostart::{self, LaunchMode};
@@ -20,18 +22,20 @@ use clawdmeter_core::config::{
 };
 use clawdmeter_core::platform::{Appearance, AppearanceWatch};
 use clawdmeter_core::themes::{FollowTheme, FOLLOWING, PRESETS};
+use clawdmeter_core::weather::{self, Place};
 use clawdmeter_core::{Paths, Settings};
 use clawdmeter_flash::device::{self, FirmwareInfo};
 use gpui::{
-    canvas, div, img, point, prelude::*, px, relative, rgb, Bounds, Context, Entity, EventEmitter, FocusHandle,
-    KeyDownEvent, Modifiers, ModifiersChangedEvent, PathBuilder, PathPromptOptions, Pixels, SharedString, Window,
+    canvas, div, img, point, prelude::*, px, relative, rgb, AnyElement, Bounds, Context, Corner, ElementInputHandler,
+    Entity, EntityInputHandler, EventEmitter, FocusHandle, KeyDownEvent, Modifiers, ModifiersChangedEvent, PathBuilder,
+    PathPromptOptions, Pixels, SharedString, UTF16Selection, Window,
 };
 
 use super::theme::{Theme, FONT_DISPLAY, FONT_MONO, R_ITEM, R_M, R_S};
 use super::update::UpdateView;
 use super::widgets::{
-    button, caption, card, checkbox, field, field_stacked, heading, icon, notice, para, pill, segmented,
-    stepped_slider, subheading, toggle, update_pill, ButtonKind, Dots, Tone,
+    button, caption, card, checkbox, field, field_stacked, heading, icon, menu_row, notice, para, pill, popover_menu,
+    segmented, stepped_slider, subheading, toggle, update_pill, ButtonKind, Dots, Tone,
 };
 use super::{command, live_status, not_running_text, run_blocking, Navigate, REFRESH};
 use crate::boards::{self, BoardInfo};
@@ -123,6 +127,26 @@ pub struct SettingsView {
     hex_focus: FocusHandle,
     hex_draft: String,
     hex_focused: bool,
+    /// The weather city field: focus, what has been typed (applied on Enter
+    /// or when the field loses focus) and whether it had focus at the last
+    /// render.
+    city_focus: FocusHandle,
+    city_draft: String,
+    /// The part of the draft an input method is still composing (UTF-16).
+    city_marked: Option<Range<usize>>,
+    city_focused: bool,
+    /// Places the typed text could mean, from the last search that finished
+    /// (`city_search` numbers the searches; only the latest counts), and
+    /// whether that search failed.
+    city_suggestions: Vec<String>,
+    city_search_failed: bool,
+    city_search: Arc<AtomicU64>,
+    city_menu_focus: FocusHandle,
+    /// The search itself and the pause after the last key before it runs;
+    /// tests swap both.
+    city_lookup: fn(&str) -> Result<Vec<String>, String>,
+    city_pause: Duration,
+    viewport: gpui::Size<Pixels>,
     /// The quiet hours' four number fields, by [`TimeField::index`].
     time_focus: [FocusHandle; 4],
     /// The digits typed into the focused one.
@@ -207,6 +231,17 @@ impl SettingsView {
             hex_focus: cx.focus_handle(),
             hex_draft: String::new(),
             hex_focused: false,
+            city_focus: cx.focus_handle(),
+            city_draft: String::new(),
+            city_marked: None,
+            city_focused: false,
+            city_suggestions: Vec::new(),
+            city_search_failed: false,
+            city_search: Arc::new(AtomicU64::new(0)),
+            city_menu_focus: cx.focus_handle(),
+            city_lookup: weather::suggest,
+            city_pause: Duration::from_millis(300),
+            viewport: gpui::Size::default(),
             time_focus: std::array::from_fn(|_| cx.focus_handle()),
             time_draft: String::new(),
             time_focused: None,
@@ -684,6 +719,31 @@ impl SettingsView {
             ),
         ));
         let me = cx.entity().downgrade();
+        pane = pane.child(field(
+            t,
+            "Weather",
+            "Date, place and weather beside the clock. Auto finds the place from this computer's public IP; or type a city.",
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(segmented(
+                    t,
+                    "weather",
+                    &[(Place::Auto, "Auto"), (Place::Off, "Off")],
+                    &self.settings.weather,
+                    true,
+                    move |p, _, cx| {
+                        let _ = me.update(cx, |v, cx| {
+                            v.city_draft.clear();
+                            v.save(|s, _| s.weather = p);
+                            cx.notify();
+                        });
+                    },
+                ))
+                .child(self.city_field(t, cx)),
+        ));
+        let me = cx.entity().downgrade();
         let level = self.settings.liveliness;
         pane = pane.child(field_stacked(
             t,
@@ -1118,6 +1178,231 @@ impl SettingsView {
                 cx.notify();
             }))
             .on_key_down(cx.listener(|v, ev: &KeyDownEvent, window, cx| v.hex_key(ev, window, cx)))
+    }
+
+    /// A field for the weather city: click it and type a name, and a list of
+    /// matching places drops down to pick from. Enter or leaving the field
+    /// applies what is typed, Escape drops it.
+    fn city_field(&self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+        let focused = self.city_focused;
+        let set = matches!(self.settings.weather, Place::City(_));
+        let (text, color) = if focused {
+            (self.city_draft.clone(), t.text)
+        } else if set {
+            (self.settings.weather.as_config().to_owned(), t.text)
+        } else {
+            ("City".to_owned(), t.mute)
+        };
+        let menu_open = focused && (!self.city_suggestions.is_empty() || self.city_search_failed);
+        let (entity, focus) = (cx.entity(), self.city_focus.clone());
+        let input = div()
+            .id("weather-city")
+            .debug_selector(|| "weather-city".to_owned())
+            .track_focus(&self.city_focus)
+            .flex()
+            .items_center()
+            .w(px(140.))
+            .h(px(28.))
+            .px(px(8.))
+            .rounded(px(R_ITEM))
+            .bg(t.surface)
+            .border_1()
+            .border_color(if focused {
+                t.focus
+            } else if set {
+                t.dim
+            } else {
+                t.line
+            })
+            .cursor_text()
+            .overflow_hidden()
+            .text_size(px(13.))
+            .text_color(color)
+            .child(text)
+            .when(focused, |d| d.child(div().flex_shrink_0().w(px(1.)).h(px(15.)).bg(t.text)))
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |bounds, _, window, cx| {
+                        window.handle_input(&focus, ElementInputHandler::new(bounds, entity), cx);
+                    },
+                )
+                .absolute()
+                .size_full(),
+            )
+            .on_click(cx.listener(|v, _, window, cx| {
+                v.city_draft = match &v.settings.weather {
+                    Place::City(c) => c.clone(),
+                    _ => String::new(),
+                };
+                v.city_marked = None;
+                window.focus(&v.city_focus);
+                cx.notify();
+            }))
+            .when(!menu_open, |d| {
+                d.on_mouse_down_out(cx.listener(|v, _, window, cx| {
+                    if v.city_focused {
+                        v.leave_city(window);
+                        cx.notify();
+                    }
+                }))
+            })
+            .on_key_down(cx.listener(|v, ev: &KeyDownEvent, window, cx| v.city_key(ev, window, cx)));
+        let mut rows: Vec<AnyElement> = Vec::new();
+        if self.city_search_failed {
+            rows.push(
+                div()
+                    .px(px(10.))
+                    .py(px(8.))
+                    .text_size(px(12.5))
+                    .text_color(t.mute)
+                    .child("Can't search places right now. Enter uses what you typed.")
+                    .into_any_element(),
+            );
+        }
+        for (i, label) in self.city_suggestions.iter().enumerate() {
+            let picked = label.clone();
+            rows.push(
+                menu_row(
+                    t,
+                    format!("weather-suggest-{i}"),
+                    div().text_size(px(13.)).text_color(t.text).child(label.clone()),
+                    "",
+                    t.mute,
+                    cx.listener(move |v, _, window, cx| {
+                        v.city_draft = picked.clone();
+                        v.apply_city();
+                        window.blur();
+                        cx.notify();
+                    }),
+                )
+                .into_any_element(),
+            );
+        }
+        let me = cx.entity().downgrade();
+        div().flex().flex_col().child(input).when(menu_open, |d| {
+            d.children(popover_menu(
+                t,
+                "weather-suggestions",
+                &self.city_menu_focus,
+                self.viewport,
+                Corner::TopLeft,
+                rows,
+                move |window, cx| {
+                    let _ = me.update(cx, |v, cx| {
+                        v.leave_city(window);
+                        cx.notify();
+                    });
+                },
+            ))
+        })
+    }
+
+    /// The field loses focus: what is typed becomes the place.
+    fn leave_city(&mut self, window: &mut Window) {
+        if !self.city_draft.trim().is_empty() {
+            self.apply_city();
+        }
+        self.city_suggestions.clear();
+        self.city_search_failed = false;
+        window.blur();
+    }
+
+    /// Search for places matching the typed text, a moment after the last key.
+    fn suggest_cities(&mut self, cx: &mut Context<Self>) {
+        let id = self.city_search.fetch_add(1, Ordering::SeqCst) + 1;
+        let query = self.city_draft.clone();
+        if query.split(',').next().unwrap_or("").trim().chars().count() < 2 {
+            self.city_suggestions.clear();
+            self.city_search_failed = false;
+            return;
+        }
+        let latest = self.city_search.clone();
+        let current = self.city_search.clone();
+        let (lookup, pause) = (self.city_lookup, self.city_pause);
+        run_blocking(
+            cx,
+            move || {
+                std::thread::sleep(pause);
+                (latest.load(Ordering::SeqCst) == id).then(|| lookup(&query))
+            },
+            move |v, found, _| {
+                if current.load(Ordering::SeqCst) != id {
+                    return;
+                }
+                match found {
+                    Some(Ok(labels)) => {
+                        v.city_suggestions = labels;
+                        v.city_search_failed = false;
+                    }
+                    Some(Err(_)) => {
+                        v.city_suggestions.clear();
+                        v.city_search_failed = true;
+                    }
+                    None => {}
+                }
+            },
+        );
+    }
+
+    /// A key in the city field: text, Backspace, paste, Enter (apply) and
+    /// Escape (drop).
+    fn city_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let k = &ev.keystroke;
+        if k.modifiers.secondary() && k.key == "v" {
+            if let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) {
+                let line = text.lines().next().unwrap_or("").to_owned();
+                self.insert_city_text(None, &line, false, cx);
+            }
+        } else {
+            match k.key.as_str() {
+                "backspace" if self.city_marked.is_none() => {
+                    self.city_draft.pop();
+                    self.suggest_cities(cx);
+                }
+                "enter" | "tab" => self.leave_city(window),
+                "escape" => {
+                    self.city_draft.clear();
+                    self.leave_city(window);
+                }
+                // Typed text is not handled here: it reaches the input
+                // handler below, from the keyboard or from an input method.
+                _ => return,
+            }
+        }
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    /// Replace `range` (UTF-16, as the input method counts; default: the
+    /// text being composed, else the end) with `text`. With `mark`, the
+    /// new text stays marked as still being composed.
+    fn insert_city_text(&mut self, range: Option<Range<usize>>, text: &str, mark: bool, cx: &mut Context<Self>) {
+        const MAX_CITY: usize = 40;
+        let end16 = self.city_draft.encode_utf16().count();
+        let range = range.or_else(|| self.city_marked.clone()).unwrap_or(end16..end16);
+        let (from, to) = (utf16_to_byte(&self.city_draft, range.start), utf16_to_byte(&self.city_draft, range.end));
+        let text: String = text.chars().filter(|c| !c.is_control()).collect();
+        self.city_draft.replace_range(from..to, &text);
+        let kept = self.city_draft.floor_char_boundary(
+            self.city_draft.char_indices().nth(MAX_CITY).map_or(self.city_draft.len(), |(i, _)| i),
+        );
+        self.city_draft.truncate(kept);
+        let start16 = self.city_draft[..from.min(kept)].encode_utf16().count();
+        let len16 = text.encode_utf16().count();
+        self.city_marked = mark.then(|| start16..(start16 + len16).min(self.city_draft.encode_utf16().count()));
+        self.suggest_cities(cx);
+        cx.notify();
+    }
+
+    fn apply_city(&mut self) {
+        let place = Place::parse(&self.city_draft);
+        self.city_draft.clear();
+        self.city_marked = None;
+        self.city_suggestions.clear();
+        if place != self.settings.weather {
+            self.save(|s, _| s.weather = place);
+        }
     }
 
     /// One end of the quiet hours: its hour and its minute, a number field
@@ -2330,9 +2615,99 @@ fn with_alpha(c: gpui::Rgba, a: f32) -> gpui::Hsla {
     h
 }
 
+/// The byte offset of UTF-16 offset `at` in `s` (the end when past it).
+fn utf16_to_byte(s: &str, at: usize) -> usize {
+    let mut units = 0;
+    for (i, c) in s.char_indices() {
+        if units >= at {
+            return i;
+        }
+        units += c.len_utf16();
+    }
+    s.len()
+}
+
+/// Typed text reaches the city field here: from the keyboard, and from an
+/// input method (the Vietnamese one commits whole syllables), which never
+/// sends plain key presses for the letters it composes. The caret stays at
+/// the end.
+impl EntityInputHandler for SettingsView {
+    fn text_for_range(
+        &mut self,
+        range: Range<usize>,
+        adjusted: &mut Option<Range<usize>>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<String> {
+        let (from, to) = (utf16_to_byte(&self.city_draft, range.start), utf16_to_byte(&self.city_draft, range.end));
+        *adjusted = Some(self.city_draft[..from].encode_utf16().count()..self.city_draft[..to].encode_utf16().count());
+        Some(self.city_draft[from..to].to_owned())
+    }
+
+    fn selected_text_range(&mut self, _: bool, _: &mut Window, _: &mut Context<Self>) -> Option<UTF16Selection> {
+        let end = self.city_draft.encode_utf16().count();
+        Some(UTF16Selection { range: end..end, reversed: false })
+    }
+
+    fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
+        self.city_marked.clone()
+    }
+
+    fn unmark_text(&mut self, _: &mut Window, _: &mut Context<Self>) {
+        self.city_marked = None;
+    }
+
+    fn replace_text_in_range(
+        &mut self,
+        range: Option<Range<usize>>,
+        text: &str,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.insert_city_text(range, text, false, cx);
+    }
+
+    fn replace_and_mark_text_in_range(
+        &mut self,
+        range: Option<Range<usize>>,
+        new_text: &str,
+        _: Option<Range<usize>>,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.insert_city_text(range, new_text, true, cx);
+    }
+
+    fn bounds_for_range(
+        &mut self,
+        _: Range<usize>,
+        element_bounds: Bounds<Pixels>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<Bounds<Pixels>> {
+        Some(element_bounds)
+    }
+
+    fn character_index_for_point(
+        &mut self,
+        _: gpui::Point<Pixels>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<usize> {
+        None
+    }
+}
+
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.hex_focused = self.hex_focus.is_focused(window);
+        self.viewport = window.viewport_size();
+        // The drop-down takes focus when a row is pressed; that is still the field.
+        let city_focused = self.city_focus.is_focused(window) || self.city_menu_focus.is_focused(window);
+        if self.city_focused && !city_focused && !self.city_draft.is_empty() {
+            self.apply_city();
+        }
+        self.city_focused = city_focused;
         self.time_focused = TimeField::ALL.into_iter().find(|f| self.time_focus[f.index()].is_focused(window));
         // The recorder stops when it loses focus (e.g. the hex field takes it).
         let record_focused = self.record_focus.is_focused(window);
@@ -2780,6 +3155,95 @@ mod tests {
         let b = cx.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} isn't on screen"));
         cx.simulate_click(b.center(), Modifiers::none());
         cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn weather_city_is_typed_and_saved(cx: &mut TestAppContext) {
+        let paths = home("city");
+        let p = paths.clone();
+        let (view, cx) = cx.add_window_view(move |_, cx| SettingsView::with_usb(p, Page::Device, false, cx));
+        cx.simulate_resize(gpui::size(px(2400.), px(1600.)));
+        view.update(cx, |v, _| {
+            v.city_pause = Duration::ZERO;
+            v.city_lookup = |q| {
+                if q.starts_with("zz") {
+                    return Err("offline".to_owned());
+                }
+                Ok(vec![
+                    "Springfield, Illinois, United States".to_owned(),
+                    "Springfield, Missouri, United States".to_owned(),
+                ])
+            };
+        });
+        let config = || std::fs::read_to_string(&paths.config_file).unwrap();
+        click(cx, "weather-city");
+        cx.simulate_input("Spr");
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("weather-suggest-1").is_some(), "the matches drop down while typing");
+        click(cx, "weather-suggest-1");
+        assert!(config().contains("weather = Springfield, Missouri, United States\n"), "{}", config());
+        let (open, draft) =
+            view.update(cx, |v, _| (v.city_focused || !v.city_suggestions.is_empty(), v.city_draft.clone()));
+        assert!(!open && draft.is_empty(), "picking closes the list and leaves the field");
+
+        click(cx, "weather-city");
+        cx.simulate_keystrokes("ctrl-a backspace");
+        for _ in 0.."Springfield, Missouri, United States".len() {
+            cx.simulate_keystrokes("backspace");
+        }
+        cx.simulate_input("zzz");
+        cx.run_until_parked();
+        let (listed, failed) = view.update(cx, |v, _| (v.city_suggestions.len(), v.city_search_failed));
+        assert!(listed == 0 && failed, "a failed search lists nothing and says so");
+        cx.simulate_keystrokes("escape");
+        assert!(config().contains("weather = Springfield, Missouri"), "Escape leaves the setting");
+
+        click(cx, "weather-city");
+        for _ in 0.."Springfield, Missouri, United States".len() {
+            cx.simulate_keystrokes("backspace");
+        }
+        cx.simulate_input("Da Nang");
+        assert!(config().contains("weather = Springfield"), "typing alone saves nothing");
+        cx.simulate_keystrokes("enter");
+        assert!(config().contains("weather = Da Nang\n"), "{}", config());
+        click(cx, "weather-city");
+        cx.simulate_keystrokes("backspace backspace x escape");
+        assert!(config().contains("weather = Da Nang\n"), "Escape drops the edit");
+        click(cx, "weather-city");
+        for _ in 0.."Da Nang".len() {
+            cx.simulate_keystrokes("backspace");
+        }
+        cx.simulate_input("Hue");
+        cx.run_until_parked();
+        click(cx, "reset-chime"); // the backdrop under the list: leaving applies it
+        assert!(config().contains("weather = Hue\n"), "{}", config());
+        let _ = std::fs::remove_dir_all(&paths.home);
+    }
+
+    #[gpui::test]
+    fn city_text_from_an_input_method_replaces_what_it_composes(cx: &mut TestAppContext) {
+        let paths = home("ime");
+        let p = paths.clone();
+        let (view, cx) = cx.add_window_view(move |_, cx| SettingsView::with_usb(p, Page::Device, false, cx));
+        view.update(cx, |v, cx| {
+            v.city_pause = Duration::ZERO;
+            v.city_lookup = |_| Ok(Vec::new());
+            v.insert_city_text(None, "Ha", true, cx);
+            assert_eq!((v.city_draft.as_str(), v.city_marked.clone()), ("Ha", Some(0..2)));
+            v.insert_city_text(None, "Hà", true, cx);
+            assert_eq!((v.city_draft.as_str(), v.city_marked.clone()), ("Hà", Some(0..2)), "the draft is replaced");
+            v.insert_city_text(None, "Hà", false, cx);
+            assert_eq!((v.city_draft.as_str(), v.city_marked.clone()), ("Hà", None), "committed");
+            v.insert_city_text(None, " Nội", false, cx);
+            assert_eq!(v.city_draft, "Hà Nội");
+            v.insert_city_text(Some(0..2), "Hue", false, cx);
+            assert_eq!(v.city_draft, "Hue Nội", "a range counts UTF-16 units");
+            v.insert_city_text(None, &"x".repeat(80), false, cx);
+            assert_eq!(v.city_draft.chars().count(), 40, "long text is cut");
+            v.insert_city_text(Some(0..99), "a\nb", false, cx);
+            assert_eq!(v.city_draft, "ab", "a range past the end, and no control characters");
+        });
+        let _ = std::fs::remove_dir_all(&paths.home);
     }
 
     #[gpui::test]

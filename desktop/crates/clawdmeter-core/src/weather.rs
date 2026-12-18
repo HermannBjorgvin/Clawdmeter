@@ -40,6 +40,15 @@ impl Place {
             _ => Place::City(v.to_owned()),
         }
     }
+
+    /// The config value that parses back to this place.
+    pub fn as_config(&self) -> &str {
+        match self {
+            Place::Auto => "auto",
+            Place::Off => "off",
+            Place::City(c) => c,
+        }
+    }
 }
 
 /// A resolved position.
@@ -133,8 +142,44 @@ fn parse_ip_geo(v: &Value) -> Option<Geo> {
     })
 }
 
-fn parse_city_geo(v: &Value) -> Option<Geo> {
-    let r = v["results"].get(0)?;
+/// `"Springfield, Missouri, United States"` as the name searched for and the
+/// regions it must be in.
+fn split_city(s: &str) -> (&str, Vec<String>) {
+    let mut parts = s.split(',').map(str::trim);
+    let name = parts.next().unwrap_or("");
+    (name, parts.filter(|p| !p.is_empty()).map(str::to_lowercase).collect())
+}
+
+/// The result in each of `regions` (its state or its country), else the first.
+fn pick_result<'a>(v: &'a Value, regions: &[String]) -> Option<&'a Value> {
+    let all = v["results"].as_array()?;
+    let within = |r: &Value| {
+        regions.iter().all(|want| {
+            ["admin1", "country"]
+                .iter()
+                .any(|k| r[k].as_str().is_some_and(|s| s.to_lowercase().contains(want.as_str())))
+        })
+    };
+    all.iter().find(|r| within(r)).or_else(|| all.first())
+}
+
+/// `"Name, State, Country"` for a geocoding result: what [`suggest`] offers
+/// and [`locate`] reads back.
+fn result_label(r: &Value) -> String {
+    let mut out = String::new();
+    for part in [r["name"].as_str(), r["admin1"].as_str(), r["country"].as_str()].into_iter().flatten() {
+        if !part.is_empty() && !out.split(", ").any(|p| p == part) {
+            if !out.is_empty() {
+                out.push_str(", ");
+            }
+            out.push_str(part);
+        }
+    }
+    out
+}
+
+fn parse_city_geo(v: &Value, regions: &[String]) -> Option<Geo> {
+    let r = pick_result(v, regions)?;
     Some(Geo {
         name: ascii_name(r["name"].as_str().unwrap_or("")),
         lat: r["latitude"].as_f64()?,
@@ -160,13 +205,36 @@ pub fn locate(place: &Place) -> Result<Option<Geo>, String> {
             parse_ip_geo(&v).map(Some).ok_or_else(|| "the IP lookup found no location".to_owned())
         }
         Place::City(name) => {
-            let v = get_json(
-                GEOCODE_URL,
-                &[("name", name.clone()), ("count", "1".into()), ("language", "en".into()), ("format", "json".into())],
-            )?;
-            parse_city_geo(&v).map(Some).ok_or_else(|| format!("no place called {name:?}"))
+            let (city, regions) = split_city(name);
+            let v = search(city, if regions.is_empty() { 1 } else { 10 })?;
+            parse_city_geo(&v, &regions).map(Some).ok_or_else(|| format!("no place called {name:?}"))
         }
     }
+}
+
+fn search(name: &str, count: u32) -> Result<Value, String> {
+    get_json(
+        GEOCODE_URL,
+        &[
+            ("name", name.to_owned()),
+            ("count", count.to_string()),
+            ("language", "en".into()),
+            ("format", "json".into()),
+        ],
+    )
+}
+
+/// Up to six places whose name starts like `query` (the part before a
+/// comma), as `"Name, State, Country"` labels that [`Place::City`] takes.
+pub fn suggest(query: &str) -> Result<Vec<String>, String> {
+    let (name, _) = split_city(query);
+    if name.chars().count() < 2 {
+        return Ok(Vec::new());
+    }
+    let v = search(name, 6)?;
+    let mut labels: Vec<String> = v["results"].as_array().into_iter().flatten().map(result_label).collect();
+    labels.dedup();
+    Ok(labels)
 }
 
 /// Current conditions at `geo`.
@@ -193,6 +261,9 @@ mod tests {
         assert_eq!(Place::parse(" Auto "), Place::Auto);
         assert_eq!(Place::parse("OFF"), Place::Off);
         assert_eq!(Place::parse("Da Nang"), Place::City("Da Nang".into()));
+        for p in [Place::Auto, Place::Off, Place::City("Da Nang".into())] {
+            assert_eq!(Place::parse(p.as_config()), p);
+        }
     }
 
     #[test]
@@ -208,6 +279,25 @@ mod tests {
         assert_eq!(ascii_name("Zürich"), "Zurich");
         assert_eq!(ascii_name("東京"), "");
         assert_eq!(ascii_name("Llanfairpwllgwyngyllgogerychwyrndrobwllllantysiliogogogoch"), "Llanfairpwllgwyngyllgog");
+    }
+
+    #[test]
+    fn suggestions_name_their_region_and_pick_it_back() {
+        let v = json!({"results": [
+            {"name": "Springfield", "admin1": "Illinois", "country": "United States", "latitude": 39.8, "longitude": -89.6},
+            {"name": "Springfield", "admin1": "Missouri", "country": "United States", "latitude": 37.2, "longitude": -93.3},
+            {"name": "Singapore", "admin1": "Singapore", "country": "Singapore", "latitude": 1.3, "longitude": 103.8},
+        ]});
+        let labels: Vec<_> = v["results"].as_array().unwrap().iter().map(result_label).collect();
+        assert_eq!(labels[1], "Springfield, Missouri, United States");
+        assert_eq!(labels[2], "Singapore", "a repeated part is said once");
+
+        let (name, regions) = split_city(&labels[1]);
+        assert_eq!(name, "Springfield");
+        assert_eq!(parse_city_geo(&v, &regions).unwrap().lat, 37.2);
+        assert_eq!(parse_city_geo(&v, &[]).unwrap().lat, 39.8, "no region: the first");
+        assert_eq!(parse_city_geo(&v, &["texas".to_owned()]).unwrap().lat, 39.8, "unknown region: the first");
+        assert_eq!(suggest("a").unwrap(), Vec::<String>::new(), "one letter asks nothing");
     }
 
     #[test]
@@ -228,8 +318,8 @@ mod tests {
         assert_eq!(parse_ip_geo(&json!({"success": false, "message": "limit"})), None);
 
         let city = json!({"results": [{"name": "Đà Nẵng", "latitude": 16.07, "longitude": 108.22}]});
-        assert_eq!(parse_city_geo(&city).unwrap().name, "Da Nang");
-        assert_eq!(parse_city_geo(&json!({"generationtime_ms": 0.4})), None);
+        assert_eq!(parse_city_geo(&city, &[]).unwrap().name, "Da Nang");
+        assert_eq!(parse_city_geo(&json!({"generationtime_ms": 0.4}), &[]), None);
 
         let wx = json!({"current": {"temperature_2m": 24.6, "weather_code": 3}});
         let w = parse_forecast(&wx, &geo).unwrap();

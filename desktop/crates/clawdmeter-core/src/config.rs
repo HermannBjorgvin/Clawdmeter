@@ -1045,6 +1045,9 @@ impl Settings {
         if current.clock != self.clock {
             cfg.set("clock", self.clock.as_str());
         }
+        if current.weather != self.weather {
+            cfg.set("weather", self.weather.as_config());
+        }
         if current.release_repo != self.release_repo {
             cfg.set("release_repo", &self.release_repo);
         }
@@ -1833,6 +1836,18 @@ mod tests {
         assert!(!out.contains("poll_interval"));
         let back = Settings::from_config(&c, &p, None);
         assert_eq!(back, s);
+    }
+
+    #[test]
+    fn weather_is_saved_and_read_back() {
+        let p = paths();
+        let mut c = ConfigFile::parse("chime = off\n");
+        let mut s = Settings::from_config(&c, &p, None);
+        assert!(!c.render().contains("weather"));
+        s.weather = crate::weather::Place::City("Da Nang".into());
+        s.apply_to(&mut c, &p);
+        assert!(c.render().contains("weather = Da Nang\n"));
+        assert_eq!(Settings::from_config(&c, &p, None).weather, s.weather);
     }
 
     #[test]
