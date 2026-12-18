@@ -12,9 +12,10 @@ use clawdmeter_core::{unix_now, Paths};
 
 use crate::ipc::{self, AppCommand, ShotSnapshot};
 
-/// The whole wait: the app's own limit (`clawdmeter_ble::SHOT_BUDGET`), plus
-/// time for it to pick the request up and save the picture.
-const TIMEOUT: Duration = Duration::from_secs(75);
+/// The whole wait: the app's own limit (`clawdmeter_ble::SHOT_BUDGET`, and
+/// 10 s past it if a Bluetooth call hangs), plus time for it to pick the
+/// request up and save the picture.
+const TIMEOUT: Duration = Duration::from_secs(90);
 /// No word of the request in the status this long: nobody took it.
 const PICKUP: Duration = Duration::from_secs(15);
 /// A saved screenshot nobody came for (its command gave up) goes after this.
@@ -113,8 +114,8 @@ mod tests {
         let failed = ShotSnapshot { error: Some("The board isn't connected over Bluetooth.".into()), ..snap("failed") };
         assert_eq!(outcome(Some(&failed), s(1)), Some(Err("The board isn't connected over Bluetooth.".into())));
         assert_eq!(outcome(Some(&snap("taking")), s(30)), None);
-        assert_eq!(outcome(Some(&snap("taking")), s(70)), None);
-        assert!(matches!(outcome(Some(&snap("taking")), s(76)), Some(Err(_))));
+        assert_eq!(outcome(Some(&snap("taking")), s(85)), None);
+        assert!(matches!(outcome(Some(&snap("taking")), s(91)), Some(Err(_))));
         assert_eq!(outcome(None, s(14)), None);
         assert!(matches!(outcome(None, s(16)), Some(Err(_))));
     }

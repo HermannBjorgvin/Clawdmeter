@@ -116,14 +116,14 @@ def main():
     ap.add_argument("--app", help="the clawdmeter binary for --ble")
     ap.add_argument("--timeout", type=float, default=None,
                     help="seconds for the whole capture (default 15 over USB, where a 480x480 dump "
-                         "takes ~4 s at 115200 baud; 90 over Bluetooth)")
+                         "takes ~4 s at 115200 baud; 100 over Bluetooth, past the app's own 90)")
     args = ap.parse_args()
 
     found = serial_ports()
     if args.ble or (not args.port and not found):
         if not args.ble:
             print("no board on USB; asking the Clawdmeter app over Bluetooth", file=sys.stderr)
-        capture_ble(args.out, app_binary(args.app), args.timeout or 90.0)
+        capture_ble(args.out, app_binary(args.app), args.timeout or 100.0)
         return
     if not args.port and len(found) > 1:
         sys.exit(f"several serial ports: {', '.join(found)}; pass --port")

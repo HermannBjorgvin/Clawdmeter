@@ -1079,7 +1079,9 @@ const SHOT_DATA_TIMEOUT: Duration = Duration::from_secs(5);
 /// Asks before giving up on one that keeps arriving damaged.
 const SHOT_ATTEMPTS: usize = 3;
 /// Every attempt together; `clawdmeter screenshot` waits a while longer.
-pub const SHOT_BUDGET: Duration = Duration::from_secs(40);
+/// One takes about 2 s; a link in a slow spell (seen at 600 B/s, the same
+/// spell slowing a firmware update) takes 40.
+pub const SHOT_BUDGET: Duration = Duration::from_secs(60);
 /// Tries at writing SHOT, while the link stays up.
 const SHOT_WRITES: usize = 3;
 
@@ -1148,14 +1150,25 @@ impl Shooter {
                 shot::Reply::Data { .. } => {}
             }
         };
+        let mut frames = 0u32;
         while !recv.complete() {
             // Quiet before the end: the last frames went missing.
             let next = match self.reply(&mut rx, SHOT_DATA_TIMEOUT, deadline, "sending the screenshot").await {
                 Err(ShotError::Timeout(_)) => return Err(ShotError::Damaged(shot::Damage::Gap(recv.have()))),
-                r => r?,
+                Err(e) => {
+                    log::debug!("screenshot: stopped at {} bytes after {frames} frames", recv.have());
+                    return Err(e);
+                }
+                Ok(r) => r,
             };
             match next {
-                shot::Reply::Data { offset, bytes } => recv.take(offset, &bytes).map_err(ShotError::Damaged)?,
+                shot::Reply::Data { offset, bytes } => {
+                    if frames == 0 {
+                        log::debug!("screenshot: {}-byte frames", bytes.len());
+                    }
+                    frames += 1;
+                    recv.take(offset, &bytes).map_err(ShotError::Damaged)?
+                }
                 shot::Reply::Error(c) => return Err(ShotError::Board(c)),
                 // The board took SHOT again (a write that timed out had
                 // arrived after all) and dropped the stream for a new one:

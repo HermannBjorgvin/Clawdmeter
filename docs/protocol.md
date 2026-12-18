@@ -230,6 +230,6 @@ repeated `n − 0x80 + 2` times. A 480×480 screen is typically 20 to 40 KB
 DATA frame past the bytes received so far means one was lost, as does a
 DATA frame at 0 before INFO (INFO was) or quiet for 5 s before the last
 byte (the last frames were); the app asks again (a new SHOT starts over),
-twice at most and within 40 s in all. A new INFO in the middle means the
+twice at most and within 60 s in all. A new INFO in the middle means the
 board took SHOT again and started over, and the app follows it. `test_shot` and `shot.rs`
 share a golden vector, so both sides read the format the same way.
