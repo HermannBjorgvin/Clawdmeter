@@ -17,6 +17,8 @@ on:
         required: false
         type: boolean
         default: false
+  issues:
+    types: [opened]
   pull_request_target:
     types: [opened, reopened, ready_for_review, synchronize, review_requested]
   issue_comment:
@@ -31,11 +33,13 @@ jobs:
       actions: read
       contents: write
       pull-requests: write
-      issues: read
+      issues: write
+      discussions: read
       checks: read
       statuses: read
-    uses: HermannBjorgvin/swamped/.github/workflows/intake.yml@3ba3da756383af6666376481ba9ad72fc5bc4dc4
+    uses: HermannBjorgvin/swamped/.github/workflows/intake.yml@24c3d352e64979914fdc0f41fd7b8cb35c5dc05e
     with:
+      triage: ${{ vars.SWAMPED_TRIAGE != 'false' }}
       auto_review_all_prs: ${{ vars.CLAWDMETER_AUTO_REVIEW == 'true' }}
       excluded_prs: "136,191,242"
       exclude_prs_opened_before: ${{ vars.CLAWDMETER_EXCLUDE_PRS_OPENED_BEFORE }}
