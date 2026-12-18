@@ -26,6 +26,9 @@ void ble_send_nack(void);
 void ble_send_dismiss(void);   // TX {"dismiss":true}: the user ended the alert on the device
 // A firmware-update reply (ota_proto.h) on TX to `conn` (0xFFFF: every subscriber).
 void ble_ota_reply(const uint8_t* data, size_t len, uint16_t conn);
+// A binary reply on TX to `conn` (a screenshot's, shot_proto.h). False when
+// the link couldn't queue it (no buffer free, or not connected): send it again.
+bool ble_tx_reply(const uint8_t* data, size_t len, uint16_t conn);
 void ble_send_next_account(void); // TX {"next":true}: a button asked for the next account
 void ble_request_refresh(void);
 

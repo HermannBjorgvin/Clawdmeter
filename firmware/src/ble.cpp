@@ -12,6 +12,9 @@
 #include "build_info.h"
 #include "hal/board_info_hal.h"
 #include "ota.h"
+#include "screenshot.h"
+#include "shot.h"
+#include "shot_proto.h"
 #include "ota_proto.h"
 
 #define DEVICE_NAME "Clawdmeter"
@@ -329,6 +332,7 @@ class ServerCallbacks : public NimBLEServerCallbacks {
         kbd_subscribers.drop(info.getConnHandle());
         consumer_subscribers.drop(info.getConnHandle());
         ota_on_disconnect(info.getConnHandle());
+        shot_on_disconnect(info.getConnHandle());
         tx_subscribers.drop(info.getConnHandle());
         Serial.printf("BLE: disconnected (reason=%d, remaining=%u)\n",
             reason, (unsigned)s->getConnectedCount());
@@ -418,8 +422,10 @@ class RxCallbacks : public NimBLECharacteristicCallbacks {
     }
 };
 
-// Firmware update frames (ota_proto.h): only the owner, over an encrypted
-// link, and they never claim ownership the way a first RX write does.
+// Firmware update frames (ota_proto.h), and screenshot requests
+// (shot_proto.h), which share the characteristic: only the owner, over an
+// encrypted link, and they never claim ownership the way a first RX write
+// does.
 class OtaCallbacks : public NimBLECharacteristicCallbacks {
     void onWrite(NimBLECharacteristic* chr, NimBLEConnInfo& info) override {
         std::string id = info.getIdAddress().toString();
@@ -428,7 +434,10 @@ class OtaCallbacks : public NimBLECharacteristicCallbacks {
             return;
         }
         NimBLEAttValue v = chr->getValue();
-        ota_on_frame(v.data(), v.length(), info.getConnHandle(), info.getMTU());
+        if (v.length() > 0 && shot_is_op(v.data()[0]))
+            shot_on_frame(v.data(), v.length(), info.getConnHandle(), info.getMTU());
+        else
+            ota_on_frame(v.data(), v.length(), info.getConnHandle(), info.getMTU());
     }
 };
 
@@ -555,12 +564,15 @@ void ble_init(void) {
     req_char->setCallbacks(&reqCb);
 
     // Who this is, for the app: the env picks the update image, the version
-    // says whether one is due, `ota` is the update slot's size (0: USB only)
-    // and `otav` the update protocol (ota_proto.h).
+    // says whether one is due, `ota` is the update slot's size (0: USB only),
+    // `otav` the update protocol (ota_proto.h) and `shot` the screenshot one
+    // (shot_proto.h; 0: no screenshots, no PSRAM for one).
     info_char = svc->createCharacteristic(INFO_CHAR_UUID, NIMBLE_PROPERTY::READ);
     char info[160];
-    snprintf(info, sizeof(info), "{\"env\":\"%s\",\"ver\":\"%s\",\"rev\":\"%s\",\"ota\":%lu,\"otav\":%d}",
-             CLAWD_ENV, CLAWD_VERSION, board_hal_rev(), (unsigned long)ota_slot_size(), OTA_PROTO_VERSION);
+    snprintf(info, sizeof(info),
+             "{\"env\":\"%s\",\"ver\":\"%s\",\"rev\":\"%s\",\"ota\":%lu,\"otav\":%d,\"shot\":%d}", CLAWD_ENV,
+             CLAWD_VERSION, board_hal_rev(), (unsigned long)ota_slot_size(), OTA_PROTO_VERSION,
+             screenshot_supported() ? SHOT_PROTO_VERSION : 0);
     info_char->setValue((const uint8_t*)info, strlen(info));
 
     // Encrypted writes only: on a link not yet encrypted the stack refuses
@@ -746,10 +758,14 @@ void ble_send_dismiss(void) {
     }
 }
 
-void ble_ota_reply(const uint8_t* data, size_t len, uint16_t conn) {
+bool ble_tx_reply(const uint8_t* data, size_t len, uint16_t conn) {
     // With its own bytes, so a quick AT then RESEND can't both go out as the
     // last value (see NotifySubscribers).
-    if (state == BLE_STATE_CONNECTED && tx_char) tx_char->notify(data, len, conn);
+    return state == BLE_STATE_CONNECTED && tx_char && tx_char->notify(data, len, conn);
+}
+
+void ble_ota_reply(const uint8_t* data, size_t len, uint16_t conn) {
+    ble_tx_reply(data, len, conn);
 }
 
 void ble_send_next_account(void) {

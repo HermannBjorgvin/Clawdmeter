@@ -66,6 +66,12 @@ pins and hardware gotchas, which loads when you work in that folder.
   through display sleep. `BoardCaps::rgb_panel` boards report no update slot
   (USB only) until one has been tested. Protocol: `docs/protocol.md`.
   A change to the GATT table bumps `GATT_REVISION` in `ble.cpp`.
+- **Screenshots**: `screenshot.cpp` takes the snapshot for both the serial
+  `screenshot` and Bluetooth. Over Bluetooth, the owner's SHOT frame on the
+  OTA characteristic (`ble.cpp` routes `shot_is_op` frames) reaches
+  `shot.cpp`, which encodes it (`shot_proto.cpp`, pure, native `test_shot`)
+  and streams it from `shot_tick()` on the loop; the sim stubs it
+  (`boards/sim/shot_sim.cpp`). Protocol: `docs/protocol.md` "Screenshots".
 - **Sound**: `ding.cpp` synthesizes the one sound (a C#5 ding, mirrored by
   the desktop's `chime.rs`); `chime.cpp` streams it through the ES8311, or
   straight to a plain I2S amp on a board with no codec (`es8311_addr` 0, the

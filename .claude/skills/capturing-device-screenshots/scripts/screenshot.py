@@ -1,42 +1,64 @@
 #!/usr/bin/env python3
-"""Capture a connected Clawdmeter board's screen as a PNG.
+"""Capture a Clawdmeter board's screen as a PNG, over USB or Bluetooth.
 
     screenshot.py [out.png] [--port PORT] [--timeout 15]
+    screenshot.py [out.png] --ble [--app PATH]
 
-Sends the `screenshot` serial command, reads the RGB565 framebuffer the
-firmware dumps (`SCREENSHOT_START w h bytes`, raw bytes, `SCREENSHOT_END`)
-and writes a PNG sized to the panel. No dependencies beyond pyserial
-(PlatformIO's Python has it: ~/.platformio/penv/bin/python). The port
+Over USB it sends the `screenshot` serial command, reads the RGB565
+framebuffer the firmware dumps (`SCREENSHOT_START w h bytes`, raw bytes,
+`SCREENSHOT_END`) and writes a PNG sized to the panel. No dependencies beyond
+pyserial (PlatformIO's Python has it: ~/.platformio/penv/bin/python). The port
 defaults to the only /dev/ttyACM* or /dev/cu.usbmodem* present. Opening the
 port doesn't reset the board.
 
-C6 boards answer SCREENSHOT_UNSUPPORTED: they have no PSRAM for the snapshot.
+With --ble, or when no board is on USB, it runs `clawdmeter screenshot`,
+which asks the running Clawdmeter app to fetch the same picture over its
+Bluetooth link (firmware and app with screenshots over Bluetooth). The app
+binary is --app, else $CLAWDMETER_BIN, else `clawdmeter` on PATH, else the
+macOS app bundle.
+
+C6 boards can't take one either way: they have no PSRAM for the snapshot.
 """
 
 import argparse
 import glob
+import os
+import shutil
 import struct
+import subprocess
 import sys
 import time
 import zlib
 
-try:
-    import serial
-except ImportError:
-    sys.exit("pyserial missing: run with ~/.platformio/penv/bin/python, "
-             "or pip install pyserial")
-
 BAUD = 115200  # monitor_speed of every env in firmware/platformio.ini
 
 
-def default_port():
-    found = sorted(glob.glob("/dev/ttyACM*") + glob.glob("/dev/cu.usbmodem*"))
-    if len(found) == 1:
-        return found[0]
-    if not found:
-        sys.exit("no board found (no /dev/ttyACM* or /dev/cu.usbmodem*); "
-                 "plug one in or pass --port")
-    sys.exit(f"several serial ports: {', '.join(found)}; pass --port")
+MAC_APP = "/Applications/Clawdmeter.app/Contents/MacOS/clawdmeter"
+
+
+def serial_ports():
+    return sorted(glob.glob("/dev/ttyACM*") + glob.glob("/dev/cu.usbmodem*"))
+
+
+def app_binary(explicit):
+    for c in (explicit, os.environ.get("CLAWDMETER_BIN"), shutil.which("clawdmeter"), MAC_APP):
+        if c and os.path.isfile(c):
+            return c
+    sys.exit("no clawdmeter binary found for --ble; pass --app or set CLAWDMETER_BIN")
+
+
+def capture_ble(out, app, timeout):
+    """`clawdmeter screenshot`: the running app fetches it over Bluetooth."""
+    try:
+        r = subprocess.run([app, "screenshot", out], capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        sys.exit(f"no screenshot over Bluetooth within {timeout:.0f}s")
+    if r.returncode != 0:
+        why = (r.stderr or r.stdout).strip()
+        if "unknown option screenshot" in why:
+            why = f"{app} predates screenshots over Bluetooth; pass --app with a newer build"
+        sys.exit(f"Bluetooth: {why}")
+    print(r.stdout.strip())
 
 
 def read_frame(port, timeout):
@@ -89,11 +111,29 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("out", nargs="?", default="screenshot.png")
     ap.add_argument("--port")
-    ap.add_argument("--timeout", type=float, default=15.0,
-                    help="seconds for the whole capture (a 480x480 dump takes ~4 s at 115200 baud)")
+    ap.add_argument("--ble", action="store_true",
+                    help="over Bluetooth, through the running Clawdmeter app (the default with no board on USB)")
+    ap.add_argument("--app", help="the clawdmeter binary for --ble")
+    ap.add_argument("--timeout", type=float, default=None,
+                    help="seconds for the whole capture (default 15 over USB, where a 480x480 dump "
+                         "takes ~4 s at 115200 baud; 90 over Bluetooth)")
     args = ap.parse_args()
 
-    port_path = args.port or default_port()
+    found = serial_ports()
+    if args.ble or (not args.port and not found):
+        if not args.ble:
+            print("no board on USB; asking the Clawdmeter app over Bluetooth", file=sys.stderr)
+        capture_ble(args.out, app_binary(args.app), args.timeout or 90.0)
+        return
+    if not args.port and len(found) > 1:
+        sys.exit(f"several serial ports: {', '.join(found)}; pass --port")
+    try:
+        import serial
+    except ImportError:
+        sys.exit("pyserial missing: run with ~/.platformio/penv/bin/python, "
+                 "or pip install pyserial")
+    args.timeout = args.timeout or 15.0
+    port_path = args.port or found[0]
     try:
         port = serial.Serial(port_path, BAUD, timeout=1)
     except serial.SerialException as e:

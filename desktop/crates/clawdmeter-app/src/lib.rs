@@ -20,6 +20,7 @@ pub mod ipc;
 pub mod keep_awake;
 pub mod logger;
 pub mod onboarding;
+pub mod screenshot;
 pub mod tray;
 pub mod ui;
 
