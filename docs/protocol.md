@@ -136,7 +136,9 @@ The exchange:
 1. The app writes BEGIN with an application image (the merged release image
    from its first app partition on, `clawdmeter_flash::device::app_image`).
    The board refuses another env's image or one larger than its slot, then
-   answers CONFIRM and shows "Update firmware?" with a 30-second countdown.
+   answers CONFIRM and shows "Update firmware?" with a 30-second countdown,
+   with the ding once per question (silent in the quiet hours; the app's
+   Alert and Reset chime switches don't apply).
    Nothing is written until someone taps the screen or presses a button
    twice in quick succession; then the board starts a sequential write into
    the spare slot and answers READY. The question belongs to the connection
