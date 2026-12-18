@@ -375,7 +375,14 @@ menu. The device draws it in the chosen theme's own purple (**Fable** under
 Dark or Light theme's, whichever matches your computer's light or dark
 appearance. Fable's limit is half the weekly limit, so the strip grows to the middle of the
 bar as Fable is used: when it reaches the middle, Fable is used up for the
-week, while the rest of the bar still shows the overall weekly usage. Its
+week, while the rest of the bar still shows the overall weekly usage. The
+device also gives Fable's own number at the right end of that bar's reset
+line, behind a dot in the strip's colour: **● 100%** means Fable is used up
+for the week. It shows from 1 %, so it can come a little before the strip
+on a nearly empty weekly bar. It's the size of the reset line's text. The
+AMOLED 1.8 and 2.06, the round boards and the narrow LCD-1.47, T-Display S3
+and M5StickS3 have no room for it, so the strip shows alone there, and the
+longer **Time** and **Both** reset lines leave room on fewer boards. The strip's
 right end is straight; it never runs past the weekly fill, and it fills
 all of it when Fable is all you used (within a point and a half, since the
 two numbers are rounded separately). On the device it waits until the fill

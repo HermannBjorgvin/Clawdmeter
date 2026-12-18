@@ -97,7 +97,9 @@ The app writes one complete JSON object per write to RX
   `so`/`wo`: minutes the clock moves before each reset, daylight saving). `sr`/`wr` = -1 means not
   started or unknown. `wf` is Fable's weekly % of its own limit, drawn
   inside the weekly bar at half its width (`FABLE_WEEKLY_SHARE_PCT` on both
-  sides); absent = unknown, never 0. `acct:"ent"` is a spend-capped
+  sides), and from 1 % as a dot in `fc` and the number at the right end of
+  that card's reset line, in its font, where it fits (`layout_fable_fits`,
+  never the name or a smaller size); absent = unknown, never 0. `acct:"ent"` is a spend-capped
   account: `s` is spend %, `tp/pd/rd` the billing period. `acct:"week"` has no 5-hour limit (verified
   Ultra, the endpoint's `five_hour: null`): `s`/`sr` stay 0/-1 for older
   firmware, and the device shows `w`/`wr` alone as its main meter.
