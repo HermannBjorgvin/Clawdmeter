@@ -845,7 +845,7 @@ impl TrayApp {
                 ),
             },
             AppCommand::CancelFirmwareUpdate => self.send(Command::CancelFirmwareUpdate),
-            AppCommand::Screenshot { id, path } => self.send(Command::Screenshot(ShotRequest { id, path })),
+            AppCommand::Screenshot { id } => self.send(Command::Screenshot(ShotRequest { id })),
             AppCommand::Quit => return false,
         }
         true

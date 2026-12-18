@@ -484,13 +484,11 @@ pub enum AppCommand {
     FirmwareUpdate,
     /// Stop that update.
     CancelFirmwareUpdate,
-    /// Take a screenshot of the board over Bluetooth into `path` (a PNG);
-    /// the outcome shows in the status under `id`.
+    /// Take a screenshot of the board over Bluetooth into
+    /// [`shot_file`]; the outcome shows in the status under `id`.
     Screenshot {
         /// Tells the outcome apart from other requests'.
         id: u64,
-        /// Where the PNG goes: absolute, on one line.
-        path: PathBuf,
     },
     /// Stop the daemon and exit.
     Quit,
@@ -508,19 +506,13 @@ impl AppCommand {
             AppCommand::SettingsChanged => "settings-changed".into(),
             AppCommand::FirmwareUpdate => "firmware-update".into(),
             AppCommand::CancelFirmwareUpdate => "cancel-firmware-update".into(),
-            AppCommand::Screenshot { id, path } => format!("screenshot {id} {}", path.display()),
+            AppCommand::Screenshot { id } => format!("screenshot {id}"),
             AppCommand::Quit => "quit".into(),
         }
     }
 
     /// Parse one line.
     pub fn decode(line: &str) -> Option<Self> {
-        // The path is the rest of the line, spaces and all.
-        if let Some(rest) = line.strip_prefix("screenshot ") {
-            let (id, path) = rest.split_once(' ')?;
-            let path = PathBuf::from(path.trim_end_matches(['\r', '\n']));
-            return path.is_absolute().then_some(AppCommand::Screenshot { id: id.parse().ok()?, path });
-        }
         let mut it = line.split_whitespace();
         Some(match (it.next()?, it.next()) {
             ("refresh", None) => AppCommand::Refresh,
@@ -528,6 +520,7 @@ impl AppCommand {
             ("forget", None) => AppCommand::Forget,
             ("open", Some(w)) if crate::Page::parse(w).is_some() => AppCommand::Open(w.to_owned()),
             ("check-update", None) => AppCommand::CheckUpdate,
+            ("screenshot", Some(id)) => AppCommand::Screenshot { id: id.parse().ok()? },
             ("settings-changed", None) => AppCommand::SettingsChanged,
             ("firmware-update", None) => AppCommand::FirmwareUpdate,
             ("cancel-firmware-update", None) => AppCommand::CancelFirmwareUpdate,
@@ -558,6 +551,15 @@ pub fn take_commands(paths: &Paths) -> Vec<AppCommand> {
     let text = fs::read_to_string(&taking).unwrap_or_default();
     let _ = fs::remove_file(&taking);
     text.lines().filter_map(AppCommand::decode).collect()
+}
+
+/// `<state>/screenshot-<id>.png`: where the tray saves the screenshot
+/// `clawdmeter screenshot` asked for under `id`, for the command to move
+/// where it's wanted. The tray writes only into its own state dir, so the
+/// command's path never has to cross the queue, and macOS never asks the app
+/// for a protected folder.
+pub fn shot_file(paths: &Paths, id: u64) -> PathBuf {
+    paths.state_dir.join(format!("screenshot-{id}.png"))
 }
 
 /// `<state>/app.lock`: held for the life of the process that runs the daemon.
@@ -878,7 +880,7 @@ mod tests {
             AppCommand::SettingsChanged,
             AppCommand::FirmwareUpdate,
             AppCommand::CancelFirmwareUpdate,
-            AppCommand::Screenshot { id: 7, path: std::env::temp_dir().join("a board shot.png") },
+            AppCommand::Screenshot { id: 7 },
             AppCommand::Quit,
         ];
         for c in &cmds {

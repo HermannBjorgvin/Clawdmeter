@@ -7,7 +7,8 @@
 //! The board takes the same snapshot as its serial `screenshot` command,
 //! run-length encodes it, and notifies INFO (its size and the encoding's
 //! length and CRC-32), then the encoded bytes in DATA frames, in order, on TX.
-//! A frame that goes missing or a CRC that doesn't match means asking again.
+//! A frame that goes missing (INFO, one in the middle or the last) or a CRC
+//! that doesn't match means asking again.
 
 /// The screenshot frames this app speaks (`SHOT_PROTO_VERSION`; INFO's `shot`).
 pub const PROTO_VERSION: u32 = 1;
@@ -83,6 +84,16 @@ pub fn crc32(data: &[u8]) -> u32 {
     }
     !crc
 }
+
+/// The most bytes `pixels` pixels can encode to (`shot_rle_bound`): every
+/// one as it is, plus a control byte for each 128.
+pub fn rle_bound(pixels: usize) -> usize {
+    pixels * 2 + pixels.div_ceil(128)
+}
+
+/// The largest side a screenshot may have, well past any panel; INFO
+/// announcing more is damage, not something to allocate for.
+pub const MAX_SIDE: u16 = 2048;
 
 /// Decode `pixels` RGB565 pixels from the board's runs: a control byte below
 /// 0x80 is that many plus one pixels as they are, one from 0x80 the next
@@ -161,6 +172,10 @@ pub struct Receiver {
 /// Why what arrived isn't a picture.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Damage {
+    /// INFO went missing: the bytes came without it.
+    NoInfo,
+    /// INFO announced a size no screenshot has.
+    BadInfo,
     /// A frame went missing: the bytes from here on didn't come.
     Gap(u32),
     /// The CRC doesn't match the bytes.
@@ -170,9 +185,19 @@ pub enum Damage {
 }
 
 impl Receiver {
-    /// For the screenshot INFO announced.
-    pub fn new(width: u16, height: u16, size: u32, crc: u32) -> Self {
-        Receiver { width, height, size, crc, bytes: Vec::with_capacity(size as usize) }
+    /// For the screenshot INFO announced, if it's one a board could send.
+    pub fn new(width: u16, height: u16, size: u32, crc: u32) -> Result<Self, Damage> {
+        let sides = 1..=MAX_SIDE;
+        let pixels = usize::from(width) * usize::from(height);
+        if !sides.contains(&width) || !sides.contains(&height) || size as usize > rle_bound(pixels) {
+            return Err(Damage::BadInfo);
+        }
+        Ok(Receiver { width, height, size, crc, bytes: Vec::with_capacity(size as usize) })
+    }
+
+    /// The bytes so far.
+    pub fn have(&self) -> u32 {
+        self.bytes.len() as u32
     }
 
     /// Take a DATA frame. Frames come in order; one that starts past the
@@ -252,7 +277,16 @@ mod tests {
     }
 
     fn golden_receiver() -> Receiver {
-        Receiver::new(8, 1, GOLDEN.len() as u32, GOLDEN_CRC)
+        Receiver::new(8, 1, GOLDEN.len() as u32, GOLDEN_CRC).unwrap()
+    }
+
+    #[test]
+    fn receiver_refuses_an_impossible_info() {
+        assert_eq!(rle_bound(480 * 480), 462_600);
+        assert!(Receiver::new(480, 480, 462_600, 0).is_ok());
+        assert_eq!(Receiver::new(480, 480, 462_601, 0).unwrap_err(), Damage::BadInfo);
+        assert_eq!(Receiver::new(0, 480, 10, 0).unwrap_err(), Damage::BadInfo);
+        assert_eq!(Receiver::new(u16::MAX, u16::MAX, u32::MAX, 0).unwrap_err(), Damage::BadInfo);
     }
 
     #[test]
@@ -281,7 +315,7 @@ mod tests {
         r.take(0, &bad).unwrap();
         assert_eq!(r.finish().unwrap_err(), Damage::Checksum);
 
-        let mut r = Receiver::new(9, 1, GOLDEN.len() as u32, GOLDEN_CRC);
+        let mut r = Receiver::new(9, 1, GOLDEN.len() as u32, GOLDEN_CRC).unwrap();
         r.take(0, &GOLDEN).unwrap();
         assert_eq!(r.finish().unwrap_err(), Damage::Undecodable);
     }

@@ -73,7 +73,7 @@ def read_frame(port, timeout):
             w, h, size = int(w), int(h), int(size)
             break
         if line == "SCREENSHOT_UNSUPPORTED":
-            sys.exit("this board can't take screenshots (no PSRAM, e.g. the C6 boards)")
+            sys.exit("this board can't take screenshots (no PSRAM: the C6 boards and the Sunton CYDs)")
         if line == "SCREENSHOT_ERR":
             sys.exit("the board failed to take the snapshot (out of PSRAM?)")
     data = bytearray()

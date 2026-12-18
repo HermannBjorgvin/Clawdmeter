@@ -21,10 +21,10 @@ async fn main() {
         eprintln!("couldn't connect: {e}");
         std::process::exit(1);
     });
-    let Some(shooter) = link.shooter() else {
-        eprintln!("this board's firmware can't send screenshots over Bluetooth");
+    let shooter = link.shooter().unwrap_or_else(|why| {
+        eprintln!("{why}");
         std::process::exit(1);
-    };
+    });
     let start = Instant::now();
     let shot = shooter.take().await.unwrap_or_else(|e| {
         eprintln!("{e}");

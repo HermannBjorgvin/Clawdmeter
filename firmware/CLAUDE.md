@@ -70,7 +70,9 @@ pins and hardware gotchas, which loads when you work in that folder.
   `screenshot` and Bluetooth. Over Bluetooth, the owner's SHOT frame on the
   OTA characteristic (`ble.cpp` routes `shot_is_op` frames) reaches
   `shot.cpp`, which encodes it (`shot_proto.cpp`, pure, native `test_shot`)
-  and streams it from `shot_tick()` on the loop; the sim stubs it
+  and streams it from `shot_tick()` on the loop, never queueing more than
+  `QUEUED_BLOCKS_MAX` of NimBLE's shared buffers (the board's write answers
+  and one-shot sends need the rest); the sim stubs it
   (`boards/sim/shot_sim.cpp`). Protocol: `docs/protocol.md` "Screenshots".
 - **Sound**: `ding.cpp` synthesizes the one sound (a C#5 ding, mirrored by
   the desktop's `chime.rs`); `chime.cpp` streams it through the ES8311, or

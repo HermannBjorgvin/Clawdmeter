@@ -207,13 +207,12 @@ fn restart_check(
     }
 }
 
-/// A screenshot of the board over Bluetooth (`clawdmeter screenshot`).
+/// A screenshot of the board over Bluetooth (`clawdmeter screenshot`),
+/// saved as [`crate::ipc::shot_file`] for the command to take.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShotRequest {
     /// Tells this request's result apart from others' in the status.
     pub id: u64,
-    /// Where the PNG goes.
-    pub path: PathBuf,
 }
 
 /// Where a screenshot request stands.
@@ -254,17 +253,15 @@ struct ShotRun {
 }
 
 /// Check a screenshot request against the link and start fetching it.
-fn start_shot(link: Option<&DeviceLink>, updating: bool, req: &ShotRequest) -> Result<ShotRun, String> {
+fn start_shot(paths: &Paths, link: Option<&DeviceLink>, updating: bool, req: &ShotRequest) -> Result<ShotRun, String> {
     if updating {
         return Err("The board is installing a firmware update.".into());
     }
     let link = link.ok_or("The board isn't connected over Bluetooth.")?;
-    let shooter = link
-        .shooter()
-        .ok_or("The board's firmware can't send screenshots over Bluetooth (install one that does, or use USB).")?;
+    let shooter = link.shooter()?;
     log::info!("screenshot: asking the board for one");
     let task = tokio::spawn(async move { shooter.take().await });
-    Ok(ShotRun { id: req.id, path: req.path.clone(), task })
+    Ok(ShotRun { id: req.id, path: crate::ipc::shot_file(paths, req.id), task })
 }
 
 /// Write `shot` to `path` as a PNG: to a file beside it first, so a reader
@@ -591,6 +588,16 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
                         log::warn!("firmware update: one is already sending; ignoring {}", req.version);
                         continue;
                     }
+                    // The update has the link to itself (the board stops
+                    // a screenshot's stream too).
+                    if let Some(run) = shot.take() {
+                        run.task.abort();
+                        let error = "A firmware update started.".to_owned();
+                        log::warn!("screenshot: {error}");
+                        if let Some(s) = screenshots.iter_mut().find(|s| s.id == run.id) {
+                            *s = ShotStatus { id: run.id, state: ShotState::Failed(error), at: now };
+                        }
+                    }
                     firmware_update_id = req.id;
                     firmware_update = Some(match start_update(link.as_ref(), &req) {
                         Ok(run) => {
@@ -614,7 +621,7 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
                     let state = if shot.is_some() {
                         ShotState::Failed("Another screenshot is on its way. Try again in a moment.".into())
                     } else {
-                        match start_shot(link.as_ref(), update.is_some(), &req) {
+                        match start_shot(&paths, link.as_ref(), update.is_some(), &req) {
                             Ok(run) => {
                                 shot = Some(run);
                                 ShotState::Taking
@@ -918,8 +925,10 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
         }
 
         // ---- write ----
-        // Nothing else goes to the board while an update streams.
-        if let Some(l) = link.as_ref().filter(|_| update.is_none()) {
+        // Nothing else goes to the board while an update or a screenshot
+        // streams: a screenshot keeps some of the board's buffers queued,
+        // and the update has the link to itself.
+        if let Some(l) = link.as_ref().filter(|_| update.is_none() && shot.is_none()) {
             if let Some(w) = engine
                 .next_write(now, HostClock { utc_offset_secs: clawdmeter_core::platform::utc_offset_secs(), ..host })
             {
@@ -1091,7 +1100,7 @@ mod tests {
             rev: String::new(),
             ota_slot: 1,
             ota_proto: 1,
-            shot: 0,
+            shot: None,
         }
     }
 

@@ -12,6 +12,14 @@
 static const uint16_t NO_CONN = 0xFFFF;
 // At most this many notifications a loop pass.
 static const int FRAMES_PER_TICK = 16;
+// At most this many of NimBLE's buffer blocks queued for the stream (a
+// full DATA frame takes two of the S3's 256-byte ones), counted from the
+// free blocks when it started. Notifications that the radio hasn't taken
+// keep their blocks, and the board's answers to writes and its one-shot
+// sends (a dismiss, an ack) need blocks from the same pool (12 on the S3).
+// A stream sending until notify() failed would leave none: NimBLE would
+// refuse the app's writes ("insufficient resources") and drop those sends.
+static const int QUEUED_BLOCKS_MAX = 6;
 // A connection that takes no notification for this long is given up on.
 static const uint32_t STALL_MS = 10000;
 
@@ -19,7 +27,9 @@ static const uint32_t STALL_MS = 10000;
 static portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
 static bool req = false;
 static uint16_t req_conn = NO_CONN, req_mtu = 23;
-static uint16_t gone_conn = NO_CONN;
+// The stream's connection (the loop sets it) and whether it dropped.
+static uint16_t live_conn = NO_CONN;
+static bool live_gone = false;
 
 // The loop's: the encoded screenshot being sent.
 static uint8_t* enc = nullptr;
@@ -29,6 +39,7 @@ static size_t chunk = 0;
 static uint8_t info[SHOT_INFO_LEN];
 static bool info_due = false;
 static uint32_t moved_at = 0, started_at = 0;
+static int base_free = 0;
 
 void shot_on_frame(const uint8_t* data, size_t len, uint16_t c, uint16_t mtu) {
     if (len == 0 || data[0] != SHOT_OP_TAKE) return;
@@ -42,7 +53,14 @@ void shot_on_frame(const uint8_t* data, size_t len, uint16_t c, uint16_t mtu) {
 void shot_on_disconnect(uint16_t c) {
     portENTER_CRITICAL(&lock);
     if (req && req_conn == c) req = false;
-    gone_conn = c;
+    if (c == live_conn) live_gone = true;
+    portEXIT_CRITICAL(&lock);
+}
+
+static void set_live(uint16_t c) {
+    portENTER_CRITICAL(&lock);
+    live_conn = c;
+    live_gone = false;
     portEXIT_CRITICAL(&lock);
 }
 
@@ -53,6 +71,7 @@ static void stop(const char* why) {
     enc_len = sent = 0;
     conn = NO_CONN;
     info_due = false;
+    set_live(NO_CONN);
 }
 
 static void refuse(uint16_t c, ShotErr code) {
@@ -63,6 +82,7 @@ static void refuse(uint16_t c, ShotErr code) {
 
 static void start(uint16_t c, uint16_t mtu) {
     stop(nullptr);   // a new request replaces one still going
+    set_live(c);     // from now, so a drop while drawing it counts
     if (!screenshot_supported()) return refuse(c, SHOT_ERR_UNSUPPORTED);
     if (ota_active()) return refuse(c, SHOT_ERR_BUSY);
     started_at = millis();
@@ -82,15 +102,18 @@ static void start(uint16_t c, uint16_t mtu) {
     chunk = shot_chunk_size(mtu);
     sent = 0;
     moved_at = millis();
+    base_free = ble_tx_free_blocks();
     Serial.printf("shot: %ux%u, %lu bytes encoded in %lu ms, %u-byte frames\n", (unsigned)s.w, (unsigned)s.h,
                   (unsigned long)enc_len, (unsigned long)(millis() - started_at), (unsigned)chunk);
 }
 
-// Send what the link takes now; a notification it can't queue goes again
-// on the next pass.
+// Send what the link takes now, keeping NimBLE's buffers from running out;
+// a notification it can't queue goes again on the next pass.
 static void pump(void) {
+    if (ota_active()) return stop("a firmware update started");
     uint8_t frame[SHOT_DATA_HEADER + 512];
     for (int i = 0; i < FRAMES_PER_TICK; i++) {
+        if (base_free - ble_tx_free_blocks() >= QUEUED_BLOCKS_MAX) break;
         if (info_due) {
             if (!ble_tx_reply(info, SHOT_INFO_LEN, conn)) break;
             info_due = false;
@@ -114,8 +137,8 @@ static void pump(void) {
 }
 
 void shot_tick(void) {
-    bool take = false;
-    uint16_t c = NO_CONN, mtu = 23, gone;
+    bool take = false, gone;
+    uint16_t c = NO_CONN, mtu = 23;
     portENTER_CRITICAL(&lock);
     if (req) {
         take = true;
@@ -123,10 +146,9 @@ void shot_tick(void) {
         mtu = req_mtu;
         req = false;
     }
-    gone = gone_conn;
-    gone_conn = NO_CONN;
+    gone = live_gone;
     portEXIT_CRITICAL(&lock);
-    if (gone != NO_CONN && gone == conn) stop("the link dropped");
+    if (gone && conn != NO_CONN) stop("the link dropped");
     if (take) start(c, mtu);
     if (conn != NO_CONN) pump();
 }

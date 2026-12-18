@@ -29,6 +29,10 @@ void ble_ota_reply(const uint8_t* data, size_t len, uint16_t conn);
 // A binary reply on TX to `conn` (a screenshot's, shot_proto.h). False when
 // the link couldn't queue it (no buffer free, or not connected): send it again.
 bool ble_tx_reply(const uint8_t* data, size_t len, uint16_t conn);
+// Free blocks in NimBLE's shared buffer pool. Notifications, the board's
+// answers to writes and its one-shot sends all come from it, and a
+// notification the radio can't take yet keeps its blocks queued.
+int ble_tx_free_blocks(void);
 void ble_send_next_account(void); // TX {"next":true}: a button asked for the next account
 void ble_request_refresh(void);
 

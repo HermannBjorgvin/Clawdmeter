@@ -717,13 +717,21 @@ impl DeviceLink {
         })
     }
 
-    /// A handle that takes screenshots of the board over this link, when its
-    /// firmware sends them ([`DeviceInfo::can_screenshot`]). It shares the
-    /// connection, so it works only while this link is up.
-    pub fn shooter(&self) -> Option<Shooter> {
-        let ota = self.ota.clone()?;
-        self.info.as_ref().filter(|i| i.can_screenshot())?;
-        Some(Shooter { peripheral: self.peripheral.clone(), ota, replies: self.shots.clone() })
+    /// A handle that takes screenshots of the board over this link, or why
+    /// its firmware can't send one ([`DeviceInfo::can_screenshot`]). It
+    /// shares the connection, so it works only while this link is up.
+    pub fn shooter(&self) -> Result<Shooter, &'static str> {
+        let speaks = self.info.as_ref().and_then(|i| i.shot);
+        match (self.ota.clone(), speaks) {
+            (Some(ota), Some(shot::PROTO_VERSION)) => {
+                Ok(Shooter { peripheral: self.peripheral.clone(), ota, replies: self.shots.clone() })
+            }
+            (_, Some(0)) => Err(shot::error_message(1)),
+            (Some(_), Some(_)) => {
+                Err("The board's firmware sends screenshots in a newer way than this app reads: update the app.")
+            }
+            _ => Err("The board's firmware predates screenshots over Bluetooth: update it, or use USB."),
+        }
     }
 }
 
@@ -1041,6 +1049,8 @@ pub enum ShotError {
     Timeout(&'static str),
     /// It arrived damaged every time it was asked for.
     Damaged(shot::Damage),
+    /// The attempts together ran past [`SHOT_BUDGET`].
+    Slow,
 }
 
 impl std::fmt::Display for ShotError {
@@ -1050,6 +1060,9 @@ impl std::fmt::Display for ShotError {
             ShotError::Link(e) => write!(f, "The Bluetooth link failed: {e}"),
             ShotError::Timeout(what) => write!(f, "The board stopped answering while {what}."),
             ShotError::Damaged(d) => write!(f, "The screenshot arrived damaged ({d:?}), every time."),
+            ShotError::Slow => {
+                write!(f, "The screenshot took over {} s; the link may be busy. Try again.", SHOT_BUDGET.as_secs())
+            }
         }
     }
 }
@@ -1062,6 +1075,10 @@ const SHOT_INFO_TIMEOUT: Duration = Duration::from_secs(10);
 const SHOT_DATA_TIMEOUT: Duration = Duration::from_secs(5);
 /// Asks before giving up on one that keeps arriving damaged.
 const SHOT_ATTEMPTS: usize = 3;
+/// Every attempt together; `clawdmeter screenshot` waits a while longer.
+pub const SHOT_BUDGET: Duration = Duration::from_secs(40);
+/// Tries at writing SHOT, while the link stays up.
+const SHOT_WRITES: usize = 3;
 
 /// Takes screenshots of the board over a [`DeviceLink`] (from
 /// [`DeviceLink::shooter`]).
@@ -1092,11 +1109,12 @@ impl Drop for ShotTapGuard {
 impl Shooter {
     /// The board's screen, as its serial `screenshot` command would dump it.
     /// One that arrives damaged (a notification lost, a CRC that doesn't
-    /// match) is asked for again.
+    /// match) is asked for again, within [`SHOT_BUDGET`].
     pub async fn take(&self) -> Result<Screenshot, ShotError> {
+        let deadline = Instant::now() + SHOT_BUDGET;
         let mut damage = shot::Damage::Undecodable;
         for attempt in 1..=SHOT_ATTEMPTS {
-            match self.once().await {
+            match self.once(deadline).await {
                 Err(ShotError::Damaged(d)) => {
                     log::warn!("screenshot: arrived damaged ({d:?}), attempt {attempt} of {SHOT_ATTEMPTS}");
                     damage = d;
@@ -1107,35 +1125,33 @@ impl Shooter {
         Err(ShotError::Damaged(damage))
     }
 
-    async fn once(&self) -> Result<Screenshot, ShotError> {
+    async fn once(&self, deadline: Instant) -> Result<Screenshot, ShotError> {
         let (tx, mut rx) = mpsc::unbounded_channel();
         *self.replies.lock().map_err(|_| ShotError::Link("reply channel poisoned".into()))? = Some(tx);
         let _guard = ShotTapGuard(self.replies.clone());
         let started = Instant::now();
-        match tokio::time::timeout(
-            Duration::from_secs(10),
-            self.peripheral.write(&self.ota, &shot::SHOT_FRAME, WriteType::WithResponse),
-        )
-        .await
-        {
-            Ok(Ok(())) => {}
-            Ok(Err(e)) => return Err(ShotError::Link(e.to_string())),
-            Err(_) => return Err(ShotError::Link("a write timed out".into())),
-        }
+        self.ask(deadline).await?;
         // A frame of an earlier request still on its way comes before this
-        // one's INFO; skip it.
+        // one's INFO; skip it. The board drops that stream for this one, so
+        // a frame at 0 is this one's first: INFO went missing.
         let mut recv = loop {
-            match self.reply(&mut rx, SHOT_INFO_TIMEOUT, "taking the screenshot").await? {
+            match self.reply(&mut rx, SHOT_INFO_TIMEOUT, deadline, "taking the screenshot").await? {
                 shot::Reply::Info { width, height, size, crc } => {
                     log::debug!("screenshot: {width}x{height}, {size} bytes to come");
-                    break shot::Receiver::new(width, height, size, crc);
+                    break shot::Receiver::new(width, height, size, crc).map_err(ShotError::Damaged)?;
                 }
                 shot::Reply::Error(c) => return Err(ShotError::Board(c)),
+                shot::Reply::Data { offset: 0, .. } => return Err(ShotError::Damaged(shot::Damage::NoInfo)),
                 shot::Reply::Data { .. } => {}
             }
         };
         while !recv.complete() {
-            match self.reply(&mut rx, SHOT_DATA_TIMEOUT, "sending the screenshot").await? {
+            // Quiet before the end: the last frames went missing.
+            let next = match self.reply(&mut rx, SHOT_DATA_TIMEOUT, deadline, "sending the screenshot").await {
+                Err(ShotError::Timeout(_)) => return Err(ShotError::Damaged(shot::Damage::Gap(recv.have()))),
+                r => r?,
+            };
+            match next {
                 shot::Reply::Data { offset, bytes } => recv.take(offset, &bytes).map_err(ShotError::Damaged)?,
                 shot::Reply::Error(c) => return Err(ShotError::Board(c)),
                 // Someone else asked meanwhile; this one starts over.
@@ -1147,19 +1163,53 @@ impl Shooter {
         Ok(shot)
     }
 
-    /// The next reply, within `timeout`; a dropped link ends the wait early.
+    /// Write SHOT, again after a moment if a write fails with the link up
+    /// (a board short of buffers refuses one).
+    async fn ask(&self, deadline: Instant) -> Result<(), ShotError> {
+        let mut tries = 0;
+        loop {
+            tries += 1;
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(ShotError::Slow);
+            }
+            let error = match tokio::time::timeout(
+                left.min(Duration::from_secs(10)),
+                self.peripheral.write(&self.ota, &shot::SHOT_FRAME, WriteType::WithResponse),
+            )
+            .await
+            {
+                Ok(Ok(())) => return Ok(()),
+                Ok(Err(e)) => e.to_string(),
+                Err(_) => "a write timed out".to_owned(),
+            };
+            if tries >= SHOT_WRITES || !self.peripheral.is_connected().await.unwrap_or(false) {
+                return Err(ShotError::Link(error));
+            }
+            log::warn!("screenshot: asking failed ({error}), trying again");
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
+    }
+
+    /// The next reply, within `timeout` and `deadline`; a dropped link ends
+    /// the wait early.
     async fn reply(
         &self,
         rx: &mut mpsc::UnboundedReceiver<shot::Reply>,
         timeout: Duration,
+        deadline: Instant,
         what: &'static str,
     ) -> Result<shot::Reply, ShotError> {
-        let deadline = Instant::now() + timeout;
+        let quiet = Instant::now() + timeout;
         loop {
-            let left = deadline.saturating_duration_since(Instant::now());
-            if left.is_zero() {
+            let now = Instant::now();
+            if now >= deadline {
+                return Err(ShotError::Slow);
+            }
+            if now >= quiet {
                 return Err(ShotError::Timeout(what));
             }
+            let left = quiet.min(deadline) - now;
             match tokio::time::timeout(left.min(Duration::from_millis(500)), rx.recv()).await {
                 Ok(Some(r)) => return Ok(r),
                 Ok(None) => return Err(ShotError::Link("the reply channel closed".into())),

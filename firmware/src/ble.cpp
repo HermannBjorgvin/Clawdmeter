@@ -768,6 +768,10 @@ void ble_ota_reply(const uint8_t* data, size_t len, uint16_t conn) {
     ble_tx_reply(data, len, conn);
 }
 
+int ble_tx_free_blocks(void) {
+    return os_msys_num_free();
+}
+
 void ble_send_next_account(void) {
     if (state == BLE_STATE_CONNECTED && tx_char) {
         tx_char->setValue("{\"next\":true}");

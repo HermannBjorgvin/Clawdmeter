@@ -46,10 +46,11 @@ pub struct DeviceInfo {
     /// The update protocol it speaks.
     #[serde(rename = "otav", default)]
     pub ota_proto: u32,
-    /// The screenshot protocol it speaks (`crate::shot`); 0 when it can't
-    /// send one over Bluetooth (older firmware, or no PSRAM for one).
+    /// The screenshot protocol it speaks (`crate::shot`): 0 when it can't
+    /// take one (no PSRAM), absent from firmware older than screenshots
+    /// over Bluetooth.
     #[serde(default)]
-    pub shot: u32,
+    pub shot: Option<u32>,
 }
 
 impl DeviceInfo {
@@ -65,7 +66,7 @@ impl DeviceInfo {
 
     /// It sends screenshots over Bluetooth, in a protocol this app speaks.
     pub fn can_screenshot(&self) -> bool {
-        self.shot == crate::shot::PROTO_VERSION
+        self.shot == Some(crate::shot::PROTO_VERSION)
     }
 }
 

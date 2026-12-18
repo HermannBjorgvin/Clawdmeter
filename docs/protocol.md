@@ -191,9 +191,10 @@ A USB flash leaves no pending state.
 
 The owner's app can fetch what the board shows, for checking UI on hardware
 without a USB cable: the same RGB565 snapshot the serial `screenshot`
-command dumps (`firmware/src/screenshot.cpp`; the update screen when it's
-up). `clawdmeter screenshot [out.png]` asks the running app, which saves a
-PNG; `cargo run -p clawdmeter-ble --example shot` does it with the app quit.
+command dumps (`firmware/src/screenshot.cpp`). `clawdmeter screenshot
+[out.png]` asks the running app, which saves the PNG in its state dir
+(`screenshot-<id>.png`) for the command to move to `out.png`; `cargo run -p
+clawdmeter-ble --example shot` does it with the app quit.
 The firmware's half is `firmware/src/shot.cpp` and `shot_proto.h`, the app's
 `clawdmeter-ble`'s `shot.rs` and `Shooter`.
 
@@ -215,11 +216,18 @@ The board answers on TX, to that connection alone, with replies from
 
 The loop task takes the snapshot, encodes it and sends it a few
 notifications per pass; one the link can't queue goes again on the next, and
-a link that takes none for 10 s ends it. The encoding is runs of RGB565
+a link that takes none for 10 s ends it. It keeps at most 6 of NimBLE's
+buffer blocks queued (`QUEUED_BLOCKS_MAX`): the board's answers to writes
+and its one-shot sends (a dismiss, an ack) come from the same small pool,
+and NimBLE refuses a write it has no block to answer. The app holds its
+payload writes until the screenshot is in. A firmware update stops a
+screenshot on both sides, and the board refuses one while an update runs. The encoding is runs of RGB565
 pixels (little-endian, rows top to bottom): a control byte `n` below `0x80`
 is followed by `n + 1` pixels as they are, one from `0x80` by one pixel
 repeated `n − 0x80 + 2` times. A 480×480 screen is typically 20 to 40 KB
 (450 KB raw), about two seconds over the link. The CRC-32 is zlib's. A
-DATA frame past the bytes received so far means one was lost; the app asks
-again (a new SHOT starts over), up to three times. `test_shot` and `shot.rs`
+DATA frame past the bytes received so far means one was lost, as does a
+DATA frame at 0 before INFO (INFO was) or quiet for 5 s before the last
+byte (the last frames were); the app asks again (a new SHOT starts over),
+twice at most and within 40 s in all. `test_shot` and `shot.rs`
 share a golden vector, so both sides read the format the same way.
