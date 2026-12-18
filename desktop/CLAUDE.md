@@ -179,7 +179,7 @@ is faked behind `FlashHardware`.
   board's screen as `<state>/screenshot-<id>.png` (`ipc::shot_file`: the
   app writes only in its own dir) and reports under `screenshots` in the
   status file, where the command waits for its id, then moves the PNG to
-  OUT; payload writes wait while one streams; a developer tool for checking
+  OUT; payload writes wait for its first 10 s; a developer tool for checking
   UI without a cable).
 - Env: `CLAWDMETER_LOG`, `CLAWDMETER_NO_TRAY`, `POLL_INTERVAL`,
   `CLAUDE_CONFIG_DIR` (default account), `CODEX_HOME` (the default Codex

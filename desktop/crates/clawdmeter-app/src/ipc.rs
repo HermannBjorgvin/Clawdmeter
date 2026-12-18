@@ -520,7 +520,8 @@ impl AppCommand {
             ("forget", None) => AppCommand::Forget,
             ("open", Some(w)) if crate::Page::parse(w).is_some() => AppCommand::Open(w.to_owned()),
             ("check-update", None) => AppCommand::CheckUpdate,
-            ("screenshot", Some(id)) => AppCommand::Screenshot { id: id.parse().ok()? },
+            // Nothing after the id: a path there is a form no app reads.
+            ("screenshot", Some(id)) if it.clone().next().is_none() => AppCommand::Screenshot { id: id.parse().ok()? },
             ("settings-changed", None) => AppCommand::SettingsChanged,
             ("firmware-update", None) => AppCommand::FirmwareUpdate,
             ("cancel-firmware-update", None) => AppCommand::CancelFirmwareUpdate,
@@ -889,6 +890,8 @@ mod tests {
         }
         assert_eq!(AppCommand::decode("open nowhere"), None);
         assert_eq!(AppCommand::decode("rm -rf"), None);
+        assert_eq!(AppCommand::decode("screenshot 7 /tmp/a.png"), None);
+        assert_eq!(AppCommand::decode("screenshot seven"), None);
         assert_eq!(take_commands(&paths), cmds.to_vec());
         assert!(take_commands(&paths).is_empty());
         let _ = fs::remove_dir_all(dir);

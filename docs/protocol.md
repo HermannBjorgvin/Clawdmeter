@@ -216,11 +216,12 @@ The board answers on TX, to that connection alone, with replies from
 
 The loop task takes the snapshot, encodes it and sends it a few
 notifications per pass; one the link can't queue goes again on the next, and
-a link that takes none for 10 s ends it. It keeps at most 6 of NimBLE's
-buffer blocks queued (`QUEUED_BLOCKS_MAX`): the board's answers to writes
-and its one-shot sends (a dismiss, an ack) come from the same small pool,
-and NimBLE refuses a write it has no block to answer. The app holds its
-payload writes until the screenshot is in. A firmware update stops a
+a link that takes none for 10 s ends it. It stops adding frames once 6 of
+NimBLE's buffer blocks are queued (`QUEUED_BLOCKS_MAX`, counted from the
+most seen free): the board's answers to writes and its one-shot sends (a
+dismiss, an ack) come from the same small pool, and NimBLE refuses a write
+it has no block to answer. The app holds its payload writes for the
+screenshot's first 10 s (one takes about two). A firmware update stops a
 screenshot on both sides, and the board refuses one while an update runs. The encoding is runs of RGB565
 pixels (little-endian, rows top to bottom): a control byte `n` below `0x80`
 is followed by `n + 1` pixels as they are, one from `0x80` by one pixel
@@ -229,5 +230,6 @@ repeated `n − 0x80 + 2` times. A 480×480 screen is typically 20 to 40 KB
 DATA frame past the bytes received so far means one was lost, as does a
 DATA frame at 0 before INFO (INFO was) or quiet for 5 s before the last
 byte (the last frames were); the app asks again (a new SHOT starts over),
-twice at most and within 40 s in all. `test_shot` and `shot.rs`
+twice at most and within 40 s in all. A new INFO in the middle means the
+board took SHOT again and started over, and the app follows it. `test_shot` and `shot.rs`
 share a golden vector, so both sides read the format the same way.

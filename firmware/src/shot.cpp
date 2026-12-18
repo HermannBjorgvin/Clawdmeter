@@ -12,13 +12,14 @@
 static const uint16_t NO_CONN = 0xFFFF;
 // At most this many notifications a loop pass.
 static const int FRAMES_PER_TICK = 16;
-// At most this many of NimBLE's buffer blocks queued for the stream (a
-// full DATA frame takes two of the S3's 256-byte ones), counted from the
-// free blocks when it started. Notifications that the radio hasn't taken
-// keep their blocks, and the board's answers to writes and its one-shot
-// sends (a dismiss, an ack) need blocks from the same pool (12 on the S3).
-// A stream sending until notify() failed would leave none: NimBLE would
-// refuse the app's writes ("insufficient resources") and drop those sends.
+// No more frames once this many of NimBLE's buffer blocks are queued (a
+// DATA frame takes one to three of the S3's 256-byte ones, by MTU),
+// counted down from the most blocks seen free since the stream started.
+// Notifications the radio hasn't taken keep their blocks, and the board's
+// answers to writes and its one-shot sends (a dismiss, an ack) need blocks
+// from the same pool (msys_1, 12 on the S3). A stream sending until
+// notify() failed would leave none: NimBLE would refuse the app's writes
+// ("insufficient resources") and drop those sends.
 static const int QUEUED_BLOCKS_MAX = 6;
 // A connection that takes no notification for this long is given up on.
 static const uint32_t STALL_MS = 10000;
@@ -27,7 +28,8 @@ static const uint32_t STALL_MS = 10000;
 static portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
 static bool req = false;
 static uint16_t req_conn = NO_CONN, req_mtu = 23;
-// The stream's connection (the loop sets it) and whether it dropped.
+// The stream's connection, from the moment its request is taken, and
+// whether it dropped.
 static uint16_t live_conn = NO_CONN;
 static bool live_gone = false;
 
@@ -64,13 +66,17 @@ static void set_live(uint16_t c) {
     portEXIT_CRITICAL(&lock);
 }
 
-static void stop(const char* why) {
-    if (why) Serial.printf("shot: stopped (%s)\n", why);
+static void release(void) {
     if (enc) heap_caps_free(enc);
     enc = nullptr;
     enc_len = sent = 0;
     conn = NO_CONN;
     info_due = false;
+}
+
+static void stop(const char* why) {
+    if (why) Serial.printf("shot: stopped (%s)\n", why);
+    release();
     set_live(NO_CONN);
 }
 
@@ -81,8 +87,7 @@ static void refuse(uint16_t c, ShotErr code) {
 }
 
 static void start(uint16_t c, uint16_t mtu) {
-    stop(nullptr);   // a new request replaces one still going
-    set_live(c);     // from now, so a drop while drawing it counts
+    release();   // a new request replaces one still going
     if (!screenshot_supported()) return refuse(c, SHOT_ERR_UNSUPPORTED);
     if (ota_active()) return refuse(c, SHOT_ERR_BUSY);
     started_at = millis();
@@ -113,7 +118,11 @@ static void pump(void) {
     if (ota_active()) return stop("a firmware update started");
     uint8_t frame[SHOT_DATA_HEADER + 512];
     for (int i = 0; i < FRAMES_PER_TICK; i++) {
-        if (base_free - ble_tx_free_blocks() >= QUEUED_BLOCKS_MAX) break;
+        // A stream this one replaced may still have been draining at the
+        // start: count from the most blocks seen free since.
+        const int free_now = ble_tx_free_blocks();
+        if (free_now > base_free) base_free = free_now;
+        if (base_free - free_now >= QUEUED_BLOCKS_MAX) break;
         if (info_due) {
             if (!ble_tx_reply(info, SHOT_INFO_LEN, conn)) break;
             info_due = false;
@@ -140,15 +149,18 @@ void shot_tick(void) {
     bool take = false, gone;
     uint16_t c = NO_CONN, mtu = 23;
     portENTER_CRITICAL(&lock);
+    gone = live_gone;
     if (req) {
         take = true;
         c = req_conn;
         mtu = req_mtu;
         req = false;
+        // From here a drop counts, even while the snapshot is drawn.
+        live_conn = c;
+        live_gone = false;
     }
-    gone = live_gone;
     portEXIT_CRITICAL(&lock);
-    if (gone && conn != NO_CONN) stop("the link dropped");
-    if (take) start(c, mtu);
+    if (take) start(c, mtu);   // replaces any stream still going
+    else if (gone && conn != NO_CONN) stop("the link dropped");
     if (conn != NO_CONN) pump();
 }

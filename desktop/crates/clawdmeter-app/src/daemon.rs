@@ -12,7 +12,7 @@ use std::time::{Duration, SystemTime};
 
 use clawdmeter_ble::{
     should_wake, AddressCache, Bluetooth, DeviceEvent, DeviceEvents, DeviceInfo, DeviceLink, LinkError, LinkOptions,
-    Reconnect, Screenshot, ShotError, Sighting, UpdateError, UpdateProgress, MAX_WRITE,
+    Reconnect, Screenshot, ShotError, Sighting, UpdateError, UpdateProgress, MAX_WRITE, SHOT_BUDGET,
 };
 use clawdmeter_core::attention::AttentionInbox;
 use clawdmeter_core::backoff;
@@ -244,24 +244,41 @@ pub struct ShotStatus {
 
 /// How long a finished screenshot's outcome stays in the status.
 const SHOT_SHOWN_SECS: i64 = 60;
+/// Payload writes wait for a screenshot this long at most: one takes a
+/// couple of seconds, and a heartbeat held much longer would let the board
+/// read its data as stale (the firmware keeps buffers for writes anyway).
+const SHOT_HOLDS_WRITES_SECS: i64 = 10;
 
 /// A screenshot the daemon is fetching.
 struct ShotRun {
     id: u64,
     path: PathBuf,
+    /// Unix seconds it started.
+    started: i64,
     task: JoinHandle<Result<Screenshot, ShotError>>,
 }
 
 /// Check a screenshot request against the link and start fetching it.
-fn start_shot(paths: &Paths, link: Option<&DeviceLink>, updating: bool, req: &ShotRequest) -> Result<ShotRun, String> {
+fn start_shot(
+    paths: &Paths,
+    link: Option<&DeviceLink>,
+    updating: bool,
+    req: &ShotRequest,
+    now: i64,
+) -> Result<ShotRun, String> {
     if updating {
         return Err("The board is installing a firmware update.".into());
     }
     let link = link.ok_or("The board isn't connected over Bluetooth.")?;
     let shooter = link.shooter()?;
     log::info!("screenshot: asking the board for one");
-    let task = tokio::spawn(async move { shooter.take().await });
-    Ok(ShotRun { id: req.id, path: crate::ipc::shot_file(paths, req.id), task })
+    // Past its own budget only if a Bluetooth call hangs.
+    let task = tokio::spawn(async move {
+        tokio::time::timeout(SHOT_BUDGET + Duration::from_secs(10), shooter.take())
+            .await
+            .unwrap_or(Err(ShotError::Slow))
+    });
+    Ok(ShotRun { id: req.id, path: crate::ipc::shot_file(paths, req.id), started: now, task })
 }
 
 /// Write `shot` to `path` as a PNG: to a file beside it first, so a reader
@@ -588,21 +605,21 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
                         log::warn!("firmware update: one is already sending; ignoring {}", req.version);
                         continue;
                     }
-                    // The update has the link to itself (the board stops
-                    // a screenshot's stream too).
-                    if let Some(run) = shot.take() {
-                        run.task.abort();
-                        let error = "A firmware update started.".to_owned();
-                        log::warn!("screenshot: {error}");
-                        if let Some(s) = screenshots.iter_mut().find(|s| s.id == run.id) {
-                            *s = ShotStatus { id: run.id, state: ShotState::Failed(error), at: now };
-                        }
-                    }
                     firmware_update_id = req.id;
                     firmware_update = Some(match start_update(link.as_ref(), &req) {
                         Ok(run) => {
                             let version = run.version.clone();
                             update = Some(run);
+                            // The update has the link to itself (the board
+                            // stops a screenshot's stream too).
+                            if let Some(run) = shot.take() {
+                                run.task.abort();
+                                let error = "A firmware update started.".to_owned();
+                                log::warn!("screenshot: {error}");
+                                if let Some(s) = screenshots.iter_mut().find(|s| s.id == run.id) {
+                                    *s = ShotStatus { id: run.id, state: ShotState::Failed(error), at: now };
+                                }
+                            }
                             FirmwareUpdate::Starting { version }
                         }
                         Err(error) => {
@@ -621,7 +638,7 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
                     let state = if shot.is_some() {
                         ShotState::Failed("Another screenshot is on its way. Try again in a moment.".into())
                     } else {
-                        match start_shot(&paths, link.as_ref(), update.is_some(), &req) {
+                        match start_shot(&paths, link.as_ref(), update.is_some(), &req, now) {
                             Ok(run) => {
                                 shot = Some(run);
                                 ShotState::Taking
@@ -925,10 +942,11 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
         }
 
         // ---- write ----
-        // Nothing else goes to the board while an update or a screenshot
-        // streams: a screenshot keeps some of the board's buffers queued,
-        // and the update has the link to itself.
-        if let Some(l) = link.as_ref().filter(|_| update.is_none() && shot.is_none()) {
+        // Nothing else goes to the board while an update streams, nor for
+        // a screenshot's first seconds (it keeps some of the board's
+        // buffers queued, and usually ends by then).
+        let shot_holds = shot.as_ref().is_some_and(|s| now - s.started < SHOT_HOLDS_WRITES_SECS);
+        if let Some(l) = link.as_ref().filter(|_| update.is_none() && !shot_holds) {
             if let Some(w) = engine
                 .next_write(now, HostClock { utc_offset_secs: clawdmeter_core::platform::utc_offset_secs(), ..host })
             {

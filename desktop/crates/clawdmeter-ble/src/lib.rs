@@ -721,15 +721,18 @@ impl DeviceLink {
     /// its firmware can't send one ([`DeviceInfo::can_screenshot`]). It
     /// shares the connection, so it works only while this link is up.
     pub fn shooter(&self) -> Result<Shooter, &'static str> {
-        let speaks = self.info.as_ref().and_then(|i| i.shot);
+        // INFO came with the OTA characteristic: with one, a missing INFO
+        // is a read that failed, not old firmware.
+        let speaks = self.info.as_ref().map(|i| i.shot);
         match (self.ota.clone(), speaks) {
-            (Some(ota), Some(shot::PROTO_VERSION)) => {
+            (Some(ota), Some(Some(shot::PROTO_VERSION))) => {
                 Ok(Shooter { peripheral: self.peripheral.clone(), ota, replies: self.shots.clone() })
             }
-            (_, Some(0)) => Err(shot::error_message(1)),
-            (Some(_), Some(_)) => {
+            (_, Some(Some(0))) => Err(shot::error_message(1)),
+            (Some(_), Some(Some(_))) => {
                 Err("The board's firmware sends screenshots in a newer way than this app reads: update the app.")
             }
+            (Some(_), None) => Err("Couldn't read the board's details on this connection. Reconnect and try again."),
             _ => Err("The board's firmware predates screenshots over Bluetooth: update it, or use USB."),
         }
     }
@@ -1154,8 +1157,13 @@ impl Shooter {
             match next {
                 shot::Reply::Data { offset, bytes } => recv.take(offset, &bytes).map_err(ShotError::Damaged)?,
                 shot::Reply::Error(c) => return Err(ShotError::Board(c)),
-                // Someone else asked meanwhile; this one starts over.
-                shot::Reply::Info { .. } => return Err(ShotError::Damaged(shot::Damage::Gap(0))),
+                // The board took SHOT again (a write that timed out had
+                // arrived after all) and dropped the stream for a new one:
+                // follow that.
+                shot::Reply::Info { width, height, size, crc } => {
+                    log::debug!("screenshot: the board started over");
+                    recv = shot::Receiver::new(width, height, size, crc).map_err(ShotError::Damaged)?;
+                }
             }
         }
         let shot = recv.finish().map_err(ShotError::Damaged)?;
