@@ -451,10 +451,10 @@ static void draw_weekly_reset(const UsageData* d) {
 // Fable strip: a dot in the strip's colour (`fc`), which says whose number it
 // is, and Fable's %, "40%". When it shows is fable_label_shown() (fable.h):
 // from 1 %, never on a Codex screen, a spend-capped account or a 1-bit
-// panel. It takes the reset line's font where it fits beside the widest line
-// the reset line can draw in its form (a day or more out, or less) and mode,
-// else the pace font (layout_fable_font), so it holds as the digits change;
-// where neither fits there's no label, and the strip alone shows Fable.
+// panel. It's in the reset line's font, where it fits beside the widest line
+// the reset line can draw in its form (a day or more out, or less) and mode
+// (layout_fable_fits), so it holds as the digits change; where it doesn't
+// there's no label, and the strip alone shows Fable.
 struct FableLabelObjs { lv_obj_t* dot; lv_obj_t* text; };
 static FableLabelObjs fable_label_session = {};
 static FableLabelObjs fable_label_weekly  = {};
@@ -478,32 +478,32 @@ static void hide_fable_label(const FableLabelObjs& f) {
     lv_obj_add_flag(f.text, LV_OBJ_FLAG_HIDDEN);
 }
 
-// The label's font beside a reset line of that form. Measuring the widest
-// lines takes a few hundred glyph lookups, so each form's answer is kept
-// until the room, the line's font, the clock format or its mode changes.
-static const lv_font_t* fable_label_font(bool day, int fmt) {
+// Whether the label fits beside a reset line of that form. Measuring the
+// widest lines takes a few hundred glyph lookups, so each form's answer is
+// kept until the room, the line's font, the clock format or its mode changes.
+static bool fable_label_fits(bool day, int fmt) {
     struct Key { int inner, fmt, mode; const lv_font_t* font; };
     static Key key[2] = { { -1, 0, 0, nullptr }, { -1, 0, 0, nullptr } };
-    static const lv_font_t* font[2];
+    static bool fits[2];
     const ResetTimeMode mode = shown_reset_time(day, fmt);
     const Key k = { reset_inner(), fmt, mode, L.reset_font };
     Key& c = key[day];
     if (k.inner != c.inner || k.fmt != c.fmt || k.mode != c.mode || k.font != c.font) {
         const int room = k.inner - reset_time_widest(mode, fmt, day, reset_font_width, nullptr) - L.fable_gap;
-        font[day] = layout_fable_font(L, room);
+        fits[day] = layout_fable_fits(L, room);
         c = k;
     }
-    return font[day];
+    return fits[day];
 }
 
 // Right-aligned in the card, its baseline on the reset line's.
 static void place_fable_label(const FableLabelObjs& f, int card, int pct, int reset_mins, int fmt) {
     if (!f.text) return;
-    const lv_font_t* font = fable_label_font(reset_mins >= 1440, fmt);
-    if (!font) {
+    if (!fable_label_fits(reset_mins >= 1440, fmt)) {
         hide_fable_label(f);
         return;
     }
+    const lv_font_t* font = L.reset_font;
     char buf[16];
     snprintf(buf, sizeof(buf), FABLE_LABEL, pct);
     lv_obj_set_style_text_font(f.text, font, 0);

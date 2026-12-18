@@ -86,12 +86,12 @@ static ResetTimeMode reset_shown(ResetTimeMode mode, int clock_fmt, bool day) {
 static const char* mode_name(ResetTimeMode m) {
     return m == RESET_TIME_BOTH ? "both" : m == RESET_TIME_TIME ? "time" : "countdown";
 }
-// The Fable label's font beside the widest line of that reset mode and form,
-// as ui.cpp fable_label_font() asks.
-static const lv_font_t* fable_beside(ResetTimeMode mode, int clock_fmt, bool day) {
+// Whether the Fable label fits beside the widest line of that reset mode and
+// form, as ui.cpp fable_label_fits() asks.
+static bool fable_beside(ResetTimeMode mode, int clock_fmt, bool day) {
     const ResetTimeMode shown = reset_shown(mode, clock_fmt, day);
     const int line_w = reset_time_widest(shown, clock_fmt, day, reset_w, nullptr);
-    return layout_fable_font(L, L.card[0].w - 2 * L.pad_x - line_w - L.fable_gap);
+    return layout_fable_fits(L, L.card[0].w - 2 * L.pad_x - line_w - L.fable_gap);
 }
 // Ink height of a line of digits or capitals: the line box minus the descender.
 static int ink_h(const lv_font_t* f) { return f->line_height - f->base_line; }
@@ -145,8 +145,8 @@ static void check_fable_label(Box c) {
     for (ResetTimeMode m : { RESET_TIME_COUNTDOWN, RESET_TIME_TIME, RESET_TIME_BOTH })
         for (int fmt : { 12, 24 })
             for (bool day : { false, true }) {
-                const lv_font_t* f = fable_beside(m, fmt, day);
-                if (!f) continue;
+                if (!fable_beside(m, fmt, day)) continue;
+                const lv_font_t* f = L.reset_font;
                 const int line_w = reset_time_widest(reset_shown(m, fmt, day), fmt, day, reset_w, nullptr);
                 const int w = layout_fable_label_w(f);
                 const int top = baseline - (f->line_height - f->base_line);
@@ -291,10 +291,12 @@ static void test_large_480x480(void) {
     TEST_ASSERT_EQUAL(RESET_TIME_BOTH, reset_shown(RESET_TIME_BOTH, 12, false));
     TEST_ASSERT_EQUAL(RESET_TIME_TIME, reset_shown(RESET_TIME_BOTH, 12, true));
     TEST_ASSERT_EQUAL(RESET_TIME_BOTH, reset_shown(RESET_TIME_BOTH, 24, true));
-    // Fable's label beside the countdown, on either form: the line's own font.
+    // Fable's label fits beside the countdown on either form.
     TEST_ASSERT_EQUAL_INT16(14, L.fable_gap);
-    TEST_ASSERT_EQUAL_PTR(&font_styrene_28, fable_beside(RESET_TIME_COUNTDOWN, 12, true));
-    TEST_ASSERT_EQUAL_PTR(&font_styrene_28, fable_beside(RESET_TIME_COUNTDOWN, 12, false));
+    TEST_ASSERT_TRUE(fable_beside(RESET_TIME_COUNTDOWN, 12, true));
+    TEST_ASSERT_TRUE(fable_beside(RESET_TIME_COUNTDOWN, 12, false));
+    // Not beside the longer clock line a day or more out: the strip alone.
+    TEST_ASSERT_FALSE(fable_beside(RESET_TIME_TIME, 12, true));
 }
 
 static void test_compact_368x448(void) {
@@ -309,7 +311,7 @@ static void test_compact_368x448(void) {
     TEST_ASSERT_EQUAL_PTR(&font_styrene_28, L.pair_font[0]);
     TEST_ASSERT_EQUAL_INT16(-15, L.status_y);
     // No room for Fable's label beside a 28 px countdown: the strip alone.
-    TEST_ASSERT_NULL(fable_beside(RESET_TIME_COUNTDOWN, 12, true));
+    TEST_ASSERT_FALSE(fable_beside(RESET_TIME_COUNTDOWN, 12, true));
 }
 
 // 320 wide is too narrow for the large rows: Styrene 32 numbers and
@@ -348,8 +350,9 @@ static void test_large_410x502(void) {
     TEST_ASSERT_EQUAL_PTR(&font_styrene_48, L.pair_font[0]);
     TEST_ASSERT_EQUAL_PTR(&font_tiempos_34, L.title_font[1]);
     TEST_ASSERT_EQUAL_INT16(-15, L.status_y);
-    // Fable's label drops to the pace font beside the countdown.
-    TEST_ASSERT_EQUAL_PTR(&font_styrene_16, fable_beside(RESET_TIME_COUNTDOWN, 12, true));
+    // No room for Fable's label beside the countdown in the line's own font,
+    // and no smaller one: the strip alone.
+    TEST_ASSERT_FALSE(fable_beside(RESET_TIME_COUNTDOWN, 12, true));
 }
 
 static void test_small_240x240(void) {
@@ -434,15 +437,12 @@ static void print_layouts(void) {
                  L.resets_font->line_height, L.resets_chip_h, L.resets_gap, L.resets_chips_y);
         TEST_MESSAGE(msg);
         {
-            // The Fable label's font per reset mode on a 12-hour clock, a day or
-            // more out / under a day: its line height, or none.
-            char forms[3][2][16];
+            // Whether the Fable label fits, per reset mode on a 12-hour clock,
+            // a day or more out / under a day.
+            char forms[3][2][8];
             for (int m = 0; m < 3; m++)
-                for (int day = 0; day < 2; day++) {
-                    const lv_font_t* f = fable_beside((ResetTimeMode)m, 12, day);
-                    if (!f) snprintf(forms[m][1 - day], 16, "none");
-                    else snprintf(forms[m][1 - day], 16, "%s %d", f == L.reset_font ? "reset" : "pace", f->line_height);
-                }
+                for (int day = 0; day < 2; day++)
+                    snprintf(forms[m][1 - day], 8, "%s", fable_beside((ResetTimeMode)m, 12, day) ? "yes" : "no");
             snprintf(msg, sizeof(msg), "%-22s Fable label (day/<1d): countdown %s/%s, time %s/%s, both %s/%s",
                      p.name, forms[0][0], forms[0][1], forms[1][0], forms[1][1], forms[2][0], forms[2][1]);
             TEST_MESSAGE(msg);

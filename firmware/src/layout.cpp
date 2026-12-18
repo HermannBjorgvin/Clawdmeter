@@ -631,13 +631,8 @@ int16_t layout_fable_label_w(const lv_font_t* f) {
     return (int16_t)(dot.d + dot.gap + layout_text_width(f, text));
 }
 
-// The reset line's own font, else the smaller pace font: a number that
-// drops a size still says more than none.
-const lv_font_t* layout_fable_font(const Layout& L, int room) {
-    const lv_font_t* const fonts[] = { L.reset_font, L.pace_font };
-    for (const lv_font_t* f : fonts)
-        if (layout_fable_label_w(f) <= room) return f;
-    return nullptr;
+bool layout_fable_fits(const Layout& L, int room) {
+    return layout_fable_label_w(L.reset_font) <= room;
 }
 
 // Two of the reset font's spaces: a word gap and then some, so the label

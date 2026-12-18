@@ -69,8 +69,8 @@ struct Layout {
 
     // Fable's label at the right end of the reset line under the Fable strip
     // (ui.cpp draw_fable_label): a dot in the strip's colour and the number,
-    // "40%". It keeps at least this far from the reset text; its font is
-    // layout_fable_font()'s.
+    // "40%", in the reset line's font. It keeps at least this far from the
+    // reset text; whether it fits is layout_fable_fits().
     int16_t fable_gap;
 
     // Status line, centred at the bottom.
@@ -94,10 +94,11 @@ Layout layout_compute(const LayoutShape& shape);
 int16_t layout_lone_card_x(const Layout& L);
 int16_t layout_lone_card_y(const Layout& L);
 
-// The Fable label's font: the reset line's own where the label's widest fits
-// `room` px (the card's inner width less the reset line's widest text and
-// fable_gap), else the pace font, else NULL: no label.
-const lv_font_t* layout_fable_font(const Layout& L, int room);
+// Whether the Fable label's widest, in the reset line's font, fits `room` px:
+// the card's inner width less the reset line's widest text and fable_gap.
+// Where it doesn't there's no label, never a smaller one: beside the reset
+// line, a smaller size reads as a footnote.
+bool layout_fable_fits(const Layout& L, int room);
 // The widest the label draws in `f`, its dot included: three of the font's
 // widest digits, so it holds whatever the number (`wf` runs to 999).
 int16_t layout_fable_label_w(const lv_font_t* f);
