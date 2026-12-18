@@ -1,7 +1,8 @@
 #pragma once
 
-// Optional audio output: the ding (ding.h), played for an attention alert
-// and when the session window resets. ES8311 boards stream it through the
+// Optional audio output: the ding (ding.h), played for an attention alert,
+// when the session window resets and when a firmware update asks to be
+// allowed ("Update firmware?"). ES8311 boards stream it through the
 // shared chime engine (chime.h). Boards with a plain on/off buzzer play beeps
 // instead (buzzer.h: three per chime, one at boot). Boards without sound
 // no-op on init/tick and ignore play requests.

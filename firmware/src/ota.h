@@ -7,7 +7,8 @@
 // never holds up Bluetooth. Replies go out on TX (ble_ota_reply).
 //
 // Nothing is written until someone allows the update on the board itself: a
-// valid BEGIN shows "Update firmware?" for OTA_CONFIRM_SECS, and only a tap on
+// valid BEGIN shows "Update firmware?" for OTA_CONFIRM_SECS with the chime
+// (not in the quiet hours), and only a tap on
 // the screen or a double button press starts it (OtaGate in ota_proto.h: the
 // question belongs to one connection, ignores its first second, and an
 // unanswered one blocks new ones for a while). Pairing alone (which trusts

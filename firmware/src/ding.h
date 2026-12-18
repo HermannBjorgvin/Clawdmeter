@@ -1,7 +1,8 @@
 #pragma once
 #include <stdint.h>
 
-// The one sound Clawdmeter makes (attention alert and session-reset chime):
+// The one sound Clawdmeter makes (attention alert, session-reset chime and
+// the "Update firmware?" question):
 // a ding at C#5. A sine strike with three faint partials, a 0.7 ms attack,
 // a two-stage decay (a fast 9 ms fall into a slow 0.24 s ring) and a short
 // high-passed noise click at the start, synthesized here so no audio file
