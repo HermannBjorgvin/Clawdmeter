@@ -115,7 +115,7 @@ inside the preset namespace when the hardware needs it.
 ## Serial console commands
 
 Use `device_console()` from `hal/console.h` for diagnostics. The 4848S040
-uses UART0 because its panel uses the S3 USB pins. See `check_serial_cmd()`
+and the SenseCAP Indicator use UART0, which their USB serial chip is on. See `check_serial_cmd()`
 in `main.cpp` for commands at 115200 baud, newline-terminated.
 
 | Command                   | Reply |

@@ -10,6 +10,12 @@ namespace CLAWD_BOARD {
 // backlight off, so the panel stays dark through ILI9341 init instead of
 // flashing whatever noise is in GRAM at power-on.
 void board_init(void) {
+    // The rear RGB LED's green and blue, lit when low. The shared app looks
+    // for PSRAM before the preset is known, and on a board without it the
+    // Arduino core leaves both pins driven low.
+    pinMode(16, INPUT);
+    pinMode(17, INPUT);
+
     pinMode(LCD_BL, OUTPUT);
     digitalWrite(LCD_BL, LOW);
 }

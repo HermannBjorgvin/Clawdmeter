@@ -166,8 +166,9 @@ startup, display alignment, touch, buttons, sensors, brightness, pairing,
 sound and supported rotations. Check DIY wiring survives reinstall.
 For eligible devices test a successful Bluetooth update and a reset
 before acceptance, then verify the previous version, preset, pairing
-and settings survive rollback. The Waveshare LCD 1.54 also needs a
-bonded reconnect check because its Bluetooth service handles change.
+and settings survive rollback. Boards with `legacy_gap_no_ppcp` also need
+a reconnect check on a Windows PC paired before the update, because their
+Bluetooth service handles must not move.
 Report which checks ran on physical boards and which remain outstanding.
 
 ## The meters layout

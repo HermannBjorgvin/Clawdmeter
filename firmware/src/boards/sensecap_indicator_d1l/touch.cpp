@@ -1,6 +1,7 @@
 #include "../../hal/touch_hal.h"
 #include "board.h"
 #include "io_expander.h"
+#include "../../hal/console.h"
 #include <Arduino.h>
 #include <Wire.h>
 
@@ -53,9 +54,9 @@ void touch_hal_init(void) {
     Wire.write(0x00);
     if (Wire.endTransmission() == 0) {
         touch_init_ok = true;
-        Serial.println("FT6x36 touch init OK");
+        device_console().println("FT6x36 touch init OK");
     } else {
-        Serial.printf("FT6x36 not found at 0x%02X — touch disabled\n",
+        device_console().printf("FT6x36 not found at 0x%02X — touch disabled\n",
                       SENSECAP_TOUCH_ADDR);
     }
 }

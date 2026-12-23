@@ -6,6 +6,12 @@
 namespace CLAWD_BOARD {
 
 void board_init(void) {
+    // The rear RGB LED's green and blue, lit when low. The shared app looks
+    // for PSRAM before the preset is known, and on a board without it the
+    // Arduino core leaves both pins driven low.
+    pinMode(16, INPUT);
+    pinMode(17, INPUT);
+
     Wire.begin(IIC_SDA, IIC_SCL);
     Wire.setClock(400000);
 

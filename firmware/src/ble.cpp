@@ -142,6 +142,8 @@ static const uint16_t DESIRED_TIMEOUT   = 600;   // ×10ms = 6s, matches PPCP
 static volatile uint16_t param_fix_handle = CONN_HANDLE_NONE;  // pending retry
 static volatile uint32_t param_fix_at_ms  = 0;                 // when to send it
 static volatile uint16_t param_fix_spent  = CONN_HANDLE_NONE;  // one per connection
+static volatile uint16_t latency_fix_spent = CONN_HANDLE_NONE; // the same for e-paper's latency
+static volatile bool     param_fix_timeout = false;            // armed for a short timeout
 static volatile uint16_t param_fix_latency = 0;                // the central's latency
 // RX writes land in rx_buf on the NimBLE host task (core 0); the loop parses
 // on core 1. Both sides copy under rx_lock, and the loop parses its own copy
@@ -319,11 +321,18 @@ static bool kbd_retry_due = false, consumer_retry_due = false;
 
 class ServerCallbacks : public NimBLEServerCallbacks {
     // The GAP preference is compiled once per family. Ask for e-paper's
-    // extra idle latency on the actual link, sharing the one-shot retry.
-    static bool needs_param_update(NimBLEConnInfo& info) {
-        return info.getConnHandle() != param_fix_spent &&
-               (info.getConnTimeout() < DESIRED_TIMEOUT ||
-                (board_caps().ble_power_save && info.getConnLatency() < 4));
+    // extra idle latency on the actual link. It has its own one-shot, so
+    // asking for it never uses up the reply to a later timeout clamp.
+    static void arm_param_update(NimBLEConnInfo& info) {
+        const uint16_t h = info.getConnHandle();
+        const bool timeout = h != param_fix_spent && info.getConnTimeout() < DESIRED_TIMEOUT;
+        const bool latency = h != latency_fix_spent && board_caps().ble_power_save &&
+                             info.getConnLatency() < 4;
+        if (!timeout && !latency) return;
+        param_fix_latency = info.getConnLatency();
+        param_fix_timeout = timeout;
+        param_fix_at_ms   = millis() + 2000;
+        param_fix_handle  = h;   // last: ble_tick() on the other core acts on it
     }
 
     void onConnect(NimBLEServer* s, NimBLEConnInfo& info) override {
@@ -364,6 +373,7 @@ class ServerCallbacks : public NimBLEServerCallbacks {
         // reuses conn handles, so stale state would leak onto the next link.
         if (param_fix_handle == info.getConnHandle()) param_fix_handle = CONN_HANDLE_NONE;
         if (param_fix_spent  == info.getConnHandle()) param_fix_spent  = CONN_HANDLE_NONE;
+        if (latency_fix_spent == info.getConnHandle()) latency_fix_spent = CONN_HANDLE_NONE;
         kbd_subscribers.drop(info.getConnHandle());
         consumer_subscribers.drop(info.getConnHandle());
         ota_on_disconnect(info.getConnHandle());
@@ -387,11 +397,7 @@ class ServerCallbacks : public NimBLEServerCallbacks {
         device_console().printf("BLE: connparams update itvl=%u(%.2fms) lat=%u timeout=%u(%ums)\n",
             info.getConnInterval(), info.getConnInterval() * 1.25f,
             info.getConnLatency(), info.getConnTimeout(), info.getConnTimeout() * 10);
-        if (needs_param_update(info)) {
-            param_fix_handle  = info.getConnHandle();
-            param_fix_latency = info.getConnLatency();
-            param_fix_at_ms   = millis() + 2000;
-        }
+        arm_param_update(info);
     }
 
     // Lock the board to a single owner machine. The first machine to bond
@@ -404,11 +410,7 @@ class ServerCallbacks : public NimBLEServerCallbacks {
         // Bonded reconnects START at the central's clamped parameters (no
         // later update event fires), so the supervision-timeout pushback must
         // also arm here, not just in onConnParamsUpdate.
-        if (needs_param_update(info)) {
-            param_fix_handle  = info.getConnHandle();
-            param_fix_latency = info.getConnLatency();
-            param_fix_at_ms   = millis() + 2000;
-        }
+        arm_param_update(info);
         if (id == ZERO_ADDR) return;
         if (!owner_set) {
             claim_owner(id);
@@ -478,7 +480,7 @@ class ReqCallbacks : public NimBLECharacteristicCallbacks {
 };
 
 // Collects the stored subscriptions (CCCDs) to drop: every one but Service
-// Changed's and the keyboard report's, whose handles every revision kept.
+// Changed's and the keyboard report's, whose handles every release kept.
 struct StaleCccds {
     uint16_t keep[2];
     int count;
@@ -657,7 +659,8 @@ void ble_tick(void) {
         (int32_t)(millis() - param_fix_at_ms) >= 0) {
         uint16_t h = param_fix_handle;
         param_fix_handle = CONN_HANDLE_NONE;
-        param_fix_spent  = h;
+        if (param_fix_timeout) param_fix_spent = h;
+        latency_fix_spent = h;
         if (server && server->getConnectedCount() > 0) {
             // Keep a higher latency the central chose (macOS offers 22)
             // on e-paper, capped to stay under the 6 s timeout.

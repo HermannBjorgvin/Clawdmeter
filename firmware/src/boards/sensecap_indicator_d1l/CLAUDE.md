@@ -9,3 +9,4 @@ Seeed Studio SenseCap Indicator D1L (ST7701S 480×480 RGB parallel, FT6x36 touch
 - Backlight is GPIO 45; the panel has no brightness command.
 - **The only button is the GPIO 38 user key**, wired as the PWR role (short → brightness, hold ~3 s and release → pair). There is no BOOT/primary button, so `input_hal_is_held()` is always false and there is no push to talk.
 - No PMU, battery, IMU or audio path.
+- Use `device_console()` for diagnostics. The USB port's CH340 is on UART0 (GPIO 43/44). Native S3 USB on GPIO 19/20 goes to the RP2040, so a computer never sees it.

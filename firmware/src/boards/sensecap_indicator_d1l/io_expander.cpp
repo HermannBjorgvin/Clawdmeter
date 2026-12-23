@@ -1,5 +1,6 @@
 #include "io_expander.h"
 #include "board.h"
+#include "../../hal/console.h"
 #include <Arduino.h>
 #include <Wire.h>
 
@@ -39,15 +40,15 @@ static bool read_reg(uint8_t reg, uint8_t& val) {
 
 bool io_expander_init(void) {
     if (!write_reg(IOX_REG_CONFIG, IOX_CONFIG_MASK)) {
-        Serial.println("PCA9535 init failed");
+        device_console().println("PCA9535 init failed");
         return false;
     }
     output_state = IOX_OUTPUT_DEFAULT;
     if (!write_reg(IOX_REG_OUTPUT, output_state)) {
-        Serial.println("PCA9535 init failed (output)");
+        device_console().println("PCA9535 init failed (output)");
         return false;
     }
-    Serial.println("PCA9535 init OK");
+    device_console().println("PCA9535 init OK");
     return true;
 }
 
