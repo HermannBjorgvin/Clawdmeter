@@ -169,9 +169,9 @@ int main(int argc, char** argv) {
     assert(initialized && !strcmp(initialized, expected));
     const BoardCaps& caps = board_caps();
     assert(caps.width > 0 && caps.height > 0);
-    const bool changed = !strcmp(expected, "waveshare_lcd_154") || !strcmp(expected, "waveshare_lcd_21") ||
+    const bool no_ppcp = !strcmp(expected, "waveshare_lcd_154") || !strcmp(expected, "waveshare_lcd_21") ||
                          !strcmp(expected, "waveshare_lcd_28c") || !strcmp(expected, "waveshare_lcd_4");
-    assert(board_gatt_revision(caps) == (changed ? 5 : 4));
+    assert(caps.legacy_gap_no_ppcp == no_ppcp);
     assert(caps.ble_power_save == !strcmp(expected, "waveshare_epaper_154_c6"));
     assert(board_serial_command("profile") == !strncmp(expected, "diy_", 4));
     assert(imu_hal_fixed_quadrant(0) == (!strcmp(expected, "waveshare_lcd_154") ? 3 : 0));

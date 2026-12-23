@@ -1,8 +1,9 @@
 # LCD-1.54 — `waveshare_lcd_154`
 
 For a Bluetooth upgrade from 2.9.x, test with the original paired computer.
-The shared S3 build adds preferred connection parameters. Check service
-rediscovery, confirmation and rollback before clearing any bonds.
+2.9.x had no preferred connection parameters, so `legacy_gap_no_ppcp` keeps
+them out of this preset's GAP service and every handle stays where Windows
+cached it. Check confirmation and rollback before clearing any bonds.
 
 Hardware notes for this board. Shared firmware rules are in `firmware/CLAUDE.md`.
 

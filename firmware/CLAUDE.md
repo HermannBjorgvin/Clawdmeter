@@ -76,7 +76,7 @@ pins and hardware gotchas, which loads when you work in that folder.
   in front of the screensaver face (`ota_ui_tick`) and keeps the panel lit
   through display sleep. `BoardCaps::rgb_panel` boards report no update slot
   (USB only) until one has been tested. Protocol: `docs/protocol.md`.
-  A change to the GATT table bumps `board_gatt_revision()` in `hal/board_caps.h`.
+  A change to the GATT table bumps `GATT_REVISION` in `ble.cpp`.
 - **Sound**: `ding.cpp` synthesizes the one sound (a C#5 ding, mirrored by
   the desktop's `chime.rs`); `chime.cpp` streams it through the ES8311, or
   straight to a plain I2S amp on a board with no codec (`es8311_addr` 0, the

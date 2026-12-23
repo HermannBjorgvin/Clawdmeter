@@ -85,6 +85,42 @@ static const uint8_t HID_REPORT_MAP[] = {
     0xC0,              // End Collection
 };
 
+// Bump when the GATT table changes (services, characteristics, the report
+// map). On the first boot with a new value the device sends Service Changed,
+// which NimBLE delivers to bonded hosts when they next connect, so they
+// rediscover instead of using a cached table. Windows may ignore it: keep
+// handles in place where possible (__wrap_ble_gatts_add_svcs).
+#define GATT_REVISION 4
+
+#if CONFIG_IDF_TARGET_ESP32S3
+// The preferred connection parameters are compiled in for the whole family,
+// but some presets' 2.9.x firmware had none. Adding them moves every later
+// handle by two, and a bonded Windows PC keeps using the old handles, so an
+// update could never be confirmed. Register those presets' GAP service
+// without them. The linker routes NimBLE's calls here (platformio.ini).
+extern "C" int __real_ble_gatts_add_svcs(const struct ble_gatt_svc_def* svcs);
+extern "C" int __wrap_ble_gatts_add_svcs(const struct ble_gatt_svc_def* svcs) {
+    static const ble_uuid16_t gap_uuid  = BLE_UUID16_INIT(0x1800);
+    static const ble_uuid16_t ppcp_uuid = BLE_UUID16_INIT(0x2A04);
+    if (!board_caps().legacy_gap_no_ppcp || !svcs->uuid || ble_uuid_cmp(svcs->uuid, &gap_uuid.u) != 0)
+        return __real_ble_gatts_add_svcs(svcs);
+    // NimBLE keeps these pointers for as long as the server runs.
+    static ble_gatt_chr_def chrs[8];
+    static ble_gatt_svc_def gap[2];
+    size_t n = 0;
+    for (const ble_gatt_chr_def* c = svcs->characteristics; c->uuid; c++) {
+        if (ble_uuid_cmp(c->uuid, &ppcp_uuid.u) == 0) continue;
+        if (n + 1 == sizeof(chrs) / sizeof(chrs[0])) return BLE_HS_ENOMEM;
+        chrs[n++] = *c;
+    }
+    chrs[n] = {};
+    gap[0] = svcs[0];
+    gap[0].characteristics = chrs;
+    gap[1] = {};
+    return __real_ble_gatts_add_svcs(gap);
+}
+#endif
+
 static NimBLEServer* server = nullptr;
 static NimBLEHIDDevice* hid_dev = nullptr;
 static NimBLECharacteristic* input_kbd = nullptr;
@@ -441,9 +477,8 @@ class ReqCallbacks : public NimBLECharacteristicCallbacks {
     }
 };
 
-// Retain subscriptions matching the current Service Changed and keyboard
-// handles. On presets gaining GAP PPCP even those handles can move, and a
-// bonded host with the old map may need to pair again.
+// Collects the stored subscriptions (CCCDs) to drop: every one but Service
+// Changed's and the keyboard report's, whose handles every revision kept.
 struct StaleCccds {
     uint16_t keep[2];
     int count;
@@ -466,11 +501,10 @@ static int collect_stale_cccd(int obj_type, union ble_store_value* val, void* co
 // Hosts re-subscribe after rediscovering. Hosts that don't act on Service
 // Changed need the board forgotten and paired again (docs/user-guide.md).
 static void gatt_revision_check() {
-    const int revision = board_gatt_revision(board_caps());
     prefs.begin("clawd", true);
     const int seen = prefs.getInt("gatt_rev", 1);
     prefs.end();
-    if (seen == revision) return;
+    if (seen == GATT_REVISION) return;
     static StaleCccds stale;
     stale.count = 0;
     stale.keep[1] = input_kbd->getHandle();
@@ -483,10 +517,10 @@ static void gatt_revision_check() {
     for (int i = 0; i < stale.count; i++) ble_store_delete_cccd(&stale.keys[i]);
     server->sendServiceChangedIndication();
     prefs.begin("clawd", false);
-    prefs.putInt("gatt_rev", revision);
+    prefs.putInt("gatt_rev", GATT_REVISION);
     prefs.end();
     device_console().printf("BLE: GATT revision %d -> %d, dropped %d stale subscriptions, Service Changed sent to bonded hosts\n",
-                  seen, revision, stale.count);
+                  seen, GATT_REVISION, stale.count);
 }
 
 void ble_init(void) {

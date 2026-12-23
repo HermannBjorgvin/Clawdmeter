@@ -7,7 +7,7 @@ Button presses use the separate HID service: a keyboard (report ID 1, the
 usual 8-byte boot-compatible report, key usages up to F24) and a consumer
 control (report ID 2, one 16-bit usage, for media keys). Hosts that bonded
 to firmware with an older report map get a Service Changed indication when
-they next connect (`board_gatt_revision()` in `firmware/src/hal/board_caps.h`); a host that
+they next connect (`GATT_REVISION` in `firmware/src/ble.cpp`); a host that
 keeps its cached map needs the board forgotten and paired again.
 
 ## Service and characteristics

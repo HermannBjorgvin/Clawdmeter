@@ -55,18 +55,14 @@ struct BoardCaps {
                              // which an interrupt refills; that interrupt
                              // can't run while flash is written. Such boards
                              // take firmware over USB only for now (ota.cpp).
-    bool    legacy_gap_no_ppcp; // 2.9.x omitted GAP preferred connection parameters
+    bool    legacy_gap_no_ppcp; // 2.9.x left the preferred connection parameters
+                             // out of the GAP service. Still left out, so a
+                             // paired host's cached handles stay valid (ble.cpp).
     bool    ble_power_save;  // request idle radio latency and lower TX power
     uint16_t loop_ms;        // the main loop's delay in ms; 0 = the 5 ms default
 };
 
 inline uint16_t board_loop_ms(const BoardCaps& c) { return c.loop_ms ? c.loop_ms : 5; }
-
-// 2.9.x stored revision 4 with two different handle layouts. The shared
-// table includes PPCP. Only presets gaining it must invalidate subscriptions.
-// A rollback to 2.9.x sees 5 instead of 4 and signals Service Changed again.
-// The next common GATT change can use revision 6 for all presets.
-inline int board_gatt_revision(const BoardCaps& c) { return c.legacy_gap_no_ppcp ? 5 : 4; }
 
 // The source behind Auto (`ro` -1), shown by the app so it never implies a
 // sensor a board doesn't have.
