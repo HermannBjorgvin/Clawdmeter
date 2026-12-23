@@ -332,6 +332,27 @@ impl FlasherView {
             )
     }
 
+    /// Boards behind a USB serial adapter aren't picked up on their own.
+    pub(super) fn port_link(&self, t: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+        div()
+            .flex()
+            .items_center()
+            .gap(px(5.))
+            .text_size(px(13.))
+            .text_color(t.dim)
+            .child(if self.step == Step::Identify { "Not this board?" } else { "Connected but not found?" })
+            .child(
+                div()
+                    .id("choose-port")
+                    .debug_selector(|| "choose-port".into())
+                    .text_color(t.accent)
+                    .cursor_pointer()
+                    .hover(|s| s.text_color(t.focus))
+                    .on_click(cx.listener(|v, _, _, cx| v.choose_existing(cx)))
+                    .child("Choose its USB port"),
+            )
+    }
+
     fn custom_back(&self, t: &Theme, cx: &mut Context<Self>) -> gpui::Div {
         div().flex().when(self.mode == FlashMode::Page, |d| {
             d.child(button(
@@ -426,13 +447,15 @@ impl FlasherView {
 
     pub(super) fn ports_view(&self, t: &Theme, cx: &mut Context<Self>) -> gpui::Div {
         let title = self.selected_controller.map_or_else(
-            || "Connect a configured board".to_owned(),
+            || "Connect your board".to_owned(),
             |controller| format!("Connect your {}", controller.name()),
         );
         let hardware = match self.selected_controller {
             Some(Controller::Esp32) => "Use the board’s USB serial adapter.",
             Some(Controller::S3 | Controller::C6) => "Use the board’s native USB port, usually marked USB or USB-JTAG.",
-            None => "Choose the board’s USB port to read its saved display and wiring.",
+            None => {
+                "Choose the board’s USB port. Flash reads its saved settings, or lists the boards that match its chip."
+            }
         };
         let mut body = div()
             .flex()

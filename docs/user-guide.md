@@ -87,13 +87,20 @@ A firmware update preserves Bluetooth pairing. If the board already runs
 the latest release, you can continue without writing it again. On Linux,
 the flasher reports serial-port permission problems and how to resolve them.
 
+Boards with a USB serial chip, such as the M5Stack FIRE and Core2, the
+ESP32-2432S028R and S024C, the 4848S040 and the SenseCAP Indicator, aren't
+picked up on their own. Open **Flash → Choose its USB port**, select the port
+and then your model.
+
 ![Choose a board](../desktop/docs/screenshots/flash-identify.png)
 
 For a browser install, use an ESP Web Tools installer with the
 `webtools-<board>.json` manifest for your exact model. It selects the
 matching boot files, application and board preset. The S3 and C6
 ePaper-1.54 boards look alike but use different chips. If you only have
-the release files, use **Flash** in the desktop app. Writing a
+the release files, use **Flash** in the desktop app, or add each file listed
+in `webtools-<board>.json` at its offset in
+[Espressif's web flasher](https://espressif.github.io/esptool-js/). Writing a
 `shared_*.bin` file at address zero would overwrite the boot area.
 
 ### Wire your own display

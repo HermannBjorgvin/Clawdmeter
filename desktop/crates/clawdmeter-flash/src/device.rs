@@ -419,7 +419,6 @@ pub fn identify(port: &str, manifest: &Manifest) -> Result<Identification, Devic
         if manifest.board(&info.env).is_some() {
             return Ok(Identification::Firmware(info));
         }
-        return Err(DeviceError::Profile(format!("No preset for {} in this firmware catalog.", info.env)));
     }
     let chip = probe_chip(port)?;
     Ok(identify_from_chip(manifest, &chip))

@@ -218,6 +218,10 @@ pub struct FlasherView {
     /// Some from explicitly entering the USB adapter chooser until restart.
     custom_ports: Option<Vec<String>>,
     choosing_controller: bool,
+    /// The port list was opened from the first page, not the controller page.
+    direct_ports: bool,
+    /// The running firmware names a board this release doesn't list.
+    unlisted: Option<String>,
     profile_help: wiring::Help,
     selected_controller: Option<diy::Controller>,
     another_port: bool,
@@ -337,6 +341,8 @@ impl FlasherView {
             source: None,
             custom_ports: None,
             choosing_controller: false,
+            direct_ports: false,
+            unlisted: None,
             profile_help: wiring::Help::Closed,
             selected_controller: None,
             another_port: false,
@@ -627,18 +633,26 @@ impl FlasherView {
         }
         if self.controller() == Some(selected) {
             self.choosing_controller = false;
+            // Only edit_wiring needs it: Back must not bring the choice along.
             self.selected_controller = Some(selected);
             self.edit_wiring(cx);
+            self.selected_controller = None;
         } else {
             self.open_custom_ports(Some(selected), cx);
         }
     }
 
-    /// A configured board can supply both its controller and display.
+    /// Look at a USB serial adapter: a configured board names itself, and a
+    /// blank one gets the list of boards with its chip.
     pub fn choose_existing(&mut self, cx: &mut Context<Self>) {
-        if self.choosing_controller {
-            self.open_custom_ports(None, cx);
+        let direct = !self.choosing_controller;
+        if direct
+            && (self.custom_ports.is_some() || self.probing || !matches!(self.step, Step::Connect | Step::Identify))
+        {
+            return;
         }
+        self.open_custom_ports(None, cx);
+        self.direct_ports = direct;
     }
 
     fn open_custom_ports(&mut self, selected: Option<diy::Controller>, cx: &mut Context<Self>) {
@@ -649,6 +663,8 @@ impl FlasherView {
     }
 
     fn identify(&mut self, cx: &mut Context<Self>) {
+        // What answered, its chip, the match, and a name this release doesn't list.
+        type Found = (Option<FirmwareInfo>, Option<ChipInfo>, Identification, Option<String>);
         let Some(port) = self.port.clone() else { return };
         let Some(Ok(source)) = self.source.clone() else { return };
         self.probing = true;
@@ -662,11 +678,13 @@ impl FlasherView {
         self.pick = None;
         self.info = None;
         self.chip = None;
+        self.unlisted = None;
         let hw = self.hw.clone();
         run_blocking(
             cx,
-            move || -> Result<(Option<FirmwareInfo>, Option<ChipInfo>, Identification), String> {
+            move || -> Result<Found, String> {
                 let manifest = source.manifest();
+                let mut unlisted = None;
                 // Probe 1: running firmware names its env.
                 if let Some(info) = hw.probe_info(&port) {
                     if manifest.board(&info.env).is_some() {
@@ -677,20 +695,19 @@ impl FlasherView {
                         } else {
                             None
                         };
-                        return Ok((Some(info.clone()), chip, Identification::Firmware(info)));
+                        return Ok((Some(info.clone()), chip, Identification::Firmware(info), None));
                     }
                     if diy::is_custom(&info.env) {
                         return Err("This release has no firmware for custom boards.".into());
                     }
-                    return Err(format!(
-                        "This release has no preset for the detected board ({}). Check for a desktop update.",
-                        info.env
-                    ));
+                    // A home-made build, or a board newer than this release:
+                    // offer the boards that fit its chip, and say so.
+                    unlisted = Some(info.env);
                 }
                 // Probe 2: chip and flash size from the ROM.
                 let chip = hw.probe_chip(&port).map_err(|e| e.to_string())?;
                 let id = device::identify_from_chip(manifest, &chip);
-                Ok((None, Some(chip), id))
+                Ok((None, Some(chip), id, unlisted))
             },
             move |v, r, cx| {
                 v.probing = false;
@@ -699,7 +716,8 @@ impl FlasherView {
                 }
                 match r {
                     Err(e) => v.error = Some(e),
-                    Ok((info, chip, id)) => {
+                    Ok((info, chip, id, unlisted)) => {
+                        v.unlisted = unlisted;
                         if (manual || info.as_ref().is_some_and(|i| diy::is_custom(&i.env)))
                             && chip.as_ref().and_then(|c| c.mac.as_deref()).is_none_or(str::is_empty)
                         {
@@ -731,7 +749,10 @@ impl FlasherView {
                             );
                         }
                         v.info = info;
-                        if v.custom_ports.is_some() && v.info.is_none() {
+                        // Without a chosen controller this may be a stock board
+                        // behind a USB serial adapter: list those first.
+                        let wiring = v.selected_controller.is_some() || matches!(id, Identification::Unsupported(_));
+                        if v.custom_ports.is_some() && v.info.is_none() && wiring {
                             if v.can_wire() {
                                 v.edit_wiring(cx);
                             } else {
@@ -1070,30 +1091,35 @@ impl FlasherView {
     pub fn back(&mut self) -> bool {
         self.profile_help = wiring::Help::Closed;
         match self.step {
-            // An unconfigured adapter selected through Update has no board
-            // candidates. Back should return directly to its port list.
+            // With nothing to pick from, Back returns directly to the port list.
             Step::Connect | Step::Identify
-                if self.choosing_controller && (self.custom_ports.is_none() || self.info.is_some()) =>
+                if self.choosing_controller
+                    && (self.custom_ports.is_none() || self.info.is_some() || !self.candidates.is_empty()) =>
             {
                 self.choosing_controller = false;
             }
             Step::Connect if self.custom_ports.is_some() => {
+                let direct = self.direct_ports;
                 self.restart();
-                self.choosing_controller = true;
+                self.choosing_controller = !direct;
             }
             Step::Connect => return false,
-            Step::Identify if self.wiring.is_some() && (self.info.is_some() || self.custom_ports.is_none()) => {
+            Step::Identify
+                if self.wiring.is_some()
+                    && (self.info.is_some() || self.custom_ports.is_none() || !self.candidates.is_empty()) =>
+            {
                 self.wiring = None;
                 self.choosing_controller = self.custom_ports.is_none() && self.saved_profile().is_none();
-                if self.choosing_controller {
+                if self.choosing_controller || self.info.is_none() {
                     self.selected_controller = None;
                 }
             }
             Step::Identify if self.custom_ports.is_some() => {
                 let ports = self.custom_ports.take();
-                let controller = self.selected_controller;
+                let (controller, direct) = (self.selected_controller, self.direct_ports);
                 self.restart();
                 self.selected_controller = controller;
+                self.direct_ports = direct;
                 self.custom_ports = ports;
             }
             Step::Identify | Step::Done => self.restart(),
@@ -1111,6 +1137,8 @@ impl FlasherView {
         self.custom_ports = None;
         self.profile_help = wiring::Help::Closed;
         self.choosing_controller = false;
+        self.direct_ports = false;
+        self.unlisted = None;
         self.selected_controller = None;
         self.another_port = false;
         self.wiring = None;
@@ -1242,7 +1270,7 @@ impl FlasherView {
                     }))
                     .child(if shop_open { "Hide supported boards" } else { "View supported boards" }),
             );
-        d = d.child(self.custom_link(t, cx, false));
+        d = d.child(self.port_link(t, cx)).child(self.custom_link(t, cx, false));
         if shop_open {
             d = d.child(div().pt(px(4.)).child(shop(t)));
         }
@@ -1360,7 +1388,7 @@ impl FlasherView {
         // Firmware that names its board needs a confirmation, not a choice.
         let heading = if self.info.is_some() && !self.probing {
             "Your board"
-        } else if self.custom_ports.is_some() {
+        } else if self.custom_ports.is_some() && !self.probing && self.candidates.is_empty() {
             "Custom board"
         } else {
             "Choose your board"
@@ -1392,7 +1420,7 @@ impl FlasherView {
         let latest = self.source.as_ref().and_then(|s| s.as_ref().ok()).map(Source::version).unwrap_or_default();
         if self.error.is_some() && self.candidates.is_empty() {
             if self.custom_ports.is_none() && self.another_port {
-                d = d.child(self.custom_link(t, cx, false));
+                d = d.child(self.port_link(t, cx)).child(self.custom_link(t, cx, false));
             }
             return d.child(self.missing_profile(t, wiring::Missing::Connection(self.selected_controller), cx));
         }
@@ -1418,6 +1446,10 @@ impl FlasherView {
             (None, n) if n > 1 => format!("{n} boards match this chip. Select the model on your desk."),
             _ => String::new(),
         };
+        if let Some(name) = self.unlisted.as_ref().filter(|_| !self.candidates.is_empty()) {
+            let text = format!("This release doesn’t list the board this one reports ({name}). If it’s a new model, update Clawdmeter first.");
+            d = d.child(notice(t, Tone::Warn, text));
+        }
         if !hint.is_empty() {
             d = d.child(para(t, hint));
         }
@@ -1516,10 +1548,13 @@ impl FlasherView {
                 d = d.child(self.custom_link(t, cx, true));
             }
         }
-        if self.custom_ports.is_none() && self.another_port && (self.can_wire() || unfolded || more == 0) {
-            // When another device keeps auto-connecting, the list of alternative
-            // boards must still offer a route to the adapter chooser.
-            d = d.child(self.custom_link(t, cx, false));
+        // When another device keeps auto-connecting, the list of boards must
+        // still offer a route to the adapter chooser.
+        if self.custom_ports.is_none() && self.another_port {
+            d = d.child(self.port_link(t, cx));
+            if self.can_wire() || unfolded || more == 0 {
+                d = d.child(self.custom_link(t, cx, false));
+            }
         }
         // In setup, an up-to-date board moves straight on; flashing it again
         // stays possible.
@@ -2022,18 +2057,26 @@ pub(crate) mod tests {
     }
 
     fn release_dir(tag: &str) -> (std::path::PathBuf, Paths) {
+        release_with(tag, &[])
+    }
+
+    fn release_with(tag: &str, extra: &[&'static str]) -> (std::path::PathBuf, Paths) {
         let root = std::env::temp_dir().join(format!("cm-flasher-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let path = support::catalog(
             &root.join("release"),
             &[
-                "waveshare_amoled_216",
-                "waveshare_amoled_18",
-                "diy_esp32s3",
-                "diy_esp32c6",
-                "diy_esp32",
-                "waveshare_amoled_216_c6",
-            ],
+                &[
+                    "waveshare_amoled_216",
+                    "waveshare_amoled_18",
+                    "diy_esp32s3",
+                    "diy_esp32c6",
+                    "diy_esp32",
+                    "waveshare_amoled_216_c6",
+                ],
+                extra,
+            ]
+            .concat(),
         );
         (path, Paths::under(&root))
     }
@@ -2290,6 +2333,65 @@ pub(crate) mod tests {
         click(cx, "custom-back");
         view.read_with(cx, |v, _| {
             assert!(v.step == Step::Connect && !v.choosing_controller && v.custom_ports.is_some())
+        });
+        let _ = std::fs::remove_dir_all(&paths.home);
+    }
+
+    #[gpui::test]
+    fn a_blank_stock_board_behind_a_bridge_is_offered_by_model(cx: &mut TestAppContext) {
+        let (manifest, paths) = release_with("blank-stock", &["esp32_2432s028r", "esp32_2432s024c"]);
+        let hw = Arc::new(FakeBoard { bridge: true, ..Default::default() });
+        let fake = hw.clone();
+        let p = paths.clone();
+        let (view, cx) = cx.add_window_view(move |_, cx| {
+            let mut v = FlasherView::with_hardware(p, Some(manifest), fake, cx);
+            v.set_active(true, cx);
+            v
+        });
+        click(cx, "choose-port");
+        click(cx, "custom-back");
+        view.read_with(cx, |v, _| assert!(v.custom_ports.is_none() && !v.choosing_controller));
+        click(cx, "choose-port");
+        click(cx, "port-0");
+        // Looking at the wiring editor and coming back keeps the list.
+        click(cx, "custom-setup");
+        click(cx, "controller-esp32");
+        view.read_with(cx, |v, _| assert!(v.wiring.is_some() && v.selected_controller.is_none()));
+        click(cx, "custom-back");
+        view.read_with(cx, |v, _| {
+            assert!(v.wiring.is_none() && !v.choosing_controller && v.picked().is_none());
+            assert!(v.selected_controller.is_none());
+            assert_eq!(v.candidates.len(), 2);
+            assert!(v.candidates.iter().all(|env| !diy::is_custom(env)));
+        });
+        click(cx, "board-1");
+        let picked = view.read_with(cx, |v, _| v.picked().unwrap().to_owned());
+        click(cx, "continue");
+        click(cx, "flash");
+        view.read_with(cx, |v, _| assert_eq!(v.step(), Step::Done));
+        let flashed = hw.flashed.lock().unwrap().clone().unwrap();
+        assert_eq!((flashed.0.as_str(), flashed.2.as_str()), ("/dev/ttyUSB0", picked.as_str()));
+        let _ = std::fs::remove_dir_all(&paths.home);
+    }
+
+    #[gpui::test]
+    fn a_build_with_its_own_board_name_gets_the_boards_for_its_chip(cx: &mut TestAppContext) {
+        let (manifest, paths) = release_dir("own-name");
+        let hw = Arc::new(FakeBoard::default());
+        *hw.reports.lock().unwrap() =
+            Some(FirmwareInfo { env: "my_board".into(), ver: "2.9.1".into(), rev: "".into(), link: "usb".into() });
+        let p = paths.clone();
+        let (view, cx) = cx.add_window_view(move |_, cx| {
+            let mut v = FlasherView::with_hardware(p, Some(manifest), hw, cx);
+            v.set_active(true, cx);
+            v
+        });
+        cx.executor().advance_clock(REFRESH * 3);
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| {
+            assert!(v.error.is_none() && v.info.is_none() && v.picked().is_none());
+            assert_eq!(v.unlisted.as_deref(), Some("my_board"));
+            assert_eq!(v.candidates, ["waveshare_amoled_18", "waveshare_amoled_216"]);
         });
         let _ = std::fs::remove_dir_all(&paths.home);
     }
