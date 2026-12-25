@@ -492,6 +492,11 @@ static void gatt_revision_check() {
 
 void ble_init(void) {
     NimBLEDevice::init(DEVICE_NAME);
+    // Take a whole payload (the app sends up to 500 bytes) in one Write
+    // Request. At the default (255 or 256) the host splits anything over about
+    // 250 bytes into a long write, and the board must echo every part back. An
+    // Intel 7265 adapter lost the link (0x3D, MIC failure) and hung during those.
+    NimBLEDevice::setMTU(517);
     NimBLEDevice::setSecurityAuth(true, false, true);  // bonding, no MITM, SC
 
     // Restore the locked owner (if any) and drop any stale non-owner bonds so
