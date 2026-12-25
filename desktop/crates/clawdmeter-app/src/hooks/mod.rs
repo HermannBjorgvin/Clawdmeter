@@ -149,7 +149,8 @@ fn log_event(v: &Value, dir: &Path, now_unix: u64) -> io::Result<()> {
 }
 
 /// The attention file's text: jq -c '{m: (.message // .tool_input.questions[0].question // ""), s: .session_id}',
-/// plus `k`, the alert kind.
+/// plus `k`, the alert kind. `None` also when the notification needs nothing
+/// from the user (see [`AlertKind::from_hook`]).
 pub fn alert_json(v: &Value) -> Option<String> {
     let obj = as_jq_object(v)?;
     let m = match present(obj.get("message")) {
@@ -162,7 +163,7 @@ pub fn alert_json(v: &Value) -> Option<String> {
     };
     let s = obj.get("session_id").cloned().unwrap_or(Value::Null);
     let text = |k: &str| obj.get(k).and_then(Value::as_str);
-    let kind = AlertKind::from_hook(text("hook_event_name"), text("notification_type"));
+    let kind = AlertKind::from_hook(text("hook_event_name"), text("notification_type"))?;
     let mut out = Map::new();
     out.insert("k".into(), Value::String(kind.as_str().into()));
     out.insert("m".into(), m);
@@ -342,6 +343,12 @@ mod tests {
         // Garbage in, nothing out.
         run(Mode::parse(&args("alert event")), "not json", &d, 102);
         assert_eq!(fs::read_to_string(d.join("events.log")).unwrap().lines().count(), 2);
+        // A notification that needs nothing is logged but raises no alert.
+        fs::remove_file(d.join("attention")).unwrap();
+        let done = r#"{"hook_event_name":"Notification","notification_type":"agent_completed","session_id":"s1"}"#;
+        run(Mode::parse(&args("alert event")), done, &d, 102);
+        assert!(!d.join("attention").exists());
+        assert_eq!(fs::read_to_string(d.join("events.log")).unwrap().lines().last(), Some("102 Notification s1"));
         // Rollover past 256 KB.
         fs::write(d.join("events.log"), vec![b'x'; EVENTS_ROLL_BYTES as usize + 1]).unwrap();
         run(Mode::parse(&args("event")), r#"{"hook_event_name":"Stop","session_id":"s1"}"#, &d, 103);
