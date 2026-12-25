@@ -67,6 +67,12 @@ struct Layout {
     int8_t  resets_cols, resets_rows;    // the grid (cells = cols * rows)
     const lv_font_t* resets_font;    // chip dates (and the empty-state line)
 
+    // Fable's label at the right end of the reset line under the Fable strip
+    // (ui.cpp draw_fable_label): a dot in the strip's colour and the number,
+    // "40%", in the reset line's font. It keeps at least this far from the
+    // reset text; whether it fits is layout_fable_fits().
+    int16_t fable_gap;
+
     // Status line, centred at the bottom.
     const lv_font_t* status_font;
     int16_t status_y;                // bottom edge offset from the panel's bottom (<= 0)
@@ -87,6 +93,19 @@ Layout layout_compute(const LayoutShape& shape);
 // limit, acct "week"): centred on the space the two cards take.
 int16_t layout_lone_card_x(const Layout& L);
 int16_t layout_lone_card_y(const Layout& L);
+
+// Whether the Fable label's widest, in the reset line's font, fits `room` px:
+// the card's inner width less the reset line's widest text and fable_gap.
+// Where it doesn't there's no label, never a smaller one: beside the reset
+// line, a smaller size reads as a footnote.
+bool layout_fable_fits(const Layout& L, int room);
+// The widest the label draws in `f`, its dot included: three of the font's
+// widest digits, so it holds whatever the number (`wf` runs to 999).
+int16_t layout_fable_label_w(const lv_font_t* f);
+// The dot in a label font: its diameter, its gap to the number, and its
+// centre's height above the baseline (half the capitals').
+struct FableDot { int16_t d, gap, rise; };
+FableDot layout_fable_dot(const lv_font_t* f);
 
 // Corner icon sizes the layout plans with (ui.cpp checks them against the art).
 #define LAYOUT_LOGO_SLOT        80   // logo.h LOGO_HEIGHT

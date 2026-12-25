@@ -64,3 +64,15 @@ static inline int fable_overlay_w(int fable_pct, int value, int bar_w, int fill_
     const int w = (int)(fable_bar_pct(fable_pct) * bar_w / 100.0f + 0.5f);
     return w < fill_w ? w : fill_w;
 }
+
+// Whether the device prints Fable's number beside the reset line under the
+// strip (ui.cpp draw_fable_label), from the payload's `wf`, `pv` and `acct`.
+// From 1 %: a 0 % has no strip for the dot to name, and can be a reading
+// rolled over at the weekly reset that trails until the next full one (the
+// app still shows it). Never on a Codex screen or a spend-capped account (no
+// weekly bar), nor on a 1-bit panel, where the dot has no colour. The strip
+// also waits for a weekly fill wider than its rounded ends (place_fable), so
+// on a nearly empty weekly bar the number can show with no strip yet.
+static inline bool fable_label_shown(int fable_pct, bool codex, bool spend, bool mono) {
+    return fable_pct >= 1 && !codex && !spend && !mono;
+}
