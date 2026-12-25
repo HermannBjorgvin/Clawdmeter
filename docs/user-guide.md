@@ -455,7 +455,9 @@ boards keep their picture and ignore the setting.
 
 The device names what the session is waiting for in one short line:
 **Question for you**, **Permission needed!**, **Waiting for you!** (an idle
-prompt) or **MCP request!**. The test alert says **Clawdmeter test alert**.
+prompt), **MCP request!** or **Check Claude Code** (another kind of
+notification). Notifications that need nothing from you, such as a background
+session that finished or failed, don't alert. The test alert says **Clawdmeter test alert**.
 
 A tap or the device's two-minute timeout dismisses the alert on the device
 and tells the app to clear it from the tray too. Answering also clears the
@@ -574,7 +576,7 @@ seconds and preserves comments and unknown keys when saving.
 | `update_check` | `on` | Check for firmware and app releases every 6 hours (an hour after a check that couldn't reach GitHub). |
 | `skipped_update` | unset | The app release you chose to skip, such as `v2.5.0`. The sidebar stops mentioning it; a later release is announced again. |
 | `skipped_firmware` | unset | The firmware release you skipped on the Overview, such as `v2.5.0`. The Overview and the Flash item stop mentioning it; the Device page and the tray menu still offer it, and a later release is announced again. |
-| `alert_on` | `permission, question, elicitation` | Which waits alert on the device and tray: `permission`, `question`, `idle`, `elicitation` (MCP input), or `none`. Set on the Hooks page. Other notification types follow `permission`. |
+| `alert_on` | `permission, question, elicitation` | Which waits alert on the device and tray: `permission`, `question`, `idle`, `elicitation` (MCP input), or `none`. Set on the Hooks page. Other notification types that may need you follow `permission`. |
 | `release_repo` | `HermannBjorgvin/Clawdmeter` | GitHub repository used for firmware releases. |
 | `onboarding_done` | unset | `true` after setup is finished or skipped. |
 
