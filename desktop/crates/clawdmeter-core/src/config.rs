@@ -796,8 +796,9 @@ pub struct Settings {
     /// `None` until chosen: then nothing is sent and the board keeps what it
     /// has.
     pub rotation: Option<Rotation>,
-    /// The main meter's percentage beside the macOS menu bar icon
-    /// (`menu_bar_usage`, default off).
+    /// The main meter's percentage beside the macOS menu bar icon, then
+    /// Fable's when the account has a Fable limit (`menu_bar_usage`, default
+    /// off).
     pub menu_bar_usage: bool,
     /// Keep this computer awake with the lid closed, and for how long
     /// (`keep_awake`: `off`, the default, `1h`, `3h`, `7h`, `claude` or

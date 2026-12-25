@@ -53,8 +53,10 @@ meter with its reset countdown (one **Spend** meter on a spend-capped
 account). On macOS the top of the menu draws them as on
 the device, with Clawd and the bars (and the pace marker when it's on), and
 **Show usage in the menu bar** in Settings puts the higher of the session
-and weekly percentages beside the icon. The reload button in the corner of
-the macOS menu checks usage now and keeps the menu open while it does; it's
+and weekly percentages beside the icon, then Fable's own number when your
+plan has a Fable limit: `91% · 100%` (Fable keeps its name everywhere else).
+The reload button in the corner of the macOS menu checks usage now and keeps
+the menu open while it does; it's
 dimmed while a check can't run yet (its tooltip says when it can). The
 bottom row has **Open Clawdmeter** and, on the right, an update icon with an
 orange dot while a newer release is out (it opens **Update** to install the
@@ -385,6 +387,16 @@ fill until the next full usage reading, near the end of that window at the
 latest. With no Fable reading yet there's no strip. The e-paper board
 doesn't draw it.
 
+The Overview and the macOS tray menu also give Fable's own number at the
+right of the Weekly meter's reset line, behind a dot in the strip's colour:
+**Fable 100%** means Fable is used up for the week. On the Overview, hover
+the (i) after it for what the strip means. It shows at 0 % too, where
+there's no strip yet. It comes from the same reading as the strip, so it
+can trail the same way while a 5-hour window runs: after a weekly reset in
+the middle of one, it reads 0 % until that next full reading. On Linux and
+Windows it ends the Weekly row of the tray menu (`Weekly  91% · resets in
+… · Fable 100%`), and on every system it's in the tray icon's tooltip.
+
 **Several accounts.** With more than one account on the Accounts page, the
 device shows one at a time. By default it's the most recent account: the
 one whose usage increased most recently (weekly usage, on an account with no
@@ -563,7 +575,7 @@ seconds and preserves comments and unknown keys when saving.
 | `display_sleep` | `off` | When the device's panel goes dark on its own while plugged in: `quiet` through the quiet hours, `computer` while the Bluetooth link to the computer is down (it is asleep, off or out of range). Set with **Display sleep** on the Device page. |
 | `quiet_from`, `quiet_to` | `23:00`, `07:00` | The quiet hours of `display_sleep = quiet`, 24-hour `HH:MM` in this computer's time; they run past midnight when `quiet_to` is the earlier, and the same time for both means never. Set with the hour and minute fields under **Display sleep** on the Device page. |
 | `rotation` | unset | `auto` turns the picture with the board (its motion sensor; on the AMOLED 1.32, its BOOT button); `0`–`3` fixes it at that many quarter turns clockwise from upright. Unset: nothing is sent and the board keeps its own. A board that can't show the value ignores it. Set with **Display orientation** on the Device page. |
-| `menu_bar_usage` | `off` | macOS: `on` shows the higher of the session and weekly percentages beside the menu bar icon (spend, on a spend-capped account), so the limit closest to stopping you. Set with **Show usage in the menu bar** on the Settings page. |
+| `menu_bar_usage` | `off` | macOS: `on` shows the higher of the session and weekly percentages beside the menu bar icon (spend, on a spend-capped account), so the limit closest to stopping you, then Fable's weekly % when the account has a Fable limit (`91% · 100%`, without the name, to keep the title short). Fable is kept apart rather than counted in the higher of the two, since a used-up Fable limit stops only Fable. Set with **Show usage in the menu bar** on the Settings page. |
 | `theme` | `system` | The device's colours, Clawd's included: `system` (Dark or Light, following this computer's light or dark mode, and switching when it does; `clawd`, the old default, means the same), `dark` (the board's own palette), `light`, `catppuccin_mocha`, `dracula`, `gruvbox`, `monokai`, `nord`, `one_dark`, `solarized` (Solarized Dark or Light, following the mode like `system`), `solarized_dark`, `solarized_light`, `tokyo_night`, or `custom` for the `color_*` keys below. Set with **Colors** on the Device page. |
 | `color_<name>` | the default palette | The custom theme's colours as `rrggbb` (no `#`, which starts a comment): `color_bg`, `color_panel`, `color_text`, `color_dim`, `color_accent`, `color_green`, `color_amber`, `color_red`, `color_bar_bg`, `color_clawd`, `color_eye`, `color_fable` (the Fable strip in the weekly bar). Used only with `theme = custom` and kept while a preset is chosen. Set with **Custom +** under **Colors** on the Device page (a swatch or a typed hex code). The first time, Custom starts from the theme you're on and writes all twelve keys; from then on it keeps its own colours. A custom theme saved before `color_fable` existed starts it at the Dark theme's violet. |
 | `codex_dirs` | `~/.codex` when signed in | Comma-separated Codex folders (a trial). Absent: the Codex CLI's folder (`$CODEX_HOME`, else `~/.codex`) when it has an `auth.json`; empty: none. |
