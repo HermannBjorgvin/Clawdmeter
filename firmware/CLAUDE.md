@@ -51,7 +51,7 @@ pins and hardware gotchas, which loads when you work in that folder.
   first (CONFIRMING, decided by the pure `OtaGate` in `ota_proto`: a tap via
   `ota_ui_take_tap`, or a double press through `ota_button_press()` in
   `main.cpp`'s button handling, which takes every press while the question
-  is up),
+  is up; `ask()` plays the chime outside the quiet hours),
   then does the flash work on
   the loop task (the BLE callback only fills the ring and asks for resends)
   and overrides `verifyRollbackLater`, so a new image stays pending until the
@@ -67,7 +67,8 @@ pins and hardware gotchas, which loads when you work in that folder.
   (USB only) until one has been tested. Protocol: `docs/protocol.md`.
   A change to the GATT table bumps `GATT_REVISION` in `ble.cpp`.
 - **Sound**: `ding.cpp` synthesizes the one sound (a C#5 ding, mirrored by
-  the desktop's `chime.rs`); `chime.cpp` streams it through the ES8311, or
+  the desktop's `chime.rs`), played for an alert, a session reset, the
+  update question and at boot; `chime.cpp` streams it through the ES8311, or
   straight to a plain I2S amp on a board with no codec (`es8311_addr` 0, the
   Core2), which can also pick the softer `DING_SOFT` envelope.
 - **Generated, never hand-edited**: `splash_animations.h` (only

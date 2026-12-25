@@ -11,6 +11,7 @@
 #include "ble.h"
 #include "build_info.h"
 #include "hal/board_caps.h"
+#include "hal/sound_hal.h"
 #include "idle.h"
 #include "ota_proto.h"
 #include "ota_ui.h"
@@ -262,6 +263,11 @@ static void ask(const OtaBegin& b, uint16_t conn, uint16_t mtu) {
     idle_note_activity();
     awake_at = millis();
     ota_ui_show(OTA_UI_CONFIRM, OTA_CONFIRM_SECS);
+    // The ding, so someone looks at the board while the countdown runs:
+    // once per question (a repeat BEGIN keeps it, silently). The quiet hours
+    // silence it; the app's Alert and Reset chime switches don't apply (the
+    // board keeps neither, and someone has just asked for this update).
+    if (!idle_in_quiet_hours()) sound_hal_chime();
     uint8_t out[8];
     reply(out, ota_reply_confirm(out, OTA_CONFIRM_SECS), conn);
 }

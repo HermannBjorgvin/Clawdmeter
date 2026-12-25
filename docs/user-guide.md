@@ -103,7 +103,8 @@ With the board connected over Bluetooth, open **Flash** (or follow the
 update notice in the tray or on the Overview): the page leads with **Update
 over Bluetooth**, naming the board, the version it runs and the latest
 release, with connecting a USB cable as the other way. Choose **Update to
-…**, then **Install**. The board asks first ("Update firmware?"): tap its
+…**, then **Install**. The board asks first ("Update firmware?", with a
+ding on a board with an implemented audio output, outside the quiet hours): tap its
 screen, or press one of its buttons twice, within 30 seconds. If it goes
 unanswered, wait half a minute before trying again. The app then sends
 the firmware over the existing Bluetooth link, the board shows a progress
@@ -461,7 +462,7 @@ A tap or the device's two-minute timeout dismisses the alert on the device
 and tells the app to clear it from the tray too. Answering also clears the
 alert through hooks. Uncleared app alerts expire after 2 minutes too; test
 alerts expire after 30 seconds. C6 boards show the message without the
-full-size Clawd. Optional alert and reset chimes work on boards with an implemented audio output; boards with a speaker also ding once when they start. Boards with a plain on/off buzzer (LCD-4 V4.0, LCD-2.1, LCD-2.8C) can't play the ding: they beep three times instead, and once when they start.
+full-size Clawd. Optional alert and reset chimes work on boards with an implemented audio output; those boards also ding once when they start, and when a Bluetooth update asks to be allowed (outside the quiet hours), whatever the chime switches say. Boards with a plain on/off buzzer (LCD-4 V4.0, LCD-2.1, LCD-2.8C) can't play the ding: they beep three times instead, and once when they start.
 Boards with the **minimal display** capability keep the meters and a still
 Clawd, with no animated scenes. This is a board capability, not a user setting.
 C6 boards have no room for the full-size Clawd: their shows are acts in his
