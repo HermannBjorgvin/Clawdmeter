@@ -92,7 +92,7 @@ INFO and OTA let the app install firmware over the same link (`GATT_REVISION`
 INFO reads as one JSON object:
 
 ```json
-{"env":"waveshare_amoled_216","ver":"v1.10.0","rev":"","ota":3342336,"otav":1}
+{"env":"waveshare_amoled_216","ver":"v1.10.0","rev":"","ota":3342336,"otav":1,"shot":1}
 ```
 
 `env` and `ver` are what the serial `info` command reports, `ota` is the
@@ -100,7 +100,9 @@ size in bytes of the app slot an update goes into (`0`: the board updates
 over USB only, because it has a single app slot, as the 4 MB boards do, or
 an RGB parallel panel, `BoardCaps::rgb_panel`, not yet tested with a
 Bluetooth update), `otav`
-the update protocol below (`OTA_PROTO_VERSION`). On every connect the app
+the update protocol below (`OTA_PROTO_VERSION`), and `shot` the screenshot
+protocol ([Screenshots](#screenshots), `SHOT_PROTO_VERSION`; 0 or absent: none
+over Bluetooth). On every connect the app
 records `env` and `ver` for its update nudge. Firmware without INFO predates
 Bluetooth updates.
 
@@ -184,3 +186,50 @@ with none, or when another update is allowed on it (ESP-IDF won't write the
 other slot from an unconfirmed image); a reset before then (a crash, an image that crashes on its first
 payload, the power button) makes the bootloader boot the previous firmware.
 A USB flash leaves no pending state.
+
+## Screenshots
+
+The owner's app can fetch what the board shows, for checking UI on hardware
+without a USB cable: the same RGB565 snapshot the serial `screenshot`
+command dumps (`firmware/src/screenshot.cpp`). `clawdmeter screenshot
+[out.png]` asks the running app, which saves the PNG in its state dir
+(`screenshot-<id>.png`) for the command to move to `out.png`; `cargo run -p
+clawdmeter-ble --example shot` does it with the app quit.
+The firmware's half is `firmware/src/shot.cpp` and `shot_proto.h`, the app's
+`clawdmeter-ble`'s `shot.rs` and `Shooter`.
+
+The request is one frame on the OTA characteristic, so only the owner, over
+an encrypted link, can ask, and the GATT table is unchanged:
+
+| Frame | Layout | Written |
+| --- | --- | --- |
+| SHOT | `0x10` | with response |
+
+The board answers on TX, to that connection alone, with replies from
+`0x90`, apart from the update's (an app that predates them ignores them):
+
+| Reply | Layout | Meaning |
+| --- | --- | --- |
+| INFO | `0x90`, u16 width, u16 height, u32 encoded bytes, u32 CRC-32 of them | the screenshot is taken; its bytes follow |
+| DATA | `0x91`, u32 offset, encoded bytes (up to ATT MTU − 3 − 5) | the next bytes, in order |
+| ERROR | `0x92`, u8 code | refused: 1 no PSRAM for a snapshot (the C6 boards and the Sunton CYDs), 2 out of memory, 3 a firmware update is running, 4 the snapshot failed |
+
+The loop task takes the snapshot, encodes it and sends it a few
+notifications per pass; one the link can't queue goes again on the next, and
+a link that takes none for 10 s ends it. It stops adding frames once 6 of
+NimBLE's buffer blocks are queued (`QUEUED_BLOCKS_MAX`, counted from the
+most seen free): the board's answers to writes and its one-shot sends (a
+dismiss, an ack) come from the same small pool, and NimBLE refuses a write
+it has no block to answer. The app holds its payload writes for the
+screenshot's first 10 s (one takes about two). A firmware update stops a
+screenshot on both sides, and the board refuses one while an update runs. The encoding is runs of RGB565
+pixels (little-endian, rows top to bottom): a control byte `n` below `0x80`
+is followed by `n + 1` pixels as they are, one from `0x80` by one pixel
+repeated `n − 0x80 + 2` times. A 480×480 screen is typically 20 to 40 KB
+(450 KB raw), about two seconds over the link. The CRC-32 is zlib's. A
+DATA frame past the bytes received so far means one was lost, as does a
+DATA frame at 0 before INFO (INFO was) or quiet for 5 s before the last
+byte (the last frames were); the app asks again (a new SHOT starts over),
+twice at most and within 60 s in all. A new INFO in the middle means the
+board took SHOT again and started over, and the app follows it. `test_shot` and `shot.rs`
+share a golden vector, so both sides read the format the same way.

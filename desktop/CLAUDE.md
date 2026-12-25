@@ -83,6 +83,10 @@ is faked behind `FlashHardware`.
   pushes one without the app, for hardware testing. After BEGIN the board answers
   CONFIRM and waits for a tap or press (`UpdateProgress::Confirming`,
   status `confirming`, the Flash step says "Allow the update on the board").
+  `shot` and `Shooter` (from `DeviceLink::shooter`, when INFO's `shot`
+  matches) fetch a screenshot the same way, its replies routed by the same
+  forwarder, asking again when one arrives damaged (`--example shot --
+  out.png` with the app quit).
 - `clawdmeter-flash`: downloads the release `manifest.json`, matches boards by
   chip + flash size, writes with espflash. `device::app_image` cuts the app
   partition out of a merged image (what a Bluetooth update sends).
@@ -169,7 +173,14 @@ is faked behind `FlashHardware`.
 
 - Modes: no args = tray app (logs to `<state>/daemon.log`); `--daemon`
   headless; `--once` (poll + print payload, no BLE); `--window [PAGE]
-  [--manifest PATH]`; `--ports`; `--info PORT`; `hook MODE [event]`.
+  [--manifest PATH]`; `--ports`; `--info PORT`; `hook MODE [event]`;
+  `screenshot [OUT]` (appends `screenshot <id>` to `app-commands`; the
+  tray hands it to the daemon as `Command::Screenshot`, which saves the
+  board's screen as `<state>/screenshot-<id>.png` (`ipc::shot_file`: the
+  app writes only in its own dir) and reports under `screenshots` in the
+  status file, where the command waits for its id, then moves the PNG to
+  OUT; payload writes wait for its first 10 s; a developer tool for checking
+  UI without a cable).
 - Env: `CLAWDMETER_LOG`, `CLAWDMETER_NO_TRAY`, `POLL_INTERVAL`,
   `CLAUDE_CONFIG_DIR` (default account), `CODEX_HOME` (the default Codex
   account), `CLAWDMETER_BLE_ADDRESS`,

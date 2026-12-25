@@ -12,7 +12,7 @@ use std::time::{Duration, SystemTime};
 
 use clawdmeter_ble::{
     should_wake, AddressCache, Bluetooth, DeviceEvent, DeviceEvents, DeviceInfo, DeviceLink, LinkError, LinkOptions,
-    Reconnect, Sighting, UpdateError, UpdateProgress, MAX_WRITE,
+    Reconnect, Screenshot, ShotError, Sighting, UpdateError, UpdateProgress, MAX_WRITE, SHOT_BUDGET,
 };
 use clawdmeter_core::attention::AttentionInbox;
 use clawdmeter_core::backoff;
@@ -74,6 +74,8 @@ pub enum Command {
     UpdateFirmware(FirmwareRequest),
     /// Stop the update in progress.
     CancelFirmwareUpdate,
+    /// Take a screenshot of the board over Bluetooth and save it as a PNG.
+    Screenshot(ShotRequest),
     /// Stop the daemon thread.
     Shutdown,
 }
@@ -205,6 +207,92 @@ fn restart_check(
     }
 }
 
+/// A screenshot of the board over Bluetooth (`clawdmeter screenshot`),
+/// saved as [`crate::ipc::shot_file`] for the command to take.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShotRequest {
+    /// Tells this request's result apart from others' in the status.
+    pub id: u64,
+}
+
+/// Where a screenshot request stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ShotState {
+    /// On its way from the board.
+    Taking,
+    /// Saved, this size.
+    Done {
+        /// Width in pixels.
+        width: u16,
+        /// Height in pixels.
+        height: u16,
+    },
+    /// Why there's none.
+    Failed(String),
+}
+
+/// One screenshot request's outcome, kept a while for whoever asked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShotStatus {
+    /// The [`ShotRequest::id`].
+    pub id: u64,
+    /// How it went.
+    pub state: ShotState,
+    /// Unix seconds it last changed.
+    pub at: i64,
+}
+
+/// How long a finished screenshot's outcome stays in the status.
+const SHOT_SHOWN_SECS: i64 = 60;
+/// Payload writes wait for a screenshot this long at most: one takes a
+/// couple of seconds, and a heartbeat held much longer would let the board
+/// read its data as stale (the firmware keeps buffers for writes anyway).
+const SHOT_HOLDS_WRITES_SECS: i64 = 10;
+
+/// A screenshot the daemon is fetching.
+struct ShotRun {
+    id: u64,
+    path: PathBuf,
+    /// Unix seconds it started.
+    started: i64,
+    task: JoinHandle<Result<Screenshot, ShotError>>,
+}
+
+/// Check a screenshot request against the link and start fetching it.
+fn start_shot(
+    paths: &Paths,
+    link: Option<&DeviceLink>,
+    updating: bool,
+    req: &ShotRequest,
+    now: i64,
+) -> Result<ShotRun, String> {
+    if updating {
+        return Err("The board is installing a firmware update.".into());
+    }
+    let link = link.ok_or("The board isn't connected over Bluetooth.")?;
+    let shooter = link.shooter()?;
+    log::info!("screenshot: asking the board for one");
+    // Past its own budget only if a Bluetooth call hangs.
+    let task = tokio::spawn(async move {
+        tokio::time::timeout(SHOT_BUDGET + Duration::from_secs(10), shooter.take())
+            .await
+            .unwrap_or(Err(ShotError::Slow))
+    });
+    Ok(ShotRun { id: req.id, path: crate::ipc::shot_file(paths, req.id), started: now, task })
+}
+
+/// Write `shot` to `path` as a PNG: to a file beside it first, so a reader
+/// never sees half of one.
+fn save_png(path: &std::path::Path, shot: &Screenshot) -> Result<(), String> {
+    let png = shot.to_png().map_err(|e| format!("Couldn't encode the PNG: {e}"))?;
+    let name = path.file_name().ok_or_else(|| format!("{} names no file.", path.display()))?;
+    let part = path.with_file_name(format!(".{}.part", name.to_string_lossy()));
+    std::fs::write(&part, png).and_then(|()| std::fs::rename(&part, path)).map_err(|e| {
+        let _ = std::fs::remove_file(&part);
+        format!("Couldn't save {}. {}", path.display(), crate::errors::io_message(&e))
+    })
+}
+
 /// An update task the daemon is running.
 struct UpdateRun {
     task: JoinHandle<Result<(), UpdateError>>,
@@ -298,6 +386,8 @@ pub struct Status {
     pub firmware_update: Option<FirmwareUpdate>,
     /// The [`FirmwareRequest::id`] it belongs to.
     pub firmware_update_id: u64,
+    /// Screenshot requests, running or finished in the last minute.
+    pub screenshots: Vec<ShotStatus>,
 }
 
 /// Handle held by the UI.
@@ -473,6 +563,8 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
     let mut update: Option<UpdateRun> = None;
     let mut firmware_update: Option<FirmwareUpdate> = None;
     let mut firmware_update_id = 0;
+    let mut shot: Option<ShotRun> = None;
+    let mut screenshots: Vec<ShotStatus> = Vec::new();
     // When the current link came up, and the board's first ack over it.
     let mut linked_at: Option<i64> = None;
     let mut acked_at: Option<i64> = None;
@@ -518,6 +610,16 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
                         Ok(run) => {
                             let version = run.version.clone();
                             update = Some(run);
+                            // The update has the link to itself (the board
+                            // stops a screenshot's stream too).
+                            if let Some(run) = shot.take() {
+                                run.task.abort();
+                                let error = "A firmware update started.".to_owned();
+                                log::warn!("screenshot: {error}");
+                                if let Some(s) = screenshots.iter_mut().find(|s| s.id == run.id) {
+                                    *s = ShotStatus { id: run.id, state: ShotState::Failed(error), at: now };
+                                }
+                            }
                             FirmwareUpdate::Starting { version }
                         }
                         Err(error) => {
@@ -531,6 +633,23 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
                         log::info!("firmware update: cancelling");
                         u.cancel.store(true, Ordering::Relaxed);
                     }
+                }
+                Ok(Command::Screenshot(req)) => {
+                    let state = if shot.is_some() {
+                        ShotState::Failed("Another screenshot is on its way. Try again in a moment.".into())
+                    } else {
+                        match start_shot(&paths, link.as_ref(), update.is_some(), &req, now) {
+                            Ok(run) => {
+                                shot = Some(run);
+                                ShotState::Taking
+                            }
+                            Err(error) => ShotState::Failed(error),
+                        }
+                    };
+                    if let ShotState::Failed(e) = &state {
+                        log::warn!("screenshot: {e}");
+                    }
+                    screenshots.push(ShotStatus { id: req.id, state, at: now });
                 }
                 Ok(Command::Shutdown) | Err(mpsc::error::TryRecvError::Disconnected) => {
                     if let Some(l) = link.take() {
@@ -779,6 +898,28 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
                 });
             }
         }
+        // ---- screenshot ----
+        if shot.as_ref().is_some_and(|s| s.task.is_finished()) {
+            let run = shot.take().expect("checked");
+            let state = match run.task.await.unwrap_or_else(|e| Err(ShotError::Link(e.to_string()))) {
+                Ok(picture) => match save_png(&run.path, &picture) {
+                    Ok(()) => {
+                        log::info!("screenshot: saved {}", run.path.display());
+                        ShotState::Done { width: picture.width, height: picture.height }
+                    }
+                    Err(e) => ShotState::Failed(e),
+                },
+                Err(e) => ShotState::Failed(e.to_string()),
+            };
+            if let ShotState::Failed(e) = &state {
+                log::warn!("screenshot: {e}");
+            }
+            if let Some(s) = screenshots.iter_mut().find(|s| s.id == run.id) {
+                *s = ShotStatus { id: run.id, state, at: now };
+            }
+        }
+        screenshots.retain(|s| s.state == ShotState::Taking || now - s.at <= SHOT_SHOWN_SECS);
+
         if link.is_none() {
             linked_at = None;
             acked_at = None;
@@ -801,8 +942,11 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
         }
 
         // ---- write ----
-        // Nothing else goes to the board while an update streams.
-        if let Some(l) = link.as_ref().filter(|_| update.is_none()) {
+        // Nothing else goes to the board while an update streams, nor for
+        // a screenshot's first seconds (it keeps some of the board's
+        // buffers queued, and usually ends by then).
+        let shot_holds = shot.as_ref().is_some_and(|s| now - s.started < SHOT_HOLDS_WRITES_SECS);
+        if let Some(l) = link.as_ref().filter(|_| update.is_none() && !shot_holds) {
             if let Some(w) = engine
                 .next_write(now, HostClock { utc_offset_secs: clawdmeter_core::platform::utc_offset_secs(), ..host })
             {
@@ -842,6 +986,7 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
             device: device.clone(),
             firmware_update: firmware_update.clone(),
             firmware_update_id,
+            screenshots: screenshots.clone(),
         });
     }
 }
@@ -973,6 +1118,7 @@ mod tests {
             rev: String::new(),
             ota_slot: 1,
             ota_proto: 1,
+            shot: None,
         }
     }
 
