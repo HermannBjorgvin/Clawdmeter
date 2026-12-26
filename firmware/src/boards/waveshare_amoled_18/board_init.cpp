@@ -1,8 +1,11 @@
+#include "../../hal/board_info_hal.h"
 #include "board.h"
 #include "board_rev.h"
 #include "io_expander.h"
 #include <Arduino.h>
 #include <Wire.h>
+
+namespace CLAWD_BOARD {
 
 // AMOLED-1.8 also needs the XCA9554 IO expander up first — the display
 // and touch controllers stay in reset until EXIO0..1 go HIGH.
@@ -16,7 +19,7 @@ static bool i2c_present(uint8_t addr) {
     return Wire.endTransmission() == 0;
 }
 
-extern "C" void board_init(void) {
+void board_init(void) {
     Wire.begin(IIC_SDA, IIC_SCL);
     io_expander_init();
     delay(10);  // let the touch controller exit reset before probing
@@ -34,7 +37,8 @@ extern "C" void board_init(void) {
 
 // Optional HAL hook (hal/board_info_hal.h): reported by the `info` command so
 // the desktop flasher can tell the two panel revisions apart.
-#include "../../hal/board_info_hal.h"
 const char* board_hal_rev(void) {
     return g_rev == REV_CO5300_CST816 ? "co5300_cst816" : "sh8601_ft3168";
 }
+
+}  // namespace CLAWD_BOARD

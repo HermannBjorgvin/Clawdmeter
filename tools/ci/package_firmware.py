@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Name the current release catalog and optionally carry a dedicated v2 set."""
+"""Optionally stage dedicated v2 firmware alongside the current release catalog."""
 
 import argparse
 import hashlib
@@ -11,11 +11,19 @@ import subprocess
 import tempfile
 
 
+# The first stable v3 release hosts the frozen legacy files for all later
+# releases. Rebuilding v2.9.2 would invalidate the on-device fingerprint map.
+LEGACY_RUN = "50136019152"
+LEGACY_MANIFEST_SHA256 = "fd50f0415e5214889a144418575c93468bd9de7770f0a2345dc219470eb88ce3"
+FIRST_SHARED_RELEASE = "v3.0.0"
+
+
 def copy_legacy(source: Path, dist: Path, tag: str) -> None:
     catalog = source / "manifest.json"
     lines = (source / "SHA256SUMS").read_text().splitlines()
     sums = {name: digest for digest, name in (line.split(maxsplit=1) for line in lines)}
-    if hashlib.sha256(catalog.read_bytes()).hexdigest() != sums.get(catalog.name):
+    digest = hashlib.sha256(catalog.read_bytes()).hexdigest()
+    if digest != LEGACY_MANIFEST_SHA256 or digest != sums.get(catalog.name):
         raise ValueError("legacy manifest checksum mismatch")
     manifest = json.loads(catalog.read_bytes())
     if manifest["version"] != tag or manifest["schema"] != 1 or not manifest["boards"]:
@@ -40,22 +48,33 @@ def copy_legacy(source: Path, dist: Path, tag: str) -> None:
             shutil.copyfileobj(src, dest)
 
 
+def catalog_name(version: str) -> str:
+    match = re.fullmatch(r"v([1-9]\d*)\.\d+\.\d+(?:-[0-9A-Za-z.]+)?", version)
+    if not match or int(match[1]) < 3:
+        raise ValueError("shared firmware requires a v3 or later release tag")
+    return f"manifest-v{match[1]}.json"
+
+
 def package(dist: Path, version: str, legacy_tag: str) -> None:
-    major = int(version.removeprefix("v").split(".", 1)[0])
-    if major < 3:
+    current = json.loads((dist / catalog_name(version)).read_bytes())
+    if current["version"] != version or current["schema"] != 2 or not current["boards"]:
+        raise ValueError(f"expected a nonempty shared catalog for {version}")
+    if not legacy_tag or "-" in version:
         return
-    (dist / "manifest.json").rename(dist / f"manifest-v{major}.json")
-    if not legacy_tag:
-        return
-    if not re.fullmatch(r"v2\.\d+\.\d+", legacy_tag):
-        raise ValueError("legacy tag must name a stable v2 release")
+    if legacy_tag != "v2.9.2":
+        raise ValueError("expected the final v2.9.2 firmware")
 
     with tempfile.TemporaryDirectory() as tmp:
-        subprocess.run([
-            "gh", "release", "download", legacy_tag, "--dir", tmp,
-            "--pattern", "manifest.json", "--pattern", "SHA256SUMS",
-            "--pattern", f"*-{legacy_tag}.bin",
-        ], check=True)
+        if version == FIRST_SHARED_RELEASE:
+            subprocess.run([
+                "gh", "run", "download", LEGACY_RUN, "--name", f"legacy-{legacy_tag}", "--dir", tmp,
+            ], check=True)
+        else:
+            subprocess.run([
+                "gh", "release", "download", FIRST_SHARED_RELEASE, "--dir", tmp,
+                "--pattern", "manifest.json", "--pattern", "SHA256SUMS",
+                "--pattern", f"*-{legacy_tag}.bin",
+            ], check=True)
         copy_legacy(Path(tmp), dist, legacy_tag)
 
 

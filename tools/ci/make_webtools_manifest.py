@@ -1,26 +1,10 @@
 #!/usr/bin/env python3
-"""Emit ESP Web Tools manifests (the browser-flasher fallback) from manifest.json.
+"""Emit one ESP Web Tools manifest per stock preset.
 
     python3 tools/ci/make_webtools_manifest.py --dist dist [--base-url URL]
 
-ESP Web Tools picks a build by chip family only, so several boards sharing one
-chip (four S3 boards, two C6 boards) cannot live in one manifest. This writes
-one manifest per board, dist/webtools-<env>.json, each with a single build.
-
-The merged image covers the NVS partition (BLE bonds, settings) with 0xFF
-padding, and an update that wrote it would unpair the board. So the image is
-split around NVS into <env>-<version>.part<N>.bin files, one part each; an
-image with no partition table ships whole at offset 0:
-
-    {"name": "Clawdmeter — <display name>", "version": "v1.9.0",
-     "new_install_prompt_erase": true,
-     "builds": [{"chipFamily": "ESP32-S3",
-                 "parts": [{"path": "<env>-v1.9.0.part0.bin", "offset": 0},
-                           {"path": "<env>-v1.9.0.part1.bin", "offset": 57344}]}]}
-
-`path` is resolved relative to the manifest URL; pass --base-url to make it
-absolute (e.g. when the manifests are served from a Pages site and the images
-from the Release).
+Split only the USB prefix around NVS so an update preserves BLE bonds and
+settings. All boards in one family reference the same raw application.
 """
 
 import argparse
@@ -67,8 +51,8 @@ def split_image(dist: Path, file: str, offset: int) -> list[dict]:
     """Write the image's parts next to it; return them as (path, offset) parts."""
     image = (dist / file).read_bytes()
     segments = write_segments(len(image), preserved_ranges(image))
-    if segments == [(0, len(image))]:
-        return [{"path": file, "offset": offset}]
+    if segments != [(0, 0x9000), (0xE000, 0x10000)]:
+        raise ValueError(f"{file}: unexpected NVS layout")
     stem = file[:-4] if file.endswith(".bin") else file
     parts = []
     for n, (start, end) in enumerate(segments):
@@ -91,17 +75,29 @@ CHIP_FAMILIES = {
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--dist", type=Path, required=True)
-    ap.add_argument("--manifest", type=Path, help="default: <dist>/manifest.json")
+    ap.add_argument("--manifest", type=Path, help="default: <dist>/manifest-v3.json")
     ap.add_argument("--base-url", default="", help="prefix for part paths")
     args = ap.parse_args()
 
-    manifest = json.loads((args.manifest or args.dist / "manifest.json").read_text())
+    manifest = json.loads((args.manifest or args.dist / "manifest-v3.json").read_text())
+    if manifest["schema"] != 2:
+        raise ValueError("expected a shared firmware catalog")
     base = args.base_url.rstrip("/") + "/" if args.base_url else ""
+    prefixes = {}
     for board in manifest["boards"]:
+        # Custom wiring needs the desktop app's USB configuration step.
+        if board["env"].startswith("diy_"):
+            continue
         family = CHIP_FAMILIES.get(board["chip"])
         if family is None:
             print(f"error: no ESP Web Tools family for chip {board['chip']}", file=sys.stderr)
             return 1
+        prefix, profile = board["usb"]
+        name = prefix["file"]
+        if name not in prefixes:
+            prefixes[name] = split_image(args.dist, name, prefix["offset"])
+        parts = prefixes[name] + [{"path": p["file"], "offset": p["offset"]}
+                                  for p in (board, profile)]
         web = {
             "name": f"Clawdmeter — {board['display_name']}",
             "version": manifest["version"],
@@ -109,7 +105,7 @@ def main() -> int:
             "builds": [{
                 "chipFamily": family,
                 "parts": [{"path": base + p["path"], "offset": p["offset"]}
-                          for p in split_image(args.dist, board["file"], board["offset"])],
+                          for p in parts],
             }],
         }
         out = args.dist / f"webtools-{board['env']}.json"

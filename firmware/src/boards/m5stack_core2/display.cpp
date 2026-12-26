@@ -5,6 +5,8 @@
 #include <Arduino_GFX_Library.h>
 #include "../common/ili9342_m5.inc"
 
+namespace CLAWD_BOARD {
+
 // ILI9342C or, on later units, ILI9342E (probed at boot), on the Core2's pins,
 // with M5GFX's init lists (ili9342_m5.inc). The reset line was pulsed by
 // pmu_init() in board_init(), so the driver gets no RST pin; brightness is the
@@ -42,3 +44,5 @@ void display_hal_tick(void) {}
 void display_hal_round_area(int32_t* x1, int32_t* y1, int32_t* x2, int32_t* y2) {
     (void)x1; (void)y1; (void)x2; (void)y2;
 }
+
+}  // namespace CLAWD_BOARD

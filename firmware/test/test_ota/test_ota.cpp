@@ -16,6 +16,17 @@ static std::vector<uint8_t> begin_frame(uint32_t size, const char* env) {
     return f;
 }
 
+static void test_accept_requires_exact_preset(void) {
+    const uint8_t frame[] = {0x05, 's', '3', 0, 'x'};
+    TEST_ASSERT_TRUE(ota_accepts_preset(frame, 3, "s3"));
+    TEST_ASSERT_FALSE(ota_accepts_preset(frame, 3, "s3_large"));
+    TEST_ASSERT_FALSE(ota_accepts_preset(frame, 3, "c6"));
+    TEST_ASSERT_FALSE(ota_accepts_preset(frame, sizeof(frame), "s3"));
+    TEST_ASSERT_FALSE(ota_accepts_preset(frame, 1, ""));
+    TEST_ASSERT_FALSE(ota_accepts_preset(frame, 0, "s3"));
+    TEST_ASSERT_EQUAL_HEX8(0x87, OTA_REPLY_ACCEPTED);
+}
+
 static void test_begin_parses_and_checks(void) {
     std::vector<uint8_t> f = begin_frame(1858528, "waveshare_amoled_216");
     OtaBegin b;
@@ -249,6 +260,7 @@ static void test_lossy_link_delivers_the_image_intact(void) {
 
 int main(int, char**) {
     UNITY_BEGIN();
+    RUN_TEST(test_accept_requires_exact_preset);
     RUN_TEST(test_begin_parses_and_checks);
     RUN_TEST(test_begin_rejects_bad_frames);
     RUN_TEST(test_data_frames);

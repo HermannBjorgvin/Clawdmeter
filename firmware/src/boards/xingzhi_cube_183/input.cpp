@@ -2,6 +2,8 @@
 #include "board.h"
 #include <Arduino.h>
 
+namespace CLAWD_BOARD {
+
 // BOOT (GPIO0)  -> primary,   Space (PTT)
 // VOL  (GPIO40) -> secondary, Shift+Tab (mode toggle)
 // MID  (GPIO39) -> PWR role, owned by power.cpp
@@ -20,3 +22,5 @@ bool input_hal_is_held(InputButton btn) {
     }
     return false;
 }
+
+}  // namespace CLAWD_BOARD

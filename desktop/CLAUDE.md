@@ -79,13 +79,24 @@ is faked behind `FlashHardware`.
   `Updater` (from `DeviceLink::updater`) sends an image over the link, its
   replies routed from TX by the forwarder; a write without response that
   stalls with the link up (CoreBluetooth stops signalling it may send) makes
-  it send the rest with response. `--example ota -- <image> [--with-response]`
-  pushes one without the app, for hardware testing. After BEGIN the board answers
+  it send the rest with response. `--example ota -- <dist-dir> [env] [--with-response]`
+  verifies a local release and confirms the boot without the app for hardware testing. After BEGIN the board answers
   CONFIRM and waits for a tap or press (`UpdateProgress::Confirming`,
   status `confirming`, the Flash step says "Allow the update on the board").
-- `clawdmeter-flash`: downloads the release `manifest.json`, matches boards by
-  chip + flash size, writes with espflash. `device::app_image` cuts the app
-  partition out of a merged image (what a Bluetooth update sends).
+- `clawdmeter-flash` reads `manifest-v3.json` (schema 2) and builds the preset
+  list from firmware's `board_presets.def` and `legacy_boards.def`.
+  The stable board ID selects a family application and USB preset.
+  A blank board is matched by chip and available flash. Exact sizes rank
+  first, and DIY stays in explicit custom setup. Respect the
+  [preset layout](../docs/porting/adding-a-board.md#flash-and-bluetooth-updates)
+  and the live BLE INFO slot. Extra physical flash cannot turn a
+  single-slot layout into an OTA-capable device.
+  `delivery::Firmware` checks asset sizes, SHA-256, chip, application marker
+  and embedded digest. For USB it also checks the partition table and preset
+  record. espflash writes the boot prefix around NVS, the application at
+  0x10000 and the preset sector, leaving the spare slot untouched.
+  The release catalog is trusted via the configured GitHub repository or
+  explicit local selection. Checksums verify integrity, not publisher identity.
 - `clawdmeter-app`: the `clawdmeter` binary. Tray (`tray/`, ksni on Linux;
   on macOS the menu is one AppKit panel, `tray/mac_menu.rs`, put into
   muda's NSMenu: the device's home screen, a reload button in its corner,
@@ -135,14 +146,13 @@ is faked behind `FlashHardware`.
   tick, config re-read every 5 s and on `Command::ReloadSettings`; saves
   the board's INFO as the firmware record on connect; runs a Bluetooth
   update on `Command::UpdateFirmware`, with no payload writes while it
-  streams, then `restart_check` each tick: done once INFO shows the new
-  version and the link held 20 s after the board acked a payload
-  (`DeviceEvent::Ack`: it parsed, so the board keeps the image; a write alone
-  can be dropped), or the link alone 75 s, past the board's own minute with
-  no payload (`CONFIRM_AFTER_MS`); the old
-  version 20 s after DONE means it went back; no INFO in 2 min fails; a
-  board that already ran that version ends `reinstall`, and the Flash page
-  says only that it runs it, since a copy that didn't take reads the same),
+  streams. Reconnect is pinned to the original peripheral key.
+  `confirm_restart` checks INFO for the expected preset and version before
+  sending ACCEPT (0x05 and the board ID) to the encrypted OTA characteristic.
+  It retries lost replies for up to 180 seconds. The update completes only
+  on ACCEPTED (0x87), after the board commits the profile and boot slot. A
+  board that already ran that version also needs explicit acceptance
+  before the Flash page reports a reinstall),
   `hooks/` (`clawdmeter hook alert|clear|event` and the settings.json
   installer), `ipc.rs` (single-instance lock, status file, command queues,
   window lock), `onboarding.rs`, `boards.rs` (names, buy links,
@@ -527,7 +537,11 @@ runs or shows (bar the Accounts page's trial note).
   running something newer than the release, or a local build (`dev`), gets
   no button, only a line pointing to USB (an older release may predate
   Bluetooth updates).
-  It goes to Firmware with `Via::Bluetooth`; Install writes the app image to
+  Bluetooth requires the exact preset slot size and an eligible v2.9.0,
+  v2.9.1, v2.9.2 or shared v3 source. Both the window and tray check the target,
+  and reconnection must report the expected board and firmware version.
+  Only the unchanged application is downloaded for `Via::Bluetooth`.
+  Install writes the app image to
   `<cache>/firmware-update/` (emptied first: one image at a time), leaves
   `firmware-update.json` (with an `id`) and
   sends `firmware-update`; the tray hands it to the daemon. The Flash step

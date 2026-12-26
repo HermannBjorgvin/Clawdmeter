@@ -1,14 +1,5 @@
-//! The release `manifest.json` CI publishes next to the merged images:
-//!
-//! ```json
-//! {"version": "1.9.0",
-//!  "boards": [{"env": "waveshare_amoled_216", "chip": "esp32s3", "flash_size": "16MB",
-//!              "display_name": "Waveshare AMOLED 2.16\"", "file": "waveshare_amoled_216-v1.9.0.bin",
-//!              "sha256": "…"}]}
-//! ```
-//!
-//! `chip` and `flash_size` are read leniently (`esp32s3` / `ESP32-S3`,
-//! `"16MB"` / `16` / `16777216`) since they are compared, not displayed.
+//! Release catalog. Version 3 rows identify a board preset, its shared application
+//! and the two extra assets for USB. Older manifests remain readable for version checks.
 
 use std::cmp::Ordering;
 
@@ -19,15 +10,17 @@ use serde::{Deserialize, Deserializer, Serialize};
 pub struct Manifest {
     /// Firmware version, e.g. `1.9.0` (a leading `v` is tolerated).
     pub version: String,
-    /// One merged image per hardware env.
+    /// Catalog format. Shared images require schema 2.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schema: Option<u32>,
+    /// One entry per hardware env.
     pub boards: Vec<BoardImage>,
 }
 
-/// One board's merged image (bootloader + partitions + boot_app0 + app,
-/// written at 0x0).
+/// One board's installation files.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BoardImage {
-    /// PlatformIO env name.
+    /// Stable board preset ID reported as `env`.
     pub env: String,
     /// SoC, e.g. `esp32s3`.
     pub chip: String,
@@ -36,10 +29,27 @@ pub struct BoardImage {
     pub flash_size: String,
     /// Human name for the picker.
     pub display_name: String,
+    /// Raw ESP application. In legacy catalogs this was the merged image.
+    #[serde(flatten)]
+    pub app: Asset,
+    /// Boot prefix and board preset, in order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usb: Option<[Asset; 2]>,
+}
+
+/// A release file and its absolute location on flash.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Asset {
     /// Asset file name.
     pub file: String,
     /// Hex SHA-256 of the file.
     pub sha256: String,
+    /// Byte length (required since schema 2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<u32>,
+    /// Flash address (required since schema 2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offset: Option<u32>,
 }
 
 fn flash_size_text<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
@@ -100,7 +110,7 @@ impl Manifest {
 
     /// The image for an env.
     pub fn board(&self, env: &str) -> Option<&BoardImage> {
-        self.boards.iter().find(|b| b.env == env)
+        self.boards.iter().find(|b| b.env == current_env(env))
     }
 
     /// Boards that fit a probed chip and flash size (probe 2 of the
@@ -115,7 +125,8 @@ impl Manifest {
             .boards
             .iter()
             .enumerate()
-            .filter(|(_, b)| b.chip_id() == chip)
+            // Hand-wired boards require explicit USB setup, even when the chip matches.
+            .filter(|(_, b)| !crate::diy::is_custom(&b.env) && b.chip_id() == chip)
             .filter_map(|(i, b)| match (flash_mb, b.flash_mb()) {
                 (Some(have), Some(need)) if need == have => Some((0, 0, i, b)),
                 (Some(have), Some(need)) if need < have => Some((1, have - need, i, b)),

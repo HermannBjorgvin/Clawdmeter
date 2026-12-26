@@ -1,11 +1,13 @@
 #include "../../hal/sound_hal.h"
 #include "board.h"
 
-#if M5STICKS3_SPEAKER
-
 #include <Arduino.h>
 #include "../../chime.h"
 #include "pm1.h"
+
+namespace CLAWD_BOARD {
+
+#if M5STICKS3_SPEAKER
 
 // ES8311 codec + AW8737 amp, shared chime engine. The amp enable is PM1
 // GPIO3 over I2C rather than an ESP32 GPIO — driven per-play through the
@@ -43,3 +45,5 @@ void sound_hal_chime(void)                  {}
 void sound_hal_tune(float gain, int volume) { (void)gain; (void)volume; }
 
 #endif  // M5STICKS3_SPEAKER
+
+}  // namespace CLAWD_BOARD

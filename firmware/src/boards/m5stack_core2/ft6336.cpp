@@ -3,6 +3,8 @@
 #include <Arduino.h>
 #include <Wire.h>
 
+namespace CLAWD_BOARD {
+
 static bool      ok   = false;
 static TouchZone zone = TZ_NONE;
 static uint16_t  tx = 0, ty = 0;
@@ -76,3 +78,5 @@ void ft6336_poll(void) {
 TouchZone ft6336_zone(void) { return zone; }
 uint16_t  ft6336_x(void)    { return tx; }
 uint16_t  ft6336_y(void)    { return ty; }
+
+}  // namespace CLAWD_BOARD

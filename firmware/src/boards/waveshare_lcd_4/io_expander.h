@@ -2,6 +2,8 @@
 
 #include <stdint.h>
 
+namespace CLAWD_BOARD {
+
 // TCA9554 / CH32V003-as-expander on the LCD-4. Must run before
 // display_hal_init() so the panel power rails and backlight are up.
 
@@ -33,3 +35,5 @@ int io_expander_charging(void);
 // True on the CH32V003 revision found at boot (the only one whose battery
 // voltage is readable), in a build with BOARD_HAS_BATTERY 1.
 bool io_expander_has_battery(void);
+
+}  // namespace CLAWD_BOARD

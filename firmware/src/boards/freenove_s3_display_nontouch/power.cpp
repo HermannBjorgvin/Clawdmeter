@@ -2,6 +2,8 @@
 #include "board.h"
 #include <Arduino.h>
 
+namespace CLAWD_BOARD {
+
 // No PMU and no battery gauge. The BOOT button (GPIO0, active LOW) is the only
 // user input, so it takes the PWR role: short press = brightness, hold ~1.5 s
 // and release = pair. This is the only way to start pairing on a board with
@@ -64,3 +66,5 @@ bool power_hal_pwr_released(void) {
     if (pwr_released_flag) { pwr_released_flag = false; return true; }
     return false;
 }
+
+}  // namespace CLAWD_BOARD

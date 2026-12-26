@@ -2,6 +2,8 @@
 #include "board.h"
 #include <Arduino.h>
 
+namespace CLAWD_BOARD {
+
 // AMOLED-1.8 has only the BOOT button as a secondary input — the PWR
 // button comes through power_hal (XCA9554 EXIO4). No secondary button.
 
@@ -18,3 +20,5 @@ bool input_hal_is_held(InputButton btn) {
     }
     return false;
 }
+
+}  // namespace CLAWD_BOARD

@@ -1,10 +1,11 @@
+#include "../../hal/driver_instance.h"
 #include "../../hal/touch_hal.h"
 #include "board.h"
 #include <Arduino.h>
 #include <Wire.h>
 #include <TouchDrvCST.hpp>
 
-static TouchDrvCST226 touch;
+namespace CLAWD_BOARD {
 
 static volatile bool     touch_data_ready = false;
 static volatile bool     touch_pressed = false;
@@ -16,6 +17,7 @@ static void IRAM_ATTR touch_isr(void) {
 }
 
 void touch_hal_init(void) {
+    auto& touch = driver_instance<TouchDrvCST226>();
     touch.setPins(TP_RST, TP_INT);
     // No pins: board_init() already started Wire, and SensorLib would
     // call Wire.setPins() on the running bus (an [E] log line).
@@ -35,6 +37,7 @@ void touch_hal_init(void) {
 }
 
 void touch_hal_read(uint16_t* x, uint16_t* y, bool* pressed) {
+    auto& touch = driver_instance<TouchDrvCST226>();
     if (touch_data_ready) {
         touch_data_ready = false;
         const TouchPoints &pts = touch.getTouchPoints();
@@ -50,3 +53,5 @@ void touch_hal_read(uint16_t* x, uint16_t* y, bool* pressed) {
     *y = touch_y;
     *pressed = touch_pressed;
 }
+
+}  // namespace CLAWD_BOARD

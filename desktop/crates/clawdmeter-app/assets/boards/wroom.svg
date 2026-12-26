@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="88" height="168" viewBox="0 0 88 168">
+  <title>ESP32-WROOM development board</title>
+  <defs>
+    <linearGradient id="steel" x1="0" y1="0" x2="1" y2=".8">
+      <stop stop-color="#949a9e"/><stop offset=".35" stop-color="#d8dcdb"/><stop offset="1" stop-color="#a3a8ad"/>
+    </linearGradient>
+    <pattern id="header" width="6" height="9.6" patternUnits="userSpaceOnUse">
+      <circle cx="3" cy="4.8" r="2.85" fill="#d3b26e"/>
+      <circle cx="3" cy="4.8" r="1.7" fill="#101318"/>
+    </pattern>
+    <pattern id="pads" width="5" height="5" patternUnits="userSpaceOnUse">
+      <rect width="5" height="2.5" fill="#beb9aa"/>
+    </pattern>
+    <g id="switch">
+      <rect width="16" height="13" rx="2" fill="url(#steel)"/>
+      <circle cx="8" cy="6.5" r="5" fill="#131316"/>
+      <circle cx="8" cy="6.5" r="3.5" fill="#37383b"/>
+    </g>
+  </defs>
+  <rect x="2" y="4" width="84" height="158" rx="6" fill="#14161a"/>
+  <rect x="2" y="3" width="84" height="156" rx="6" fill="#263036" stroke="#444e52"/>
+  <rect x="6" y="9.6" width="6" height="144" fill="url(#header)"/>
+  <rect transform="translate(70 0)" x="6" y="9.6" width="6" height="144" fill="url(#header)"/>
+  <rect x="17" y="18" width="54" height="59" fill="url(#pads)"/>
+  <rect x="20" y="1" width="48" height="79" rx="2" fill="#151a20"/>
+  <path d="M25 20V5h7v11h7V5h7v11h7V5h10v14" fill="none" stroke="#ab9354" stroke-width="2"/>
+  <rect x="22" y="20" width="44" height="53" rx="3" fill="url(#steel)"/>
+  <path d="M27 32h18m-18 4h30m-30 4h23m-23 17h33m-33 4h21m-21 4h26" stroke="#747e82" stroke-width="1.5"/>
+  <g fill="#14171d" stroke="#777e82">
+    <rect x="19" y="89" width="14" height="18" rx="1"/>
+    <rect x="52" y="89" width="14" height="18" rx="1"/>
+    <rect x="35" y="113" width="18" height="17" rx="1"/>
+  </g>
+  <path d="M39 88h7m-7 6h7m-7 6h7m-27 15h9m-9 6h9m32 0h8" stroke="#c7be9f" stroke-width="3"/>
+  <rect x="60" y="113" width="8" height="4" rx="1" fill="#ef815f"/>
+  <use href="#switch" x="16" y="138"/><use href="#switch" x="56" y="138"/>
+  <rect x="34" y="141" width="20" height="24" rx="2" fill="url(#steel)"/>
+  <rect x="36" y="160" width="16" height="4" rx="2" fill="#353a3e"/>
+</svg>

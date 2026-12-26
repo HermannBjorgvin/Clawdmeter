@@ -2,6 +2,8 @@
 #include "board.h"
 #include <Arduino.h>
 
+namespace CLAWD_BOARD {
+
 // Only the BOOT button is wired as a user input — GPIO 18 carries the
 // panel TE signal so the second-button slot stays empty. Screen cycling
 // piggybacks on a long press of the same GPIO, synthesized as a PWR
@@ -20,3 +22,5 @@ bool input_hal_is_held(InputButton btn) {
     }
     return false;
 }
+
+}  // namespace CLAWD_BOARD

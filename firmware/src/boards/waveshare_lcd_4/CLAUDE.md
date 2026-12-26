@@ -2,7 +2,7 @@
 
 Hardware notes for this board. Shared firmware rules are in `firmware/CLAUDE.md`.
 
-Waveshare ESP32-S3-Touch-LCD-4 (ST7701 RGB parallel, 480×480 square, GT911 touch). Build env: `waveshare_lcd_4`. **RGB-panel port**: Arduino_ESP32RGBPanel + bounce buffers (tearing fix). IO expander must init before `gfx->begin()` or the panel stays dark; the chip differs by board revision (below). Optional LiPo with battery % on the CH32V003 revision, off by default (`BOARD_HAS_BATTERY 0`, below). No AXP2101 / IMU; KEY/PWR is hardware RST. Single BOOT button (GPIO 0 → Space/PTT).
+Waveshare ESP32-S3-Touch-LCD-4 (ST7701 RGB parallel, 480×480 square, GT911 touch). Preset `waveshare_lcd_4`. **RGB-panel port**: Arduino_ESP32RGBPanel + bounce buffers (tearing fix). IO expander must init before `gfx->begin()` or the panel stays dark; the chip differs by board revision (below). Optional LiPo with battery % on the CH32V003 revision, off by default (`BOARD_HAS_BATTERY 0`, below). No AXP2101 / IMU; KEY/PWR is hardware RST. Single BOOT button (GPIO 0 → Space/PTT).
 
 ## Hardware (critical pins)
 

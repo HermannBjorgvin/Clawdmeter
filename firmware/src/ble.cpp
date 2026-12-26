@@ -1,5 +1,6 @@
 #include "ble.h"
 #include <Arduino.h>
+#include "hal/console.h"
 #include <NimBLEDevice.h>
 #include <NimBLEHIDDevice.h>
 #ifdef USING_NIMBLE_ARDUINO_HEADERS
@@ -11,6 +12,7 @@
 
 #include "build_info.h"
 #include "hal/board_info_hal.h"
+#include "hal/board_caps.h"
 #include "ota.h"
 #include "ota_proto.h"
 
@@ -86,8 +88,38 @@ static const uint8_t HID_REPORT_MAP[] = {
 // Bump when the GATT table changes (services, characteristics, the report
 // map). On the first boot with a new value the device sends Service Changed,
 // which NimBLE delivers to bonded hosts when they next connect, so they
-// rediscover instead of using a cached table.
+// rediscover instead of using a cached table. Windows may ignore it: keep
+// handles in place where possible (__wrap_ble_gatts_add_svcs).
 #define GATT_REVISION 4
+
+#if CONFIG_IDF_TARGET_ESP32S3
+// The preferred connection parameters are compiled in for the whole family,
+// but some presets' 2.9.x firmware had none. Adding them moves every later
+// handle by two, and a bonded Windows PC keeps using the old handles, so an
+// update could never be confirmed. Register those presets' GAP service
+// without them. The linker routes NimBLE's calls here (platformio.ini).
+extern "C" int __real_ble_gatts_add_svcs(const struct ble_gatt_svc_def* svcs);
+extern "C" int __wrap_ble_gatts_add_svcs(const struct ble_gatt_svc_def* svcs) {
+    static const ble_uuid16_t gap_uuid  = BLE_UUID16_INIT(0x1800);
+    static const ble_uuid16_t ppcp_uuid = BLE_UUID16_INIT(0x2A04);
+    if (!board_caps().legacy_gap_no_ppcp || !svcs->uuid || ble_uuid_cmp(svcs->uuid, &gap_uuid.u) != 0)
+        return __real_ble_gatts_add_svcs(svcs);
+    // NimBLE keeps these pointers for as long as the server runs.
+    static ble_gatt_chr_def chrs[8];
+    static ble_gatt_svc_def gap[2];
+    size_t n = 0;
+    for (const ble_gatt_chr_def* c = svcs->characteristics; c->uuid; c++) {
+        if (ble_uuid_cmp(c->uuid, &ppcp_uuid.u) == 0) continue;
+        if (n + 1 == sizeof(chrs) / sizeof(chrs[0])) return BLE_HS_ENOMEM;
+        chrs[n++] = *c;
+    }
+    chrs[n] = {};
+    gap[0] = svcs[0];
+    gap[0].characteristics = chrs;
+    gap[1] = {};
+    return __real_ble_gatts_add_svcs(gap);
+}
+#endif
 
 static NimBLEServer* server = nullptr;
 static NimBLEHIDDevice* hid_dev = nullptr;
@@ -110,6 +142,8 @@ static const uint16_t DESIRED_TIMEOUT   = 600;   // ×10ms = 6s, matches PPCP
 static volatile uint16_t param_fix_handle = CONN_HANDLE_NONE;  // pending retry
 static volatile uint32_t param_fix_at_ms  = 0;                 // when to send it
 static volatile uint16_t param_fix_spent  = CONN_HANDLE_NONE;  // one per connection
+static volatile uint16_t latency_fix_spent = CONN_HANDLE_NONE; // the same for e-paper's latency
+static volatile bool     param_fix_timeout = false;            // armed for a short timeout
 static volatile uint16_t param_fix_latency = 0;                // the central's latency
 // RX writes land in rx_buf on the NimBLE host task (core 0); the loop parses
 // on core 1. Both sides copy under rx_lock, and the loop parses its own copy
@@ -157,7 +191,7 @@ static void load_owner() {
         strncpy(owner_addr, o.c_str(), sizeof(owner_addr) - 1);
         owner_addr[sizeof(owner_addr) - 1] = '\0';
         owner_set = true;
-        Serial.printf("BLE: owner loaded = %s\n", owner_addr);
+        device_console().printf("BLE: owner loaded = %s\n", owner_addr);
     }
 }
 
@@ -172,7 +206,7 @@ static void prune_foreign_bonds() {
         for (int i = 0; i < n; i++) {
             NimBLEAddress a = NimBLEDevice::getBondedAddress(i);
             if (strcmp(a.toString().c_str(), owner_addr) != 0) {
-                Serial.printf("BLE: pruning non-owner bond %s\n", a.toString().c_str());
+                device_console().printf("BLE: pruning non-owner bond %s\n", a.toString().c_str());
                 NimBLEDevice::deleteBond(a);
                 removed = true;
                 break;
@@ -186,7 +220,7 @@ static void claim_owner(const std::string& id) {
     owner_addr[sizeof(owner_addr) - 1] = '\0';
     owner_set = true;
     save_owner();
-    Serial.printf("BLE: owner claimed = %s\n", owner_addr);
+    device_console().printf("BLE: owner claimed = %s\n", owner_addr);
     prune_foreign_bonds();
 }
 
@@ -208,14 +242,12 @@ static void start_advertising() {
     scanResp.setCompleteServices(NimBLEUUID(SERVICE_UUID));
     adv->setScanResponseData(scanResp);
     adv->enableScanResponse(true);
-#ifdef BLE_CONNECTED_ADV_INTERVAL
-    // Re-advertising only fills the second connection slot; an env that sets
-    // this (×0.625 ms) slows it down so a whole connection costs less battery.
-    if (server && server->getConnectedCount() > 0) {
-        adv->setMinInterval(BLE_CONNECTED_ADV_INTERVAL);
-        adv->setMaxInterval(BLE_CONNECTED_ADV_INTERVAL);
+    // Re-advertising only fills the second connection slot. E-paper can
+    // spend less power by advertising at 1022.5 ms (units of 0.625 ms).
+    if (board_caps().ble_power_save && server && server->getConnectedCount() > 0) {
+        adv->setMinInterval(1636);
+        adv->setMaxInterval(1636);
     }
-#endif
     bool ok = adv->start();
     // Only reflect ADVERTISING in the UI state when no client is connected.
     // With MAX_CONNECTIONS=2, onConnect re-advertises to fill the second slot;
@@ -224,7 +256,7 @@ static void start_advertising() {
     if (!server || server->getConnectedCount() == 0) {
         state = BLE_STATE_ADVERTISING;
     }
-    Serial.printf("BLE: advertising start=%s (connected=%u)\n",
+    device_console().printf("BLE: advertising start=%s (connected=%u)\n",
         ok ? "OK" : "FAILED",
         server ? (unsigned)server->getConnectedCount() : 0);
 }
@@ -288,16 +320,31 @@ static uint8_t consumer_retry[2];
 static bool kbd_retry_due = false, consumer_retry_due = false;
 
 class ServerCallbacks : public NimBLEServerCallbacks {
+    // The GAP preference is compiled once per family. Ask for e-paper's
+    // extra idle latency on the actual link. It has its own one-shot, so
+    // asking for it never uses up the reply to a later timeout clamp.
+    static void arm_param_update(NimBLEConnInfo& info) {
+        const uint16_t h = info.getConnHandle();
+        const bool timeout = h != param_fix_spent && info.getConnTimeout() < DESIRED_TIMEOUT;
+        const bool latency = h != latency_fix_spent && board_caps().ble_power_save &&
+                             info.getConnLatency() < 4;
+        if (!timeout && !latency) return;
+        param_fix_latency = info.getConnLatency();
+        param_fix_timeout = timeout;
+        param_fix_at_ms   = millis() + 2000;
+        param_fix_handle  = h;   // last: ble_tick() on the other core acts on it
+    }
+
     void onConnect(NimBLEServer* s, NimBLEConnInfo& info) override {
         state = BLE_STATE_CONNECTED;
-        Serial.printf("BLE: connected from %s (active=%u)\n",
+        device_console().printf("BLE: connected from %s (active=%u)\n",
             info.getAddress().toString().c_str(),
             (unsigned)s->getConnectedCount());
         // Log negotiated link timing — the difference between guessing and
         // knowing when debugging disconnects (e.g. reason=520 supervision
         // timeouts are only explainable next to the negotiated timeout).
         // Units: interval ×1.25ms, timeout ×10ms, latency = skippable events.
-        Serial.printf("BLE: connparams itvl=%u(%.2fms) lat=%u timeout=%u(%ums)\n",
+        device_console().printf("BLE: connparams itvl=%u(%.2fms) lat=%u timeout=%u(%ums)\n",
             info.getConnInterval(), info.getConnInterval() * 1.25f,
             info.getConnLatency(), info.getConnTimeout(), info.getConnTimeout() * 10);
         // Keep advertising while a connection slot is still free so a second
@@ -314,7 +361,7 @@ class ServerCallbacks : public NimBLEServerCallbacks {
         if (!info.isEncrypted()) {
             int rc = 0;
             bool ok = NimBLEDevice::startSecurity(info.getConnHandle(), &rc);
-            Serial.printf("BLE: startSecurity %s (rc=%d)\n", ok ? "OK" : "FAILED", rc);
+            device_console().printf("BLE: startSecurity %s (rc=%d)\n", ok ? "OK" : "FAILED", rc);
         }
     }
 
@@ -326,11 +373,12 @@ class ServerCallbacks : public NimBLEServerCallbacks {
         // reuses conn handles, so stale state would leak onto the next link.
         if (param_fix_handle == info.getConnHandle()) param_fix_handle = CONN_HANDLE_NONE;
         if (param_fix_spent  == info.getConnHandle()) param_fix_spent  = CONN_HANDLE_NONE;
+        if (latency_fix_spent == info.getConnHandle()) latency_fix_spent = CONN_HANDLE_NONE;
         kbd_subscribers.drop(info.getConnHandle());
         consumer_subscribers.drop(info.getConnHandle());
         ota_on_disconnect(info.getConnHandle());
         tx_subscribers.drop(info.getConnHandle());
-        Serial.printf("BLE: disconnected (reason=%d, remaining=%u)\n",
+        device_console().printf("BLE: disconnected (reason=%d, remaining=%u)\n",
             reason, (unsigned)s->getConnectedCount());
     }
 
@@ -346,15 +394,10 @@ class ServerCallbacks : public NimBLEServerCallbacks {
     // transaction (Windows has a documented late-instant bug there), and
     // one-shot so a central that re-clamps doesn't trigger an update war.
     void onConnParamsUpdate(NimBLEConnInfo& info) override {
-        Serial.printf("BLE: connparams update itvl=%u(%.2fms) lat=%u timeout=%u(%ums)\n",
+        device_console().printf("BLE: connparams update itvl=%u(%.2fms) lat=%u timeout=%u(%ums)\n",
             info.getConnInterval(), info.getConnInterval() * 1.25f,
             info.getConnLatency(), info.getConnTimeout(), info.getConnTimeout() * 10);
-        if (info.getConnTimeout() < DESIRED_TIMEOUT &&
-            info.getConnHandle() != param_fix_spent) {
-            param_fix_handle  = info.getConnHandle();
-            param_fix_latency = info.getConnLatency();
-            param_fix_at_ms   = millis() + 2000;
-        }
+        arm_param_update(info);
     }
 
     // Lock the board to a single owner machine. The first machine to bond
@@ -362,29 +405,21 @@ class ServerCallbacks : public NimBLEServerCallbacks {
     // so the board never shows (or rotates to) a second machine's account.
     void onAuthenticationComplete(NimBLEConnInfo& info) override {
         std::string id = info.getIdAddress().toString();
-        Serial.printf("BLE: auth complete peer=%s bonded=%d enc=%d\n",
+        device_console().printf("BLE: auth complete peer=%s bonded=%d enc=%d\n",
             id.c_str(), info.isBonded() ? 1 : 0, info.isEncrypted() ? 1 : 0);
         // Bonded reconnects START at the central's clamped parameters (no
         // later update event fires), so the supervision-timeout pushback must
         // also arm here, not just in onConnParamsUpdate.
-        if (info.getConnTimeout() < DESIRED_TIMEOUT &&
-            info.getConnHandle() != param_fix_spent) {
-            param_fix_handle  = info.getConnHandle();
-            param_fix_latency = info.getConnLatency();
-            param_fix_at_ms   = millis() + 2000;
-        }
+        arm_param_update(info);
         if (id == ZERO_ADDR) return;
         if (!owner_set) {
             claim_owner(id);
         } else if (strcmp(id.c_str(), owner_addr) != 0) {
-            Serial.printf("BLE: rejecting non-owner %s (owner=%s)\n", id.c_str(), owner_addr);
+            device_console().printf("BLE: rejecting non-owner %s (owner=%s)\n", id.c_str(), owner_addr);
             NimBLEDevice::deleteBond(info.getIdAddress());
             server->disconnect(info);
             return;
         }
-        // The owner is back over this firmware: a freshly updated image can
-        // be kept (ota.h).
-        if (info.isEncrypted()) ota_on_owner_link();
     }
 
 };
@@ -397,14 +432,14 @@ class RxCallbacks : public NimBLECharacteristicCallbacks {
         // claims ownership when none is set yet (e.g. a fresh pairing).
         std::string id = info.getIdAddress().toString();
         if (!info.isEncrypted()) {
-            Serial.println("BLE: dropping RX write from unencrypted link");
+            device_console().println("BLE: dropping RX write from unencrypted link");
             return;
         }
         if (!owner_set && id != ZERO_ADDR) {
             claim_owner(id);
         }
         if (owner_set && strcmp(id.c_str(), owner_addr) != 0) {
-            Serial.printf("BLE: dropping RX write from non-owner %s\n", id.c_str());
+            device_console().printf("BLE: dropping RX write from non-owner %s\n", id.c_str());
             return;
         }
         std::string val = chr->getValue();
@@ -424,7 +459,7 @@ class OtaCallbacks : public NimBLECharacteristicCallbacks {
     void onWrite(NimBLECharacteristic* chr, NimBLEConnInfo& info) override {
         std::string id = info.getIdAddress().toString();
         if (!info.isEncrypted() || !owner_set || strcmp(id.c_str(), owner_addr) != 0) {
-            Serial.printf("BLE: dropping OTA write from %s (enc=%d)\n", id.c_str(), info.isEncrypted() ? 1 : 0);
+            device_console().printf("BLE: dropping OTA write from %s (enc=%d)\n", id.c_str(), info.isEncrypted() ? 1 : 0);
             return;
         }
         NimBLEAttValue v = chr->getValue();
@@ -437,7 +472,7 @@ class OtaCallbacks : public NimBLECharacteristicCallbacks {
 // notification isn't dropped before the app's CCCD write completes.
 class ReqCallbacks : public NimBLECharacteristicCallbacks {
     void onSubscribe(NimBLECharacteristic* chr, NimBLEConnInfo& info, uint16_t subValue) override {
-        Serial.printf("BLE: req_char onSubscribe subValue=%u has_data=%d\n", subValue, has_received_data ? 1 : 0);
+        device_console().printf("BLE: req_char onSubscribe subValue=%u has_data=%d\n", subValue, has_received_data ? 1 : 0);
         if (subValue != 0 && !has_received_data) {
             ble_request_refresh();
         }
@@ -445,7 +480,7 @@ class ReqCallbacks : public NimBLECharacteristicCallbacks {
 };
 
 // Collects the stored subscriptions (CCCDs) to drop: every one but Service
-// Changed's and the keyboard report's, whose handles every revision kept.
+// Changed's and the keyboard report's, whose handles every release kept.
 struct StaleCccds {
     uint16_t keep[2];
     int count;
@@ -477,7 +512,7 @@ static void gatt_revision_check() {
     stale.keep[1] = input_kbd->getHandle();
     const NimBLEUUID gatt_svc((uint16_t)0x1801), service_changed((uint16_t)0x2A05);
     if (ble_gatts_find_chr(gatt_svc.getBase(), service_changed.getBase(), nullptr, &stale.keep[0]) != 0) {
-        Serial.println("BLE: no Service Changed characteristic; GATT revision check skipped");
+        device_console().println("BLE: no Service Changed characteristic; GATT revision check skipped");
         return;
     }
     ble_store_iterate(BLE_STORE_OBJ_TYPE_CCCD, collect_stale_cccd, &stale);
@@ -486,12 +521,18 @@ static void gatt_revision_check() {
     prefs.begin("clawd", false);
     prefs.putInt("gatt_rev", GATT_REVISION);
     prefs.end();
-    Serial.printf("BLE: GATT revision %d -> %d, dropped %d stale subscriptions, Service Changed sent to bonded hosts\n",
+    device_console().printf("BLE: GATT revision %d -> %d, dropped %d stale subscriptions, Service Changed sent to bonded hosts\n",
                   seen, GATT_REVISION, stale.count);
 }
 
 void ble_init(void) {
     NimBLEDevice::init(DEVICE_NAME);
+#if CONFIG_IDF_TARGET_ESP32C6
+    // Set both policies explicitly. The C6 framework is shared and its
+    // cached SDK configuration can carry either build's default TX level.
+    if (!NimBLEDevice::setPower(board_caps().ble_power_save ? 0 : 9))
+        device_console().println("BLE: could not set TX level");
+#endif
     NimBLEDevice::setSecurityAuth(true, false, true);  // bonding, no MITM, SC
 
     // Restore the locked owner (if any) and drop any stale non-owner bonds so
@@ -576,7 +617,7 @@ void ble_init(void) {
     gatt_revision_check();
     start_advertising();
 
-    Serial.printf("BLE: init complete, MAC=%s\n", mac_str);
+    device_console().printf("BLE: init complete, MAC=%s\n", mac_str);
 }
 
 void ble_tick(void) {
@@ -600,7 +641,7 @@ void ble_tick(void) {
             adv_off_since = millis() | 1;
         } else if (millis() - adv_off_since >= 3000) {
             adv_off_since = 0;
-            Serial.println("BLE: advertising had stopped; restarting");
+            device_console().println("BLE: advertising had stopped; restarting");
             start_advertising();
         }
     } else {
@@ -618,14 +659,14 @@ void ble_tick(void) {
         (int32_t)(millis() - param_fix_at_ms) >= 0) {
         uint16_t h = param_fix_handle;
         param_fix_handle = CONN_HANDLE_NONE;
-        param_fix_spent  = h;
+        if (param_fix_timeout) param_fix_spent = h;
+        latency_fix_spent = h;
         if (server && server->getConnectedCount() > 0) {
-            // An env that allows latency keeps a higher one the central chose
-            // (macOS offers 22), capped so (1 + lat) × 30 ms × 2 stays under
-            // the 6 s timeout. Envs with PPCP latency 0 still ask for 0.
-            uint16_t lat = MYNEWT_VAL_BLE_SVC_GAP_PPCP_SLAVE_LATENCY;
+            // Keep a higher latency the central chose (macOS offers 22)
+            // on e-paper, capped to stay under the 6 s timeout.
+            uint16_t lat = board_caps().ble_power_save ? 4 : 0;
             if (lat && param_fix_latency > lat) lat = param_fix_latency < 90 ? param_fix_latency : 90;
-            Serial.println("BLE: requesting 6s supervision timeout");
+            device_console().println("BLE: requesting 6s supervision timeout");
             server->updateConnParams(h, 12, 24, lat, DESIRED_TIMEOUT);
         }
     }
@@ -659,12 +700,12 @@ void ble_clear_bonds(void) {
             key.peer_addr = *a.getBase();
             int r1 = ble_store_delete_peer_sec(&key);
             int r2 = ble_store_delete_our_sec(&key);
-            Serial.printf("BLE: unpair failed; direct delete peer_sec rc=%d our_sec rc=%d\n", r1, r2);
+            device_console().printf("BLE: unpair failed; direct delete peer_sec rc=%d our_sec rc=%d\n", r1, r2);
         }
-        Serial.printf("BLE: delete bond %s -> %s\n", a.toString().c_str(), ok ? "ok" : "forced");
+        device_console().printf("BLE: delete bond %s -> %s\n", a.toString().c_str(), ok ? "ok" : "forced");
     }
     clear_owner();  // release ownership so the board can be handed to another machine
-    Serial.printf("BLE: bonds cleared (remaining=%d)\n", NimBLEDevice::getNumBonds());
+    device_console().printf("BLE: bonds cleared (remaining=%d)\n", NimBLEDevice::getNumBonds());
     if (state == BLE_STATE_CONNECTED) {
         server->disconnect(server->getPeerInfo(0).getConnHandle());
     }
@@ -673,13 +714,13 @@ void ble_clear_bonds(void) {
 
 void ble_print_status(void) {
     static const char* names[] = {"INIT", "ADVERTISING", "CONNECTED", "DISCONNECTED"};
-    Serial.printf("BLE status: state=%s adv=%d bonds=%d owner=%s\n",
+    device_console().printf("BLE status: state=%s adv=%d bonds=%d owner=%s\n",
         names[state], NimBLEDevice::getAdvertising()->isAdvertising() ? 1 : 0,
         NimBLEDevice::getNumBonds(), owner_set ? owner_addr : "none");
     if (!server) return;
     for (uint8_t i = 0; i < server->getConnectedCount(); i++) {
         NimBLEConnInfo ci = server->getPeerInfo(i);
-        Serial.printf("BLE status: peer=%s id=%s enc=%d bonded=%d\n",
+        device_console().printf("BLE status: peer=%s id=%s enc=%d bonded=%d\n",
             ci.getAddress().toString().c_str(), ci.getIdAddress().toString().c_str(),
             ci.isEncrypted() ? 1 : 0, ci.isBonded() ? 1 : 0);
     }
@@ -742,7 +783,7 @@ void ble_send_dismiss(void) {
     if (state == BLE_STATE_CONNECTED && tx_char) {
         tx_char->setValue("{\"dismiss\":true}");
         tx_send_event();
-        Serial.println("BLE: alert dismissed on the device");
+        device_console().println("BLE: alert dismissed on the device");
     }
 }
 
@@ -756,7 +797,7 @@ void ble_send_next_account(void) {
     if (state == BLE_STATE_CONNECTED && tx_char) {
         tx_char->setValue("{\"next\":true}");
         tx_send_event();
-        Serial.println("BLE: next account asked for");
+        device_console().println("BLE: next account asked for");
     }
 }
 
@@ -771,7 +812,7 @@ void ble_request_refresh(void) {
         uint8_t v = 0x01;
         req_char->setValue(&v, 1);
         req_char->notify();
-        Serial.println("BLE: refresh requested");
+        device_console().println("BLE: refresh requested");
     }
 }
 

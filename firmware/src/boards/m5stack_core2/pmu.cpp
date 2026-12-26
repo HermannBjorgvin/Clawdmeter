@@ -3,6 +3,8 @@
 #include <Arduino.h>
 #include <Wire.h>
 
+namespace CLAWD_BOARD {
+
 static PmuKind kind = PMU_NONE;
 
 static bool rd(uint8_t reg, uint8_t* out) {
@@ -160,3 +162,5 @@ bool pmu_is_vbus_in(void) {
     if (kind == PMU_AXP192)  return rd(0x00, &v) && (v & 0xA0);   // ACIN or VBUS
     return false;
 }
+
+}  // namespace CLAWD_BOARD

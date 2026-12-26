@@ -2,6 +2,8 @@
 #include "board.h"
 #include "io_expander.h"
 
+namespace CLAWD_BOARD {
+
 static BoardCaps caps = {
     .name = BOARD_NAME,
     .width = LCD_WIDTH,
@@ -13,6 +15,7 @@ static BoardCaps caps = {
     .has_pwr_button = false,  // KEY/PWR is a hardware reset
     .has_touch = true,
     .rgb_panel = true,       // USB updates only for now (board_caps.h)
+    .legacy_gap_no_ppcp = true,
 };
 
 // Battery telemetry exists only on the CH32V003 revision (its ADC); the older
@@ -22,3 +25,5 @@ const BoardCaps& board_caps(void) {
     caps.has_battery = BOARD_HAS_BATTERY && io_expander_has_battery();
     return caps;
 }
+
+}  // namespace CLAWD_BOARD

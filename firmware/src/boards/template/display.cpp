@@ -3,6 +3,8 @@
 #include <Arduino.h>
 #include <Arduino_GFX_Library.h>
 
+namespace CLAWD_BOARD {
+
 // TODO: pick the right driver class from Arduino_GFX_Library (e.g.
 // Arduino_CO5300, Arduino_SH8601, Arduino_NV3041A). Most QSPI AMOLED
 // panels are supported in the upstream library — check the panel's
@@ -52,3 +54,5 @@ void display_hal_round_area(int32_t* x1, int32_t* y1, int32_t* x2, int32_t* y2) 
     *x2 = *x2 | 1;
     *y2 = *y2 | 1;
 }
+
+}  // namespace CLAWD_BOARD

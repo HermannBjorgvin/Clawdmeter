@@ -8,6 +8,7 @@
 #include <initializer_list>
 #include "../../src/layout.cpp"
 #include "reset_time.h"
+#include "boards/diy_esp32/profile.h"
 
 struct Panel { const char* name; int16_t w, h; bool round; };
 
@@ -223,6 +224,10 @@ static void check_panel(const Panel& p) {
 
 static void test_every_panel_fits(void) {
     for (const Panel& p : PANELS) check_panel(p);
+    for (const auto& p : diy::panels) {
+        check_panel({"Custom", p.width, p.height, p.round});
+        if (p.turns & 0b1010) check_panel({"Custom landscape", p.height, p.width, p.round});
+    }
 }
 
 // The boards on main keep the layout they were tuned with.

@@ -6,6 +6,8 @@
 #include <esp_heap_caps.h>
 #include <string.h>
 
+namespace CLAWD_BOARD {
+
 // 200x200 / 8 = 5000-byte 1bpp framebuffer (MSB-first, row-major).
 #define FB_BYTES  ((LCD_WIDTH * LCD_HEIGHT) / 8)
 
@@ -163,3 +165,5 @@ void display_hal_round_area(int32_t* x1, int32_t* y1, int32_t* x2, int32_t* y2) 
     if (*x1 < 0) *x1 = 0;
     if (*x2 >= LCD_WIDTH) *x2 = LCD_WIDTH - 1;
 }
+
+}  // namespace CLAWD_BOARD

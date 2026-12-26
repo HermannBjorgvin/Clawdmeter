@@ -5,6 +5,8 @@
 #include <driver/gpio.h>
 #include <esp_sleep.h>
 
+namespace CLAWD_BOARD {
+
 // No PMU on this kit — the ETA6098 charger is standalone and exposes nothing
 // over I2C. Battery percentage comes from the VBAT divider on BAT_ADC_PIN;
 // charging / VBUS state is unknowable, so both report false.
@@ -128,3 +130,5 @@ bool power_hal_pwr_released(void) {
     if (pwr_released_flag) { pwr_released_flag = false; return true; }
     return false;
 }
+
+}  // namespace CLAWD_BOARD

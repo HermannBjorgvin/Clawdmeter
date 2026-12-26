@@ -55,6 +55,10 @@ struct BoardCaps {
                              // which an interrupt refills; that interrupt
                              // can't run while flash is written. Such boards
                              // take firmware over USB only for now (ota.cpp).
+    bool    legacy_gap_no_ppcp; // 2.9.x left the preferred connection parameters
+                             // out of the GAP service. Still left out, so a
+                             // paired host's cached handles stay valid (ble.cpp).
+    bool    ble_power_save;  // request idle radio latency and lower TX power
     uint16_t loop_ms;        // the main loop's delay in ms; 0 = the 5 ms default
 };
 

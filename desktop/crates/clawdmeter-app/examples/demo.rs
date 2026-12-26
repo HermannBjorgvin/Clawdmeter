@@ -6,13 +6,18 @@
 //! ```text
 //! HOME=/tmp/cm XDG_CACHE_HOME=/tmp/cm/.cache \
 //!   cargo run -p clawdmeter-app --example demo -- [--page PAGE] [--status connected|searching|off]
-//!   [--board none|fresh|current|old] [--env ENV] [--setup welcome|board|flash|pair|hooks|done] [--hooks-preview]
-//!   [--flash-to identify|firmware|flash|done] [--shop] [--accounts retrying] [--refresh wait|checking]
+//!   [--board none|fresh|current|old|custom] [--env ENV] [--setup welcome|board|flash|pair|hooks|done] [--hooks-preview]
+//!   [--flash-to identify|controller|ports|wiring|firmware|flash|done] [--shop] [--accounts retrying] [--refresh wait|checking]
 //!   [--app-update download|downloading|ready|failed|none|linux|linux-menu]
 //!   [--advanced] [--session idle|week] [--buttons custom] [--edit primary|secondary|pwr] [--record]
 //!   [--firmware-skipped] [--codex week|5h|listed] [--resets N] [--fable PCT] [--week PCT]
 //!   [--account-menu] [--bluetooth on|same|newer|usb-only|old] [--width PX] [--height PX]
 //! ```
+//!
+//! `--board custom` attaches a fresh USB serial adapter. Add `--flash-to
+//! ports` for the chooser or `--flash-to wiring` to open the editor.
+//! Add --env diy_esp32s3 or diy_esp32c6 and --panel 0..18 to choose a custom pairing.
+//! `--board old --env diy_esp32` reports a configured custom board.
 //!
 //! `--bluetooth` gives the connected board an INFO characteristic: `on`, a
 //! board that takes firmware updates over Bluetooth (with `--board none` the
@@ -63,16 +68,18 @@ use clawdmeter_app::ui::settings::SettingsView;
 use clawdmeter_app::ui::setup::Step as SetupStep;
 use clawdmeter_app::Page;
 use clawdmeter_core::{unix_now, Paths};
+use clawdmeter_flash::delivery::Firmware;
 use clawdmeter_flash::device::{ChipInfo, DeviceError, FirmwareInfo, FlashProgress};
-use clawdmeter_flash::release::sha256_hex;
+use clawdmeter_flash::diy::{self, Profile};
+mod support;
 use clawdmeter_flash::BoardImage;
 use gpui::AppContext as _;
 
-const VERSION: &str = "2.6.0";
+const VERSION: &str = "3.0.0";
 /// The firmware the fake board runs, one release behind.
-const OLD_VERSION: &str = "2.5.0";
+const OLD_VERSION: &str = "2.9.1";
 /// A prerelease past the release, for `--bluetooth newer`.
-const NEWER_VERSION: &str = "2.7.0-rc.1";
+const NEWER_VERSION: &str = "3.1.0-rc.1";
 const ENV: &str = "waveshare_amoled_216";
 
 /// A board on a fake port that takes its time.
@@ -84,10 +91,17 @@ struct FakeBoard {
 
 impl FlashHardware for FakeBoard {
     fn ports(&self) -> Vec<String> {
-        if self.kind == "none" {
+        if matches!(self.kind.as_str(), "none" | "custom") {
             vec![]
         } else {
             vec!["/dev/ttyACM0".into()]
+        }
+    }
+    fn custom_ports(&self) -> Vec<String> {
+        if self.kind == "custom" {
+            vec!["/dev/ttyUSB0".into()]
+        } else {
+            self.ports()
         }
     }
     fn probe_info(&self, _port: &str) -> Option<FirmwareInfo> {
@@ -97,23 +111,37 @@ impl FlashHardware for FakeBoard {
             "old" => OLD_VERSION,
             _ => return None,
         };
-        Some(FirmwareInfo { env: self.env.clone(), ver: ver.into(), rev: String::new(), link: String::new() })
+        Some(FirmwareInfo {
+            env: self.env.clone(),
+            ver: ver.into(),
+            rev: if let Some(c) = diy::Controller::from_env(&self.env) {
+                Profile { rotation: 2, ..Profile::new(c) }.encode()
+            } else {
+                String::new()
+            },
+            link: String::new(),
+        })
     }
     fn probe_chip(&self, _port: &str) -> Result<ChipInfo, DeviceError> {
         std::thread::sleep(Duration::from_millis(600));
+        if let Some(c) = diy::Controller::from_env(&self.env) {
+            return Ok(ChipInfo { chip: c.chip().into(), flash_mb: Some(4), mac: Some("aa".into()), features: vec![] });
+        }
         Ok(ChipInfo { chip: "esp32s3".into(), flash_mb: Some(16), mac: None, features: vec!["PSRAM".into()] })
     }
     fn flash(
         &self,
         _port: &str,
-        image: &[u8],
+        image: &Firmware,
         _board: &BoardImage,
+        _profile: Option<Profile>,
+        _expected_mac: Option<&str>,
         progress: &mut dyn FnMut(FlashProgress),
     ) -> Result<(), DeviceError> {
-        progress(FlashProgress::Start { total: image.len() });
+        progress(FlashProgress::Start { total: image.app().len() });
         for i in 1..=200 {
             std::thread::sleep(Duration::from_millis(100));
-            progress(FlashProgress::Write { done: image.len() * i / 200 });
+            progress(FlashProgress::Write { done: image.app().len() * i / 200 });
         }
         progress(FlashProgress::Verify);
         progress(FlashProgress::Done);
@@ -125,39 +153,10 @@ fn arg(args: &[String], name: &str) -> Option<String> {
     args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned()
 }
 
-/// A local release with every board, so the picker and flasher have
-/// something to show. Only the 2.16's image exists.
+/// A local release with every board.
 fn release(paths: &Paths) -> std::path::PathBuf {
-    let dir = paths.cache_dir.join("demo-release");
-    std::fs::create_dir_all(&dir).unwrap();
-    // Laid out like a merged image (partition table, app at 0x10000), so a
-    // Bluetooth update can cut its app image out.
-    let mut image = vec![0xA5u8; 3 * 1024 * 1024 + 300 * 1024];
-    let mut app0 = vec![0xAA, 0x50, 0x00, 0x10];
-    app0.extend(0x10000u32.to_le_bytes());
-    app0.extend(0x330000u32.to_le_bytes());
-    app0.resize(32, 0);
-    image[0x8000..0x8020].copy_from_slice(&app0);
-    image[0x8020..0x8040].fill(0xFF);
-    image[0x10000] = 0xE9;
-    let file = format!("{ENV}-v{VERSION}.bin");
-    std::fs::write(dir.join(&file), &image).unwrap();
-    let sha = sha256_hex(&image);
-    let boards: Vec<String> = clawdmeter_app::boards::BOARDS
-        .iter()
-        .map(|b| {
-            let chip = if b.chip.contains("C6") { "esp32c6" } else { "esp32s3" };
-            let flash = if matches!(b.env, "waveshare_amoled_206" | "waveshare_amoled_175c") { "32MB" } else { "16MB" };
-            let (f, s) = if b.env == ENV { (file.clone(), sha.clone()) } else { (format!("{}.bin", b.env), "00".into()) };
-            format!(
-                r#"{{"env":"{}","chip":"{chip}","flash_size":"{flash}","display_name":"{}","file":"{f}","sha256":"{s}"}}"#,
-                b.env, b.product
-            )
-        })
-        .collect();
-    let manifest = format!(r#"{{"version":"{VERSION}","boards":[{}]}}"#, boards.join(","));
-    std::fs::write(dir.join("manifest.json"), manifest).unwrap();
-    dir.join("manifest.json")
+    let envs = clawdmeter_flash::delivery::PRESETS.iter().map(|p| p.env).collect::<Vec<_>>();
+    support::catalog(&paths.cache_dir.join("demo-release"), &envs)
 }
 
 /// The made-up usage the status shows (`--session`, `--codex`, `--resets`,
@@ -282,6 +281,7 @@ fn fake_status(paths: &Paths, searching: bool, retrying: bool, refresh: Option<S
                     _ => format!("v{OLD_VERSION}"),
                 });
                 snap.device_ota = Some(true);
+                snap.device_ota_slot = Some(0x330000);
                 if let Some(req) = ipc::load_firmware_request(&paths) {
                     if update_seen.is_none_or(|(id, _)| id != req.id) {
                         update_seen = Some((req.id, std::time::Instant::now()));
@@ -398,7 +398,10 @@ fn main() {
 
     clawdmeter_app::ui::open_with_size(width, height, move |window, cx| {
         let p = paths.clone();
-        let env = arg(&args, "--env").unwrap_or_else(|| ENV.into());
+        let env = arg(&args, "--env").unwrap_or_else(|| if board == "custom" { diy::ENV.into() } else { ENV.into() });
+        let panel = arg(&args, "--panel").map(|id| diy::Panel::ALL[id.parse::<usize>().expect("panel ID")]);
+        let custom = board == "custom";
+        let controller = diy::Controller::from_env(&env);
         let hw: Arc<dyn FlashHardware> = Arc::new(FakeBoard { kind: board, env });
         let overview = cx.new(|cx| OverviewView::new(p.clone(), cx));
         let settings = cx.new(|cx| SettingsView::with_usb(p.clone(), Page::Device, false, cx));
@@ -464,7 +467,31 @@ fn main() {
                             f.update_over_bluetooth(cx);
                             false
                         }
+                        (_, FlashStep::Connect) if custom => {
+                            f.custom_setup(cx);
+                            if target == "controller" {
+                                return true;
+                            }
+                            f.choose_controller(controller.expect("custom controller"), cx);
+                            if target == "ports" {
+                                return true;
+                            }
+                            f.choose_port("/dev/ttyUSB0", cx);
+                            false
+                        }
                         ("identify", FlashStep::Identify) => true,
+                        (_, FlashStep::Identify) if f.picked().is_some_and(diy::is_custom) => {
+                            let env = f.picked().unwrap().to_owned();
+                            if let Some(panel) = panel {
+                                f.set_display(panel, cx);
+                            }
+                            if target == "wiring" {
+                                f.edit_wiring(cx);
+                                return true;
+                            }
+                            f.choose(&env, cx);
+                            false
+                        }
                         (_, FlashStep::Identify) if !f.candidates().is_empty() => {
                             f.choose(ENV, cx);
                             false

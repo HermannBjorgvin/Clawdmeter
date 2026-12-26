@@ -1,8 +1,11 @@
+#include "../../hal/driver_instance.h"
 #include "../../hal/power_hal.h"
 #include "board.h"
 #include <Arduino.h>
 #include <Wire.h>
 #include <XPowersLib.h>
+
+namespace CLAWD_BOARD {
 
 // The SY6970 is a charger IC, not a fuel gauge — no native percent
 // reading is available. We approximate from the battery voltage, which is
@@ -23,7 +26,6 @@
 #define CHARGING_POLL_MS 500
 #define PWR_POLL_MS      20      // tight enough to catch a deliberate long press
 
-static PowersSY6970 pmu;
 static bool pmu_ok = false;
 
 static int      cached_pct       = -1;
@@ -47,6 +49,7 @@ static int approx_pct_from_mv(uint16_t mv) {
 }
 
 void power_hal_init(void) {
+    auto& pmu = driver_instance<PowersSY6970>();
     // PMICEN is already HIGH from board_init(); the SY6970 talks I2C
     // straight away. PowersSY6970 uses init() rather than begin().
     if (!pmu.init(Wire, IIC_SDA, IIC_SCL, SY6970_ADDR)) {
@@ -63,6 +66,7 @@ void power_hal_init(void) {
 }
 
 void power_hal_tick(void) {
+    auto& pmu = driver_instance<PowersSY6970>();
     uint32_t now = millis();
 
     if (pmu_ok) {
@@ -107,3 +111,5 @@ bool power_hal_pwr_pressed(void) {
 // Hold-to-pair is not offered on this board (see the note at the top).
 bool power_hal_pwr_long_pressed(void) { return false; }
 bool power_hal_pwr_released(void)     { return false; }
+
+}  // namespace CLAWD_BOARD

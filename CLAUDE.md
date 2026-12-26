@@ -1,6 +1,6 @@
 # Clawdmeter
 
-A desk-side Claude Code usage monitor. ESP32-S3 / ESP32-C6 firmware
+A desk-side Claude Code usage monitor. ESP32, ESP32-S3 and ESP32-C6 firmware
 (`firmware/`) shows usage meters and Clawd, Anthropic's pixel mascot; a Rust
 desktop app (`desktop/`) reads usage, follows Claude Code hook events and
 writes them to the device over BLE.
@@ -24,7 +24,15 @@ Nested `CLAUDE.md` files load when you read or edit a file in their folder.
 
 ## Boards
 
-| Env | Board | Notes |
+Build a chip family with `shared_esp32`, `shared_esp32s3` or `shared_esp32c6`.
+The IDs below are presets in `firmware/src/board_presets.def`. Use those IDs
+for serial and BLE `env`, desktop lookup and USB `--usb-preset`.
+Every family has a 3 MiB application limit. Single-slot layouts, DIY
+and RGB parallel presets update over USB only. Check the
+[flash and Bluetooth rules](docs/porting/adding-a-board.md#flash-and-bluetooth-updates)
+before adding a board, driver or large asset.
+
+| Preset or host target | Board | Notes |
 | --- | --- | --- |
 | `waveshare_amoled_216` | Waveshare ESP32-S3-Touch-AMOLED-2.16 | CO5300 480×480, CST9220 touch, IMU rotation |
 | `waveshare_amoled_18` | Waveshare ESP32-S3-Touch-AMOLED-1.8 | 368×448; two panel revisions, detected at boot |
@@ -34,6 +42,7 @@ Nested `CLAUDE.md` files load when you read or edit a file in their folder.
 | `waveshare_lcd_154` | Waveshare ESP32-S3-Touch-LCD-1.54 | ST7789 SPI TFT 240×240, no PMU |
 | `waveshare_lcd_147` | Waveshare ESP32-S3-Touch-LCD-1.47 | JD9853 SPI TFT 320×172 landscape, no PMU, BOOT-as-PWR |
 | `waveshare_lcd_147_c6` | Waveshare ESP32-C6-Touch-LCD-1.47 | C6 (no PSRAM), JD9853 SPI TFT 320×172 landscape, BOOT (GPIO 9) as PWR |
+| `waveshare_lcd_147_c6_nontouch` | Waveshare ESP32-C6-LCD-1.47 (non-touch) | ST7789 320×172 landscape, BOOT only, 4 MiB layout, USB firmware updates |
 | `waveshare_lcd_4` | Waveshare ESP32-S3-Touch-LCD-4 | ST7701 RGB 480×480, one button; CH32V003 expander (V4.0: buzzer, opt-in battery via `BOARD_HAS_BATTERY`) or TCA9554 (earlier) |
 | `waveshare_lcd_21` | Waveshare ESP32-S3-Touch-LCD-2.1 / 2.1B | ST7701S RGB 480×480 round, CST820 touch, TCA9554, one button |
 | `waveshare_lcd_28c` | Waveshare ESP32-S3-Touch-LCD-2.8C | ST7701S RGB 480×480 round, GT911 touch, TCA9554, one button |
@@ -47,6 +56,7 @@ Nested `CLAUDE.md` files load when you read or edit a file in their folder.
 | `waveshare_amoled_175` | Waveshare ESP32-S3-Touch-AMOLED-1.75 / 1.75-B | CO5300 466×466 round, CST9217 touch, AXP2101, IMU rotation, 16 MB flash |
 | `esp32_2432s024c` | Sunton ESP32-2432S024C | classic ESP32, no PSRAM, ST7789 SPI 240×320, CST820 touch; portrait or landscape live (`ro` 0 / 1) |
 | `esp32_2432s028r` | Sunton ESP32-2432S028R (CYD) | classic ESP32, no PSRAM, ILI9341 SPI 240×320, resistive XPT2046 touch; portrait or landscape live (`ro` 0 / 1) |
+| `diy_esp32`, `diy_esp32s3`, `diy_esp32c6` | ESP32, S3 or C6 with a separate display | 4 MB minimum, no PSRAM required. SPI and QSPI profiles in `firmware/src/boards/diy_esp32/catalog.def`. USB setup and updates, no touch. |
 | `m5sticks3` | M5Stack M5StickS3 | ST7789P3 SPI 135×240, no touch, M5PM1 PMIC, ES8311 chime |
 | `m5stack_fire` | M5Stack FIRE | ESP32 (classic, no S3), ILI9342C SPI 320×240, no touch, 3 buttons, IP5306 |
 | `m5stack_core2` | M5Stack Core2 (v1.0 / v1.1) | ESP32 (classic), ILI9342C SPI 320×240, FT6336U touch + 3 touch buttons, AXP192 or AXP2101 detected at boot, NS4168 I2S speaker |
@@ -61,16 +71,17 @@ Nested `CLAUDE.md` files load when you read or edit a file in their folder.
 | `sim` | SDL2 desktop simulator | `platform = native`, 480×480 by default |
 | `native` | Host unit tests | |
 
-A new port needs a board folder, an env, a board `CLAUDE.md`, original SVG
-art, and app/README/manifest entries: use the `porting-a-board` skill.
+Use `porting-a-board` for integrated boards and standalone displays.
+The latter share `firmware/src/boards/diy_esp32/catalog.def` with the desktop.
 
 ## Build and test
 
 ```bash
-pio run -d firmware                                  # default_envs: every hardware env + sim
-pio run -d firmware -e waveshare_amoled_216          # one board
+pio run -d firmware                                  # three families and the simulator
+pio run -d firmware -e shared_esp32s3                # all S3 presets
 pio test -d firmware -e native                       # host tests; always pass -e native
 pio run -d firmware -e sim && (cd firmware && .pio/build/sim/program)   # simulator (SDL2 dev files)
+python3 firmware/test/registry/run.py                 # simulated preset selection and migration
 python3 tools/simgrid/simgrid.py serve               # every panel at once (docs/sim-grid.md)
 (cd desktop && cargo test --workspace --locked)      # fmt/clippy/Windows check: desktop/CLAUDE.md
 python3 -m unittest discover -s tools/ci/tests        # release/manifest scripts
@@ -145,8 +156,9 @@ The app writes one complete JSON object per write to RX
   `clawdmeter-ble`'s `ota.rs`. Nothing is written until someone taps the
   board or double-presses a button (CONFIRM, 30 s, `OtaGate`: one
   connection's question, a 1 s settle, a 30 s pause after an unanswered one;
-  pairing alone isn't trusted to install code). A new image stays pending until the owner reconnects and a
-  payload parses (or a minute passes); a reset before that rolls it back.
+  pairing alone isn't trusted to install code). A new image stays pending until
+  the desktop verifies the board ID and version and sends ACCEPT. A reset
+  or three minutes without confirmation rolls it back.
 - Device → app: `0x01` on REQ (`…-0004`) when it has no data yet;
   `{"dismiss":true}` on TX (`…-0003`) when a tap or the 2-minute timeout ends
   an alert; `{"next":true}` on TX when a Next account button (preset 7) is
@@ -217,8 +229,9 @@ change for the first time.
 
 Workflows in `.github/workflows/`:
 
-- `firmware.yml`: builds every hardware env plus merged images, runs native
-  tests, captures a headless sim screenshot, runs `tools/ci` unittests.
+- `firmware.yml` builds one app per family, packages the USB layouts and
+  presets, and verifies the `shared-catalog` artifact. It runs native,
+  registry and packaging tests and captures a headless simulator screenshot.
 - `desktop.yml`: fmt, clippy and workspace tests on Linux; core tests on
   macOS and Windows, plus workspace clippy on macOS.
 - `release.yml`: runs on `v*` tags; see the `cutting-a-release` skill.

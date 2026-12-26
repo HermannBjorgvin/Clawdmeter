@@ -8,13 +8,18 @@ pins and hardware gotchas, which loads when you work in that folder.
 
 - **Shared code** (`src/*.cpp`) is board-independent. It calls the HAL in
   `src/hal/` (display, touch, input, power, IMU, sound, board info) and reads
-  `BoardCaps` (runtime) and `BOARD_HAS_*` (compile time). Contract:
+  `BoardCaps` at runtime. Keep `BOARD_HAS_*` decisions local to each HAL.
+  Contract:
   `docs/porting/hal-contract.md`; flags: `docs/porting/capability-flags.md`.
 - **Board folders** hold `board.h` (pins, I2C addresses, `BOARD_HAS_*`),
   `board_init.cpp` (Wire, IO expanders, power rails), the HAL sources,
   `caps.cpp` (the `BoardCaps` instance), private drivers and `CLAUDE.md`.
-  Each env's `build_src_filter` compiles the shared code plus exactly one
-  board folder. Start new ports from `boards/template/`. `boards/sim/` is the
+  Each chip builds all its presets from `src/board_presets.def` into one app.
+  `hardware_profile.py` assigns a namespace per HAL. `profile_store.cpp` and
+  `board_registry.cpp` select the preset before hardware initialization. See
+  [the porting guide](../docs/porting/adding-a-board.md). Use
+  `src/boards/template/` for stock presets and `src/boards/diy_esp32/catalog.def`
+  for standalone display profiles. `src/boards/sim/` is the
   SDL2 simulator (HAL against SDL2, Arduino shims in `shim/`, BLE playback
   from `firmware/sim/*.jsonl`).
 - **Data path** (`main.cpp`): BLE payload → `payload.cpp` (JSON → `UsageData`)
@@ -46,8 +51,14 @@ pins and hardware gotchas, which loads when you work in that folder.
   `ui.cpp` (white bars, "Codex" pill); the Resets card is all in
   `draw_resets_card()`, its grid sized by `layout.cpp` `fit_resets()`. `signals` treats its numbers as a replay, so Clawd
   never reacts to them.
-- **Updates over Bluetooth**: `ota_proto.cpp` holds the frames, the receive
-  window and ring (pure, native `test_ota`); `ota.cpp` asks on the board
+- **Flash budget**. The shared app must fit the family's smallest slot
+  (3 MiB). A 4 MiB layout has one slot. DIY uses that layout on every
+  controller. RGB panels disable Bluetooth updates even with two slots.
+  Read [flash and Bluetooth limits](../docs/porting/adding-a-board.md#flash-and-bluetooth-updates)
+  before changing a partition table or adding a driver. Use the packaged
+  USB preset for initial setup. A raw family app cannot select hardware.
+- **Updates over Bluetooth**. `ota_proto.cpp` handles frames, the receive
+  window and ring (native `test_ota`). `ota.cpp` asks on the board
   first (CONFIRMING, decided by the pure `OtaGate` in `ota_proto`: a tap via
   `ota_ui_take_tap`, or a double press through `ota_button_press()` in
   `main.cpp`'s button handling, which takes every press while the question
@@ -55,8 +66,8 @@ pins and hardware gotchas, which loads when you work in that folder.
   then does the flash work on
   the loop task (the BLE callback only fills the ring and asks for resends)
   and overrides `verifyRollbackLater`, so a new image stays pending until the
-  owner's computer reconnects and a payload parses (`ota_on_payload`, or a
-  minute passes); `ota_ui.cpp` is the progress screen on
+  owner's computer checks the board ID and version and sends ACCEPT
+  within three minutes; `ota_ui.cpp` is the progress screen on
   `lv_layer_top` (serial `ota_ui <pct>|confirm|off` shows it, `ota_allow`
   allows a waiting update; in the sim too, which
   stubs `ota.h` in `boards/sim/ota_sim.cpp`). While the screen is up it
@@ -78,10 +89,10 @@ pins and hardware gotchas, which loads when you work in that folder.
   policy, geometry, synthesis) out of LVGL/Arduino code so it stays testable
   there.
 
-**C6 boards have no PSRAM.** Shared code gates on `BOARD_HAS_PSRAM` (absent on
-C6) and allocates LVGL and animation buffers with `MALLOC_CAP_INTERNAL`. The
-`screenshot` serial command is compiled out (`LV_USE_SNAPSHOT=0`), so C6 UI
-changes must be eyeballed on hardware.
+**Check PSRAM at runtime.** `BOARD_HAS_PSRAM` enables family support.
+`main.cpp` checks the available heap before allocating LVGL buffers or
+taking a screenshot. C6 and the Sunton CYDs use internal memory. Boards
+without PSRAM respond to `screenshot` with `SCREENSHOT_UNSUPPORTED`.
 
 UI changes: check them yourself with the `verifying-firmware-ui` skill. The
 simulator grid (`tools/simgrid/`, `docs/sim-grid.md`) shows every panel at
@@ -117,8 +128,8 @@ once from one script; the sim's controller mode behind it is
    exchange rows and columns. The AMOLED-2.16 rotates by CPU pixel remapping
    in `display_hal_draw_bitmap` (PARTIAL render mode, 480×40 strips) and
    forces a redraw on a rotation change (`display_hal_tick`).
-9. **S3 needs OPI PSRAM**: `board_build.arduino.memory_type = qio_opi`.
-   Without it `MALLOC_CAP_SPIRAM` returns NULL and the screen stays black.
+9. **S3 memory**. Keep `board_build.arduino.memory_type = qio_opi` for
+   stock S3 boards. The DIY S3 preset also supports modules without PSRAM.
 10. **pioarduino platform, pinned** (`pioarduino/platform-espressif32`
     55.03.38-1): GFX Library for Arduino needs Arduino Core 3.x
     (`esp32-hal-periman.h`), which stock `espressif32` doesn't ship.

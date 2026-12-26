@@ -2,9 +2,13 @@
 
 Hardware notes for this board. Shared firmware rules are in `firmware/CLAUDE.md`.
 
-This folder also builds the Waveshare ESP32-S3-Touch-LCD-2.8C: env `waveshare_lcd_28c` `extends` `waveshare_lcd_21` and adds `-DBOARD_LCD28C`. Its differences are under `#ifdef BOARD_LCD28C`; see "LCD-2.8C variant" below. With the flag off the image is the 2.1's (checked: byte-identical apart from the build timestamp and image hashes).
+The LCD-2.1 and LCD-2.8C share the S3 application. The files in
+`../waveshare_lcd_28c/` define `BOARD_LCD28C` and include this HAL under
+a separate preset namespace. Keep changes common unless the hardware
+differs. Flash needs the exact model because the panels use different
+initialization sequences. Both use USB for firmware updates.
 
-Waveshare ESP32-S3-Touch-LCD-2.1 (ST7701S RGB parallel, 480×480 **round**, CST820 touch). The 2.1B is the same board with 2.5D curved cover glass; one env serves both. Build env: `waveshare_lcd_21`. **RGB-panel port** on the LCD-4 scheme: Arduino_ESP32RGBPanel + bounce buffers, PSRAM frame buffer. Module is ESP32-S3R8 (8 MB OPI PSRAM) with 16 MB flash. Pins are from Waveshare's schematic and ESP-IDF demo; they agree.
+Waveshare ESP32-S3-Touch-LCD-2.1 (ST7701S RGB parallel, 480×480 **round**, CST820 touch). The 2.1B is the same board with 2.5D curved cover glass; one preset serves both. Preset `waveshare_lcd_21`. **RGB-panel port** on the LCD-4 scheme: Arduino_ESP32RGBPanel + bounce buffers, PSRAM frame buffer. Module is ESP32-S3R8 (8 MB OPI PSRAM) with 16 MB flash. Pins are from Waveshare's schematic and ESP-IDF demo; they agree.
 
 ## Hardware (critical pins)
 
@@ -26,9 +30,9 @@ Seen working on an ESP32-S3-Touch-LCD-2.1: boot, BLE, the panel, the meters draw
 
 The CST820 didn't ACK its ID read when touch init ran ~6 s after reset (a debug delay); at the normal ~1 s it answers (ID 0xB7). It likely sleeps when idle.
 
-## LCD-2.8C variant (`BOARD_LCD28C`, env `waveshare_lcd_28c`)
+## LCD-2.8C variant (`BOARD_LCD28C`, preset `waveshare_lcd_28c`)
 
-Waveshare ESP32-S3-Touch-LCD-2.8C: the same wiring as above (pins, TCA9554 and its EXIO map, backlight, battery ADC, BOOT-only input, 480×480 round, the bit-banged init SPI). Pins are from Waveshare's wiki and ESP-IDF demo (`ESP32-S3-Touch-LCD-2.8C-Demo.zip`); they agree. Only the touch 2.8C is supported: the plain 2.8 has no touch. The 2.8B is a rectangular panel, so it would be its own env (`waveshare_lcd_28b`), not a variant here. Folding the 2.1 and 2.8C into one boot-detected image, with the app still listing two boards, is specified in `AGENT-SPEC-lcd21-28c-one-image.md` (repo root).
+Waveshare ESP32-S3-Touch-LCD-2.8C: the same wiring as above (pins, TCA9554 and its EXIO map, backlight, battery ADC, BOOT-only input, 480×480 round, the bit-banged init SPI). Pins are from Waveshare's wiki and ESP-IDF demo (`ESP32-S3-Touch-LCD-2.8C-Demo.zip`); they agree. Only the touch 2.8C is supported: the plain 2.8 has no touch. The rectangular 2.8B would need its own preset.
 
 What the flag changes:
 
