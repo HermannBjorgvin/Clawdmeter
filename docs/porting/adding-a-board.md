@@ -85,7 +85,8 @@ of required [HAL functions](hal-contract.md) for absent peripherals.
    (letters, digits and underscores). Reserve `diy_` for custom controllers.
 2. Fill in `board.h`: pins, I2C addresses, display dimensions, and flags.
    Keep these local to the board. In `caps.cpp`, set `round_panel = true`
-   if the glass is round (see [the meters layout](#the-meters-layout)).
+   if the glass is round (see [the meters layout](#the-meters-layout)), or
+   `corner_px` to the radius of the lit area's corners if they are rounded.
 3. Implement `board_init.cpp` and the display, touch, input, power, IMU,
    sound, and capability sources. Release reset lines and enable power
    rails before initializing the display or touch controller.
@@ -197,10 +198,12 @@ its Tiempos 44 clock fits). Then, by shape:
 - **Landscape strip** (wider than tall, and stacking doesn't fit): the cards
   sit side by side, taller or squeezed to the strip's height like the
   stacked ones.
-- **Round** (`round_panel`): the cards are centred and as wide as the
-  circle allows at their corners; the header sits right above them and the
-  status line right under them, both inside the circle (the small header
-  when the large one doesn't fit the chord).
+- **Round** (`round_panel`): from 466 px on there are no cards but two rings with
+  the clock between their ends, two columns and a floor with Clawd on it (`ui_round.cpp`), at the places the size
+  has in `voxel/world_layouts.c`. A smaller circle gets the cards, centred and
+  as wide as it allows at their corners, with the header right above them and
+  the status line right under them (the small header when the large one doesn't
+  fit the chord).
 
 Any text that might not fit is planned for: the 12-hour clock and the
 spend-capped period line take a smaller size when their widest string

@@ -22,6 +22,12 @@ lv_font_conv --font assets/TiemposText-400-Regular.otf \
   --size 44 --format lvgl --bpp 4 --no-compress \
   -o firmware/src/font_tiempos_44.c --lv-include "lvgl.h"
 
+# The whole alphabet at that size, a font of its own for Voxel World and the
+# round home screen: the linker leaves it out of the images without them.
+lv_font_conv --font assets/TiemposText-400-Regular.otf -r 0x20-0x7E \
+  --size 44 --format lvgl --bpp 4 --no-compress \
+  -o firmware/src/font_tiempos_44_text.c --lv-include "lvgl.h"
+
 for size in 48 28 24 20 18 16 14 12; do
   lv_font_conv --font assets/StyreneB-Regular.otf -r 0x20-0x7E \
     --size "$size" --format lvgl --bpp 4 --no-compress \
@@ -36,7 +42,7 @@ lv_font_conv --font assets/StyreneB-Regular.otf -r 0x20,0x25,0x2D,0x30-0x39,0x73
   --size 32 --format lvgl --bpp 4 --no-compress \
   -o firmware/src/font_styrene_32.c --lv-include "lvgl.h"
 
-for size in 32 24 18; do
+for size in 32 24 20 18; do
   lv_font_conv --font assets/DejaVuSansMono.ttf \
     -r 0x20-0x7E,0xB7,0x2026,0x2722,0x2733,0x2736,0x273B,0x273D \
     --size "$size" --format lvgl --bpp 4 --no-compress \

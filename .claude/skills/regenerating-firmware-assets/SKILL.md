@@ -1,14 +1,13 @@
 ---
 name: regenerating-firmware-assets
-description: Regenerates the firmware's generated assets - LVGL bitmap fonts (lv_font_conv plus the LVGL 9 patch), RGB565A8 icons from PNGs (tools/png_to_lvgl.js), and the Clawd animation header splash_animations.h (tools/convert_official_clawd.js). Use when adding a font size or glyph, adding or changing an icon, adding or re-converting a Clawd animation, or when text or icons render invisible.
+description: Regenerates the firmware's generated assets - LVGL bitmap fonts (lv_font_conv plus the LVGL 9 patch), RGB565A8 icons from PNGs (tools/png_to_lvgl.js), and the Clawd animations as text in firmware/art/clawd/ (tools/convert_official_clawd.js). Use when adding a font size or glyph, adding or changing an icon, adding or re-converting a Clawd animation, or when text or icons render invisible.
 ---
 
 # Regenerating firmware assets
 
 Run everything from the repo root. These files are generated: change the
-source or the tool, then regenerate. Never hand-edit
-`firmware/src/splash_animations.h` or a `font_*.c` beyond the documented
-patch.
+source or the tool, then regenerate. Never hand-edit a `font_*.c` beyond the
+documented patch, or the frames in `firmware/art/clawd/`.
 
 ## Fonts (`firmware/src/font_*.c`)
 
@@ -43,10 +42,10 @@ would render invisible. Only icons that overlap non-uniform backgrounds
 (today the battery icons) need RGB565A8; the rest are raw RGB565 baked over
 the panel background inside opaque zones.
 
-## Clawd animations (`firmware/src/splash_animations.h`)
+## Clawd animations (`firmware/art/clawd/*.txt`)
 
 ```bash
-node tools/convert_official_clawd.js                  # regenerate the header
+node tools/convert_official_clawd.js                  # write the text files
 node tools/convert_official_clawd.js --verify DIR     # + per-animation PNGs to eyeball
 ```
 
@@ -55,10 +54,14 @@ Needs ImageMagick. Sources are the official assets in
 rest from GIFs). What the converter does (55×37 stage crops, ≤16-colour
 palettes, loop detection, synthesized eyes, contrast recolors) is in
 [tools/README.md](../../../tools/README.md); asset provenance and format
-facts are in `research/clawd-official/CLAUDE.md`. Check the animation in the simulator after regeneration.
+facts are in `research/clawd-official/CLAUDE.md`. The files are readable and
+show in a diff what changed; `firmware/art/clawd/README.md` has their format.
+Every build packs them (`firmware/pack_clawd.py`). Check the animation in the
+simulator after regeneration.
 
 Clawd sprites come only from the official art: don't draw or retouch sprite
-frames by hand. To find new official animations, use the
+frames by hand (the one exception, Voxel World's own movements in
+`tools/voxel/moves/`, is under "Hard rules" in `CLAUDE.md`). To find new official animations, use the
 `hunting-clawd-animations` skill.
 
 ## Check firmware size

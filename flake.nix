@@ -45,7 +45,7 @@
             pname = "clawdmeter";
             version = cargoToml.workspace.package.version;
 
-            # build.rs reads Clawd's art from the firmware's generated header.
+            # build.rs reads Clawd's art from firmware/art/clawd/waving.txt.
             src = lib.fileset.toSource {
               root = ./.;
               fileset = lib.fileset.unions [
@@ -54,7 +54,7 @@
                 ./desktop/crates
                 ./desktop/vendor
                 ./assets
-                ./firmware/src/splash_animations.h
+                ./firmware/art/clawd/waving.txt
                 ./tools/packaging/icons
                 ./tools/packaging/linux
               ];
@@ -122,7 +122,8 @@
             rustfmt
             rust-analyzer
             platformio # firmware: pio run -d firmware -e <env>
-            python3 # tools/ci, tools/packaging
+            (python3.withPackages (p: [ p.pillow ])) # tools/ci, tools/packaging, tools/voxel
+            ffmpeg # tools/voxel: films
             SDL2 # firmware simulator (-e sim)
           ];
           # `cargo run` finds Vulkan and Wayland like the packaged binary does.

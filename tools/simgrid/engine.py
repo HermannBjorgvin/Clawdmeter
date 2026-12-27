@@ -56,10 +56,12 @@ def program_path(size):
 
 def _newest_source():
     """mtime of the newest file a sim build depends on."""
-    newest = os.path.getmtime(os.path.join(FIRMWARE, "platformio.ini"))
-    for root, _, files in os.walk(os.path.join(FIRMWARE, "src")):
-        for f in files:
-            newest = max(newest, os.path.getmtime(os.path.join(root, f)))
+    newest = max(os.path.getmtime(os.path.join(FIRMWARE, f)) for f in ("platformio.ini", "pack_clawd.py", "pack_voxel.py"))
+    for folder in ("src", "art", "../tools/voxel"):
+        for root, folders, files in os.walk(os.path.join(FIRMWARE, folder)):
+            folders[:] = [f for f in folders if f not in ("build", "__pycache__")]
+            for f in files:
+                newest = max(newest, os.path.getmtime(os.path.join(root, f)))
     return newest
 
 

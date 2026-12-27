@@ -244,6 +244,10 @@ notification message or the first question from `AskUserQuestion`, which
 is sent to the device. Prompt text and full tool-call payloads are not
 written to the event log.
 
+While **Voxel World** is on, and only then, the app also reads the times of
+your prompts, not their text, from Claude Code's `history.jsonl`; see
+[what it keeps](#the-town-of-voxel-world).
+
 Usage meters work without hooks. Use **Send a test alert** to check the
 app-to-device alert path; it does not test whether Claude Code invoked a hook.
 
@@ -392,6 +396,55 @@ the line, amber when it's ahead, and red at the limit. Off (the default),
 the bars go amber at 50% and red at 80%. A bar with no reset time yet keeps
 those colours, and spend-capped accounts are unchanged.
 
+**Voxel World** moves Clawd into a small 3D block world on the board's
+screen, with your usage around it: the clock in his sky, and the session and
+weekly bars under his land, or as rings around it on a round screen. The
+percentages and the resets are on the meters, one tap away. The switch, under **Animation
+silliness**, shows only for a board whose firmware can draw it, so far the
+S3 AMOLED 2.16 and 1.75C, and it is off until you turn it on. Off, the board
+looks as described in the rest of this page.
+
+- **Tap** the screen to go to the meters, and tap again to go back. The
+  board stays on the one you chose until you tap again or it restarts, which
+  brings the world back. On a board without a touchscreen, press BOOT (or
+  PWR, if it's the only button) twice quickly instead. Any button can do it
+  too: set it to **World / meters** (see [Buttons](#buttons)).
+- Clawd lives at home and walks around it. While Claude works he goes out
+  as well: to play ball, out to sea, to a jazz club or a race, whatever the
+  century his town has reached offers. The harder it works the more often, and
+  **Animation silliness** makes it more or less; at **No-nonsense** he stays at
+  home.
+- The sun, the moon and the lamps follow your computer's time when the
+  **Clock** is on or **Reset time** shows the time. Otherwise it stays
+  morning. They follow the date too: in December it gets dark in the
+  afternoon, in June late in the evening.
+- When Claude needs you he comes up to the glass and waves until you tap it.
+  What it is about is written on the meters. Shows, the screensaver and **Face
+  on tap** belong to the meters: in the world there are none, and while
+  Voxel World is on a tap on the meters goes to the world.
+- The bars follow the theme's colours, the **Pace marker** and Fable's
+  strip. The world and Clawd keep their own colours in it.
+- Codex and spend-capped accounts always show the meters. So does the board
+  while it has no numbers yet, asks about an update, or has been without your
+  computer for 5 minutes.
+
+**Weather** appears below the switch while Voxel World is on, and sets what the
+sky does around Clawd's home:
+
+| Choice | What happens |
+|---|---|
+| **Off** | Always clear. Snow that is lying melts. |
+| **Random** (the default) | The board makes its own weather from the date and the hour, so two boards on a desk have the same. From December to February it snows about twice a day; from 24 to 26 December snow lies all day and keeps falling. The rest of the year is clear. |
+| **Snow** | It snows and stays white, all year. |
+
+The weather doesn't come from a weather service, and the date and hour are this
+computer's, whether or not the **Clock** is on. A change takes its time: snow
+covers the land in about four minutes and melts in about five.
+
+While snow lies, the trees are bare, the pond freezes and a snowman stands in
+the meadow. From 1 December to 6 January, unless **Weather** is **Off**, Clawd's
+house has a Christmas tree and coloured lamps.
+
 **Reset time** sets how the meters say when usage resets: the countdown
 ("Resets in 4h 16m", the default), the time ("Resets at 4:40pm", or
 "Resets Thu 9:00pm" a day or more out), or both ("Resets 4h 16m (4:40pm)").
@@ -405,7 +458,7 @@ a moment, with no restart, and the board remembers it.
 
 | Board | Choices |
 |---|---|
-| AMOLED 1.75 / 1.75-B, AMOLED 2.16, AMOLED 2.16 C6, LCD 1.54, LCD 3.5-C | **Auto** (the motion sensor turns it) or **Fixed**, with an arrow that turns it a quarter turn |
+| AMOLED 1.75 / 1.75-B, AMOLED 1.75C, AMOLED 2.16, AMOLED 2.16 C6, LCD 1.54, LCD 3.5-C | **Auto** (the motion sensor turns it) or **Fixed**, with an arrow that turns it a quarter turn |
 | AMOLED 1.32 | **BOOT button** (each press turns it a quarter turn; there's no motion sensor) or **Fixed** |
 | CYD 2.8 (ESP32-2432S028R) | **Portrait** or **Landscape** |
 | CYD 2.4 (ESP32-2432S024C) | **Portrait** or **Landscape** |
@@ -597,9 +650,11 @@ Click one to change it:
 - **Other**: **Brightness** cycles the screen brightness, so a board without
   a PWR button can have one; **Next account** picks the next choice in the
   Overview's drop-down (offered once you have two or more accounts; the
-  board names it for a moment); **Nothing** leaves the button to wake the
-  screen. Next account needs firmware with it: older firmware ignores it and
-  the button keeps what it did before.
+  board names it for a moment); **World / meters** goes from Voxel World to
+  the meters and back, like a tap (offered while **Voxel World** is on);
+  **Nothing** leaves the button to wake the screen. Next account and World /
+  meters need firmware with them: older firmware ignores them and the button
+  keeps what it did before.
 - **Shortcut**: a keyboard shortcut of your own. Click the shortcut field
   (or Record) and press the keys, such as Ctrl+Shift+M or Cmd+Shift+M for
   Teams mute, Alt+A for Zoom, or Win+Alt+K for the Windows 11 microphone.
@@ -613,7 +668,11 @@ PWR can only tap: a short press registers when you let go, so it has no
 Hold switch, and volume doesn't repeat on it. Holding PWR to clear the
 pairing works whatever its action. On boards without a touchscreen, the
 first press of BOOT (or of PWR, if it's the only button) during an alert
-dismisses the alert instead.
+dismisses the alert instead. While Voxel World is on there, two quick
+presses of that button go between the world and the meters. Whatever it
+taps, such as Enter or the brightness, then waits a moment to see if a
+second press follows; Space and shortcuts that are held start at once, so a
+double press sends them once.
 
 The board sends key positions as on a US keyboard, and your computer reads
 them with its own layout. The app records the character a key types and
@@ -656,6 +715,8 @@ seconds and preserves comments and unknown keys when saving.
 | `liveliness` | `3` | How lively Clawd is, `1` (No-nonsense) to `5` (All-nonsense). Set with **Animation silliness** on the Device page. |
 | `attention_anim` | `2m` | How long Clawd points and waves for an alert: `off`, `10s`, `30s` or `2m`. The alert itself is unchanged. Set with **Attention animation** on the Device page. |
 | `pace_marker` | `off` | `on` marks the elapsed share of each usage window on the device's bars and colours them by pace. Set with **Pace marker** on the Device page. |
+| `voxel_world` | `false` | `true` moves Clawd into a 3D block world on boards whose firmware can draw it; other boards are never sent it. Set with **Voxel World** on the Device page. |
+| `voxel_weather` | `random` | The weather in Voxel World: `off` (always clear), `random` (from the date and the hour, with snow in winter) or `snow`. Set with **Weather** on the Device page while Voxel World is on. |
 | `reset_time` | `countdown` | How the device's reset lines read: `countdown`, `time` (the time of the reset) or `both`. Set with **Reset time** on the Device page. |
 | `screensaver` | `10m` | How long the device sits quiet before Clawd's face covers the meters: `2m`, `5m`, `10m`, `30m`, or `off` for never. Set with **Screensaver** on the Device page. |
 | `tap_face` | `on` | `off` stops a tap on the meters from bringing Clawd's face up. Set with **Face on tap** on the Device page. |
@@ -680,6 +741,35 @@ seconds and preserves comments and unknown keys when saving.
 
 The tray app writes `daemon.log` in the state folder and keeps the previous
 run as `daemon.log.1`. **Settings** links to the log and config file.
+
+### The town of Voxel World
+
+While **Voxel World** is on, the app also counts how far the town there has
+grown with your use of Claude. While it is off, as it is until you turn it on,
+nothing of this is read, counted or written; a `town.json` from before stays
+as it was.
+
+- **What it reads**: your usage, as for the meters, when Claude Code was
+  prompted, from the [hooks](#hooks-and-privacy), and the times of the prompts
+  in the `history.jsonl` of each Claude Code folder in `config_dirs`. That
+  file has the text of your prompts too; the app takes only the times. It reads
+  it when you turn Voxel World on, when the app starts, and when you add an
+  account, to count the days it didn't see itself.
+- **What it keeps**: `town.json` in the state folder. In it are how far the
+  town has grown and crumbled, which of the last days Claude was used on and
+  how much, and for each account its folder's path, its last weekly (or spend)
+  percentage and when that resets. Nothing of what the prompts say.
+- **What leaves the computer**: two numbers, how far the town has grown and how
+  much it has crumbled, over Bluetooth to your device, which shows them.
+- **How to get rid of it**: turn Voxel World off, or quit the app, and delete
+  `town.json`. If you turn it on again, the town begins anew from the times in
+  `history.jsonl`. The device keeps the last two numbers it got.
+
+The town isn't counted while the app can't tell that your computer's date is
+right. It learns that from Claude's usage endpoint, so an account whose sign-in
+the app can't read, and asks `claude -p /usage` about instead, doesn't count by
+itself; `daemon.log` says so once. Each computer counts its own town: a device
+that you use with two of them shows the town of the one it is connected to.
 
 ### Refresh timing
 
