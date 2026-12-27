@@ -1,0 +1,29 @@
+# The official Micro Painter without his brush: research/clawd-official/Clawd-Micro-Painter.gif, made by figures.py.
+# The format is that of firmware/art/clawd/README.md. Don't retouch him.
+name micro painter
+category core
+origin 0 0
+color o #d97757
+color x #141413
+
+frame 420 ms
+..oooooooo
+..oooooooo
+..ooxooxoo
+..ooxooxoo
+..oooooooo
+..oooooooo
+..oooooooo
+...oo..oo.
+...oo..oo.
+
+frame 420 ms
+..oooooooo
+..oooooooo
+..ooxooxoo
+..ooxooxoo
+..oooooooo
+..oooooooo
+..oooooooo
+...oo..oo.
+...oo..oo.
