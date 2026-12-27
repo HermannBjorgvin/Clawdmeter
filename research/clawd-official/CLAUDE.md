@@ -57,7 +57,7 @@ Verified frame-level findings (RMSE comparisons, bbox trims):
 
 - Never decode GIFs on the device: a coalesced persona frame is 1189×800 and
   C6 boards have no PSRAM. Frames are converted offline to palette-indexed
-  cells and expanded row by row during the blit.
+  cells, packed by the build and unpacked row by row during the blit.
 - `7bbe5052.gif` (sailing loop) is decoded but **not emitted**: it locates the
   sailing scene's loop window by cross-match; standalone it would start
   mid-scene with no intro.
@@ -70,4 +70,5 @@ Verified frame-level findings (RMSE comparisons, bbox trims):
   colors (RacingCar's 22, antialiased rescales) cluster into the dominant
   crisp colors or snap to the nearest entry.
 
-Source assets total about 6.3 MB here; the converted frame data is about 400 KB.
+Source assets total about 6.3 MB here; the converted frames are about 480 KB of text
+(`firmware/art/clawd/`) and 45 KB in the firmware.

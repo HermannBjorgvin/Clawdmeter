@@ -2,7 +2,7 @@
 """Render the app icons from the official idle Clawd.
 
 Reads the same cells the desktop app draws (frame 0 of `waving` in
-firmware/src/splash_animations.h, body rows only; see
+firmware/art/clawd/waving.txt, body rows only; see
 desktop/crates/clawdmeter-app/build.rs) and writes, into tools/packaging/icons/:
 
   clawdmeter-<N>.png   hicolor sizes (Linux .deb / AppImage / Nix)
@@ -24,12 +24,11 @@ import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-HEADER = ROOT / "firmware/src/splash_animations.h"
+ART = ROOT / "firmware/art/clawd/waving.txt"
 OUT = Path(__file__).resolve().parent / "icons"
 
 # Keep in sync with build.rs: the idle body on the 55x37 art stage.
 BODY_L, BODY_T, BODY_W, BODY_H = 15, 21, 24, 16
-ANIM = "waving"
 EYE_INK = 0x141413
 
 PNG_SIZES = [16, 24, 32, 48, 64, 128, 256, 512]
@@ -42,37 +41,24 @@ ICNS_TYPES = [
 ]
 
 
-def rgb565_to_888(v):
-    r, g, b = (v >> 11) & 0x1F, (v >> 5) & 0x3F, v & 0x1F
+def on_the_panel(c):
+    """0xRRGGBB as the panels show it: RGB565 and back."""
+    r, g, b = c >> 19 & 0x1F, c >> 10 & 0x3F, c >> 3 & 0x1F
     return (((r << 3) | (r >> 2)) << 16) | (((g << 2) | (g >> 4)) << 8) | ((b << 3) | (b >> 2))
 
 
-def array_after(src, marker):
-    start = src.index(marker)
-    body = src[src.index("{", start) + 1 : src.index("}", start)]
-    return [int(s, 0) for s in (t.strip() for t in body.split(",")) if s]
-
-
 def idle_body():
-    """Rows of 0xRRGGBB, or None for transparent cells."""
-    src = HEADER.read_text()
-    row = re.search(r'\{"%s",\s*"[^"]*",\s*(\d+),\s*(\d+),\s*(\d+),\s*(\d+),' % ANIM, src)
-    w, _h, ox, oy = map(int, row.groups())
-    palette = array_after(src, f"splash_{ANIM}_palette[")
-    frames = array_after(src, f"splash_{ANIM}_frames[")
-    rows = []
-    for r in range(BODY_H):
-        line = []
-        for c in range(BODY_W):
-            i = frames[(BODY_T - oy + r) * w + (BODY_L - ox + c)]
-            if i == 0:
-                line.append(None)
-            elif palette[i] == 0:
-                line.append(EYE_INK)  # the converter's eyes are pure black
-            else:
-                line.append(rgb565_to_888(palette[i]))
-        rows.append(line)
-    return rows
+    """Rows of 0xRRGGBB, or None for transparent cells: the body in frame 0.
+
+    The file's format is in firmware/art/clawd/README.md."""
+    head, frame = re.split(r"^frame .*\n", ART.read_text(encoding="utf-8"), flags=re.M)[:2]
+    ox, oy = map(int, re.search(r"^origin (\d+) (\d+)", head, re.M).groups())
+    colors = {".": None}
+    for letter, value in re.findall(r"^color (\S) #(\w+)", head, re.M):
+        # the converter's eyes are pure black
+        colors[letter] = on_the_panel(int(value, 16)) or EYE_INK
+    rows = frame.split()[BODY_T - oy:][:BODY_H]
+    return [[colors[c] for c in row[BODY_L - ox:][:BODY_W]] for row in rows]
 
 
 def render(body, size):
