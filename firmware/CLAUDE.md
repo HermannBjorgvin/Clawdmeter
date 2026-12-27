@@ -77,6 +77,14 @@ pins and hardware gotchas, which loads when you work in that folder.
   through display sleep. `BoardCaps::rgb_panel` boards report no update slot
   (USB only) until one has been tested. Protocol: `docs/protocol.md`.
   A change to the GATT table bumps `GATT_REVISION` in `ble.cpp`.
+- **Screenshots**: `screenshot.cpp` takes the snapshot for both the serial
+  `screenshot` and Bluetooth. Over Bluetooth, the owner's SHOT frame on the
+  OTA characteristic (`ble.cpp` routes `shot_is_op` frames) reaches
+  `shot.cpp`, which encodes it (`shot_proto.cpp`, pure, native `test_shot`)
+  and streams it from `shot_tick()` on the loop, adding no frame once
+  `QUEUED_BLOCKS_MAX` of NimBLE's shared buffers are queued (the board's
+  write answers and one-shot sends need the rest); the sim stubs it
+  (`boards/sim/shot_sim.cpp`). Protocol: `docs/protocol.md` "Screenshots".
 - **Sound**: `ding.cpp` synthesizes the one sound (a C#5 ding, mirrored by
   the desktop's `chime.rs`), played for an alert, a session reset, the
   update question and at boot; `chime.cpp` streams it through the ES8311, or
@@ -91,8 +99,8 @@ pins and hardware gotchas, which loads when you work in that folder.
   there.
 
 **Check PSRAM at runtime.** `BOARD_HAS_PSRAM` enables family support.
-`main.cpp` checks the available heap before allocating LVGL buffers or
-taking a screenshot. C6 and the Sunton CYDs use internal memory. Boards
+`main.cpp` checks the available heap before allocating LVGL buffers, and
+`screenshot.cpp` before taking a screenshot. C6 and the Sunton CYDs use internal memory. Boards
 without PSRAM respond to `screenshot` with `SCREENSHOT_UNSUPPORTED`.
 
 UI changes: check them yourself with the `verifying-firmware-ui` skill. The

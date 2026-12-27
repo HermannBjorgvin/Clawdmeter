@@ -26,6 +26,15 @@ void ble_send_nack(void);
 void ble_send_dismiss(void);   // TX {"dismiss":true}: the user ended the alert on the device
 // A firmware-update reply (ota_proto.h) on TX to `conn` (0xFFFF: every subscriber).
 void ble_ota_reply(const uint8_t* data, size_t len, uint16_t conn);
+// A binary reply on TX to `conn` (a screenshot's, shot_proto.h). False when
+// the link couldn't queue it (no buffer free, or not connected): send it again.
+bool ble_tx_reply(const uint8_t* data, size_t len, uint16_t conn);
+// Free blocks in NimBLE's msys pools, all of them (on the S3 the 12-block
+// msys_1, from which notifications, the board's answers to writes and its
+// one-shot sends all come, and a 24-block msys_2 that small packets never
+// use). A notification the radio can't take yet keeps its blocks, so only
+// a drop in this count says something: shot.cpp counts from its high point.
+int ble_tx_free_blocks(void);
 void ble_send_next_account(void); // TX {"next":true}: a button asked for the next account
 void ble_request_refresh(void);
 

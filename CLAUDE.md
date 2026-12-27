@@ -152,7 +152,7 @@ The app writes one complete JSON object per write to RX
   colour, 6 hex digits, `fable.h`). The device keeps them in NVS
   (`clawd_prefs.cpp`) so they apply from boot.
 - Firmware updates over Bluetooth: INFO (`…-0005`, read: JSON `env ver rev
-  ota otav`, `ota` the update slot's bytes, 0 = USB only) and OTA (`…-0006`,
+  ota otav shot`, `ota` the update slot's bytes, 0 = USB only) and OTA (`…-0006`,
   binary frames, the owner only); replies go on TX with a first byte ≥ 0x80.
   `docs/protocol.md` "Firmware updates", `firmware/src/ota*.cpp`,
   `clawdmeter-ble`'s `ota.rs`. Nothing is written until someone taps the
@@ -161,6 +161,14 @@ The app writes one complete JSON object per write to RX
   pairing alone isn't trusted to install code). A new image stays pending until
   the desktop verifies the board ID and version and sends ACCEPT. A reset
   or three minutes without confirmation rolls it back.
+- Screenshots over Bluetooth (a developer tool, for checking UI without a
+  cable): SHOT (`0x10`) on OTA, the owner only; the board sends the serial
+  `screenshot`'s picture, run-length encoded, on TX to that connection
+  (`0x90`–`0x92`; INFO's `shot` says it can). `docs/protocol.md`
+  "Screenshots", `firmware/src/shot*.cpp` and `screenshot.cpp`,
+  `clawdmeter-ble`'s `shot.rs`. `clawdmeter screenshot out.png` asks the
+  running app; the `capturing-device-screenshots` skill falls back to it
+  with no board on USB. Boards without PSRAM can't take one either way.
 - Device → app: `0x01` on REQ (`…-0004`) when it has no data yet;
   `{"dismiss":true}` on TX (`…-0003`) when a tap or the 2-minute timeout ends
   an alert; `{"next":true}` on TX when a Next account button (preset 7) is
@@ -244,7 +252,7 @@ Project skills in `.claude/skills/`:
 
 - `porting-a-board`: add a board end to end, including app, README, manifest and PR requirements.
 - `verifying-firmware-ui`: simulator screenshots and on-device `clawd <beat>` QA.
-- `capturing-device-screenshots`: a connected board's screen as a PNG (bundled `screenshot.py`).
+- `capturing-device-screenshots`: a board's screen as a PNG over USB or Bluetooth (bundled `screenshot.py`).
 - `flashing-and-probing-boards`: flash a board and run serial commands (bundled `serial_cmd.py`).
 - `capturing-desktop-screenshots`: demo window screenshots under X11 (bundled `capture.sh`).
 - `cutting-a-release`: tags, what the release builds, pre-tag and packaging checks.
