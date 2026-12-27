@@ -3,6 +3,8 @@
 #include <Arduino.h>
 #include <Arduino_GFX_Library.h>
 
+namespace CLAWD_BOARD {
+
 // ST7789P3 over plain 4-wire SPI. The P3 answers to the standard ST7789 init
 // (M5GFX drives it with its generic ST7789 panel class too). Brightness is
 // LEDC PWM on the backlight GPIO; the panel rail itself is PM1-gated in
@@ -45,3 +47,5 @@ void display_hal_tick(void) {
 void display_hal_round_area(int32_t* x1, int32_t* y1, int32_t* x2, int32_t* y2) {
     (void)x1; (void)y1; (void)x2; (void)y2;
 }
+
+}  // namespace CLAWD_BOARD

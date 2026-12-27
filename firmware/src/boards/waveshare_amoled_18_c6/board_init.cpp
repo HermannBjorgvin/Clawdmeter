@@ -3,6 +3,8 @@
 #include <Arduino.h>
 #include <Wire.h>
 
+namespace CLAWD_BOARD {
+
 // Bring up the shared I2C bus, then run the TCA9554 power-on sequence that
 // applies power to the display (P4) and touch (P5). This MUST happen before
 // display_hal_init() / touch_hal_init() — both controllers are unpowered
@@ -14,7 +16,9 @@
 // black despite the expander sequence, enabling the AXP ALDO rails here is
 // the first thing to try.)
 
-extern "C" void board_init(void) {
+void board_init(void) {
     Wire.begin(IIC_SDA, IIC_SCL);
     io_expander_init();
 }
+
+}  // namespace CLAWD_BOARD

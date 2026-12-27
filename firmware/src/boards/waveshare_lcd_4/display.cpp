@@ -5,6 +5,8 @@
 #include <Arduino_GFX_Library.h>
 #include <esp_heap_caps.h>
 
+namespace CLAWD_BOARD {
+
 // ST7701 over ESP32 RGB parallel. Arduino_GFX DMA-scans the PSRAM frame
 // buffer; bounce_buffer_size_px gives ESP-IDF two SRAM bounce buffers so
 // CPU writes to PSRAM don't tear against the DMA scan.
@@ -111,3 +113,5 @@ void display_hal_tick(void) {
 void display_hal_round_area(int32_t* x1, int32_t* y1, int32_t* x2, int32_t* y2) {
     (void)x1; (void)y1; (void)x2; (void)y2;
 }
+
+}  // namespace CLAWD_BOARD

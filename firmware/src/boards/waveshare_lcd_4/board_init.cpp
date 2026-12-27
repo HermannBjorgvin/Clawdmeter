@@ -4,9 +4,11 @@
 #include <Wire.h>
 #include <esp_system.h>
 
+namespace CLAWD_BOARD {
+
 // Shared I2C (GT911 + expander) then expander rails/backlight. The expander
 // MUST come up before display_hal_begin() or the ST7701 stays unpowered.
-extern "C" void board_init(void) {
+void board_init(void) {
     static const char* const reasons[] = {"unknown", "power-on", "ext", "software",
         "panic", "int-wdt", "task-wdt", "wdt", "deep-sleep", "BROWNOUT", "sdio",
         "usb", "jtag", "efuse", "pwr-glitch", "cpu-lockup"};
@@ -31,3 +33,5 @@ extern "C" void board_init(void) {
     }
     io_expander_init();
 }
+
+}  // namespace CLAWD_BOARD

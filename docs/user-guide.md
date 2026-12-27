@@ -53,8 +53,10 @@ meter with its reset countdown (one **Spend** meter on a spend-capped
 account). On macOS the top of the menu draws them as on
 the device, with Clawd and the bars (and the pace marker when it's on), and
 **Show usage in the menu bar** in Settings puts the higher of the session
-and weekly percentages beside the icon. The reload button in the corner of
-the macOS menu checks usage now and keeps the menu open while it does; it's
+and weekly percentages beside the icon, then Fable's own number when your
+plan has a Fable limit: `91% · 100%` (Fable keeps its name everywhere else).
+The reload button in the corner of the macOS menu checks usage now and keeps
+the menu open while it does; it's
 dimmed while a check can't run yet (its tooltip says when it can). The
 bottom row has **Open Clawdmeter** and, on the right, an update icon with an
 orange dot while a newer release is out (it opens **Update** to install the
@@ -87,18 +89,86 @@ A firmware update preserves Bluetooth pairing. If the board already runs
 the latest release, you can continue without writing it again. On Linux,
 the flasher reports serial-port permission problems and how to resolve them.
 
+Boards with a USB serial chip, such as the M5Stack FIRE and Core2, the
+ESP32-2432S028R and S024C, the 4848S040 and the SenseCAP Indicator, aren't
+picked up on their own. Open **Flash → Choose its USB port**, select the port
+and then your model.
+
 ![Choose a board](../desktop/docs/screenshots/flash-identify.png)
 
-For a browser-based flash, download the board's merged `<env>-<version>.bin`
-from the release. In Chrome or Edge, open [Espressif's web flasher](https://espressif.github.io/esptool-js/),
-connect the board, select the image at address `0x0`, and choose **Program**.
-The web flasher does not check that the image matches the chip on your board.
-Pick the image for your exact board. For example, the S3 and C6 ePaper-1.54
-boards look alike but need different images.
+For a browser install, use an ESP Web Tools installer with the
+`webtools-<board>.json` manifest for your exact model. It selects the
+matching boot files, application and board preset. The S3 and C6
+ePaper-1.54 boards look alike but use different chips. If you only have
+the release files, use **Flash** in the desktop app, or add each file listed
+in `webtools-<board>.json` at its offset in
+[Espressif's web flasher](https://espressif.github.io/esptool-js/). Writing a
+`shared_*.bin` file at address zero would overwrite the boot area.
+
+### Wire your own display
+
+Use an ESP32, ESP32-S3 or ESP32-C6 with at least 4 MB of flash and a
+separately powered display module. For a board with a built-in display,
+choose its model in **Flash** to keep its buttons, power management and touch support.
+
+1. Connect a classic ESP32 through its USB serial adapter, or use the native USB
+   port on an S3 or C6. Open **Flash → Set up a custom board**.
+   Choose the controller, then select the USB port if prompted. Flash checks
+   your choice against the chip.
+2. Choose the screen by driver, resolution and bus. For a round CO5300
+   with 466×466 pixels, also match the module size so the image is centered.
+3. Match the GPIOs to your wiring. On SPI screens, SCK and MOSI may be
+   labelled SCL and SDA. Choose **None** for a hardwired reset or backlight.
+   BL expects an active-high PWM input. QSPI uses D0–D3 and requires reset.
+4. Select **Review firmware**, check the pins and install. Keep USB connected
+   until Flash verifies the saved settings.
+
+| Bus | Driver | Screen profiles |
+| --- | --- | --- |
+| SPI | ST7789 | 135×240, 170×320, 172×320, 240×240, 240×284, 240×320 |
+| SPI | ILI9341, ILI9342C or ILI9342E | 240×320 for ILI9341, 320×240 for ILI9342C/E |
+| SPI | ST7796 or JD9853 | 320×480 for ST7796, 172×320 for JD9853 |
+| QSPI | CO5300 | 368×448, 410×502, 466×466 round (two variants), 480×480 |
+| QSPI | SH8601 or RM690B0 | 368×448 or 466×466 round for SH8601, 450×600 for RM690B0 |
+
+If your hardware is missing, expand **Controller not listed?**, **Board not detected?**
+or **Screen not listed?** and choose **Copy prompt**. Paste it into your coding
+agent with a product link or datasheet. The prompt includes the controller family
+when known. It omits USB paths, device addresses and wiring.
+
+QSPI modules stay upright. The 135×240 screen supports 0° and 180°.
+Other SPI screens support all four rotations. If you’re changing the wiring
+on an existing build, disconnect the old screen before setup. Power down
+before attaching the replacement. The board can drive its saved pins until it
+receives the new settings.
+
+For example, [alexscemo’s 1.9″ ST7789 build](https://github.com/HermannBjorgvin/Clawdmeter/pull/242)
+uses 170×320, CS on GPIO 15, DC on GPIO 2 and an initial rotation of 180°.
+The other settings match the classic ESP32 defaults.
+
+![Choose a controller](../desktop/docs/screenshots/flash-controller.png)
+
+![Custom ESP32 wiring editor](../desktop/docs/screenshots/flash-wiring.png)
+
+A rotation chosen in **Device** takes precedence when Bluetooth reconnects.
+For updates, reconnect over USB. On a classic ESP32, choose **Set up a custom
+board → Update a configured board** and select the port.
+The app reads the display and wiring from the board, even on another computer.
+Select **Continue** to keep them or **Change display or wiring** to edit them.
+If setup was interrupted or the saved settings were erased, enter the wiring again.
+If the board won’t enter the bootloader, hold **BOOT**, tap **EN**, then
+release **BOOT** when the write starts.
+
+To clear Bluetooth pairings, hold **BOOT** for 3 seconds and release. Tap it for
+brightness on AMOLEDs and screens with a wired backlight. Custom boards have
+no touch input and use USB for firmware updates.
 
 ### Update over Bluetooth
 
-Once a board runs firmware that supports it, later updates need no cable.
+Bluetooth can carry usage data even when updates require USB.
+An update needs a second space in flash to hold the new firmware while
+the board keeps a working copy for recovery.
+
 With the board connected over Bluetooth, open **Flash** (or follow the
 update notice in the tray or on the Overview): the page leads with **Update
 over Bluetooth**, naming the board, the version it runs and the latest
@@ -116,9 +186,10 @@ on the computer's Bluetooth. Pairing and settings are kept.
   opens Flash.
 - The first firmware with Bluetooth updates has to be installed over USB.
   Until then the Flash page says so under the USB prompt.
-- Boards with 4 MB of flash (the Sunton ESP32-2432S024C and ESP32-2432S028R,
-  and the non-touch Waveshare ESP32-C6-LCD-1.47) have no room for a second
-  copy of the firmware and update over USB only.
+- The two Sunton boards (ESP32-2432S024C and ESP32-2432S028R) and the
+  non-touch Waveshare ESP32-C6-LCD-1.47 use a 4 MB layout with space
+  for one firmware copy. Update them over USB. Custom setups use that
+  same layout even on controllers with more flash.
 - The RGB-panel boards (Waveshare ESP32-S3-Touch-LCD-4, LCD-2.1 and LCD-2.8C,
   the 4848S040 and the SenseCap Indicator D1L) update over USB only for now:
   writing flash pauses their screen refresh, and a Bluetooth update hasn't
@@ -126,10 +197,18 @@ on the computer's Bluetooth. Pairing and settings are kept.
 - Keep the board on and near the computer. If the transfer stops partway
   (the link drops, you choose **Cancel**, or the board loses power), the
   board keeps the firmware it had.
-- The new firmware is kept once the board has reconnected to your computer
-  and taken the app's first update (or a minute after reconnecting). If it
-  can't get that far, turn the board off and on: it goes back to the
-  previous firmware. A USB flash always works as a fallback.
+- Moving from 2.9.0, 2.9.1 or 2.9.2 firmware to v3? Install the
+  [latest desktop app](https://github.com/HermannBjorgvin/Clawdmeter/releases/latest)
+  first. Older apps may offer a desktop download for 2.9.2, which only
+  exists as firmware. You can go straight to v3 over Bluetooth on a
+  compatible board with official firmware. Use USB for a custom build.
+- Firmware 2.9.2 shows a reminder at startup for 15 seconds. Tap the
+  screen or press a supported input button to dismiss it early. It goes away
+  permanently when you install v3 firmware.
+- Leave the app running until it confirms the board and version after
+  restart. If the board resets first or gets no confirmation within
+  three minutes, it returns to the previous firmware. If Bluetooth
+  doesn't reconnect, try pairing again or use USB.
 - Only the computer the board is paired with can start an update, only with
   firmware built for that board, and only after someone allows it on the
   board itself. Nothing is installed without that tap or press.
@@ -375,7 +454,14 @@ menu. The device draws it in the chosen theme's own purple (**Fable** under
 Dark or Light theme's, whichever matches your computer's light or dark
 appearance. Fable's limit is half the weekly limit, so the strip grows to the middle of the
 bar as Fable is used: when it reaches the middle, Fable is used up for the
-week, while the rest of the bar still shows the overall weekly usage. Its
+week, while the rest of the bar still shows the overall weekly usage. The
+device also gives Fable's own number at the right end of that bar's reset
+line, behind a dot in the strip's colour: **● 100%** means Fable is used up
+for the week. It shows from 1 %, so it can come a little before the strip
+on a nearly empty weekly bar. It's the size of the reset line's text. The
+AMOLED 1.8 and 2.06, the round boards and the narrow LCD-1.47, T-Display S3
+and M5StickS3 have no room for it, so the strip shows alone there, and the
+longer **Time** and **Both** reset lines leave room on fewer boards. The strip's
 right end is straight; it never runs past the weekly fill, and it fills
 all of it when Fable is all you used (within a point and a half, since the
 two numbers are rounded separately). On the device it waits until the fill
@@ -384,6 +470,16 @@ quick usage check rarely reports Fable, so the strip can trail the weekly
 fill until the next full usage reading, near the end of that window at the
 latest. With no Fable reading yet there's no strip. The e-paper board
 doesn't draw it.
+
+The Overview and the macOS tray menu also give Fable's own number at the
+right of the Weekly meter's reset line, behind a dot in the strip's colour:
+**Fable 100%** means Fable is used up for the week. On the Overview, hover
+the (i) after it for what the strip means. It shows at 0 % too, where
+there's no strip yet. It comes from the same reading as the strip, so it
+can trail the same way while a 5-hour window runs: after a weekly reset in
+the middle of one, it reads 0 % until that next full reading. On Linux and
+Windows it ends the Weekly row of the tray menu (`Weekly  91% · resets in
+… · Fable 100%`), and on every system it's in the tray icon's tooltip.
 
 **Several accounts.** With more than one account on the Accounts page, the
 device shows one at a time. By default it's the most recent account: the
@@ -455,7 +551,9 @@ boards keep their picture and ignore the setting.
 
 The device names what the session is waiting for in one short line:
 **Question for you**, **Permission needed!**, **Waiting for you!** (an idle
-prompt) or **MCP request!**. The test alert says **Clawdmeter test alert**.
+prompt), **MCP request!** or **Check Claude Code** (another kind of
+notification). Notifications that need nothing from you, such as a background
+session that finished or failed, don't alert. The test alert says **Clawdmeter test alert**.
 
 A tap or the device's two-minute timeout dismisses the alert on the device
 and tells the app to clear it from the tray too. Answering also clears the
@@ -563,7 +661,7 @@ seconds and preserves comments and unknown keys when saving.
 | `display_sleep` | `off` | When the device's panel goes dark on its own while plugged in: `quiet` through the quiet hours, `computer` while the Bluetooth link to the computer is down (it is asleep, off or out of range). Set with **Display sleep** on the Device page. |
 | `quiet_from`, `quiet_to` | `23:00`, `07:00` | The quiet hours of `display_sleep = quiet`, 24-hour `HH:MM` in this computer's time; they run past midnight when `quiet_to` is the earlier, and the same time for both means never. Set with the hour and minute fields under **Display sleep** on the Device page. |
 | `rotation` | unset | `auto` turns the picture with the board (its motion sensor; on the AMOLED 1.32, its BOOT button); `0`–`3` fixes it at that many quarter turns clockwise from upright. Unset: nothing is sent and the board keeps its own. A board that can't show the value ignores it. Set with **Display orientation** on the Device page. |
-| `menu_bar_usage` | `off` | macOS: `on` shows the higher of the session and weekly percentages beside the menu bar icon (spend, on a spend-capped account), so the limit closest to stopping you. Set with **Show usage in the menu bar** on the Settings page. |
+| `menu_bar_usage` | `off` | macOS: `on` shows the higher of the session and weekly percentages beside the menu bar icon (spend, on a spend-capped account), so the limit closest to stopping you, then Fable's weekly % when the account has a Fable limit (`91% · 100%`, without the name, to keep the title short). Fable is kept apart rather than counted in the higher of the two, since a used-up Fable limit stops only Fable. Set with **Show usage in the menu bar** on the Settings page. |
 | `theme` | `system` | The device's colours, Clawd's included: `system` (Dark or Light, following this computer's light or dark mode, and switching when it does; `clawd`, the old default, means the same), `dark` (the board's own palette), `light`, `catppuccin_mocha`, `dracula`, `gruvbox`, `monokai`, `nord`, `one_dark`, `solarized` (Solarized Dark or Light, following the mode like `system`), `solarized_dark`, `solarized_light`, `tokyo_night`, or `custom` for the `color_*` keys below. Set with **Colors** on the Device page. |
 | `color_<name>` | the default palette | The custom theme's colours as `rrggbb` (no `#`, which starts a comment): `color_bg`, `color_panel`, `color_text`, `color_dim`, `color_accent`, `color_green`, `color_amber`, `color_red`, `color_bar_bg`, `color_clawd`, `color_eye`, `color_fable` (the Fable strip in the weekly bar). Used only with `theme = custom` and kept while a preset is chosen. Set with **Custom +** under **Colors** on the Device page (a swatch or a typed hex code). The first time, Custom starts from the theme you're on and writes all twelve keys; from then on it keeps its own colours. A custom theme saved before `color_fable` existed starts it at the Dark theme's violet. |
 | `codex_dirs` | `~/.codex` when signed in | Comma-separated Codex folders (a trial). Absent: the Codex CLI's folder (`$CODEX_HOME`, else `~/.codex`) when it has an `auth.json`; empty: none. |
@@ -574,7 +672,7 @@ seconds and preserves comments and unknown keys when saving.
 | `update_check` | `on` | Check for firmware and app releases every 6 hours (an hour after a check that couldn't reach GitHub). |
 | `skipped_update` | unset | The app release you chose to skip, such as `v2.5.0`. The sidebar stops mentioning it; a later release is announced again. |
 | `skipped_firmware` | unset | The firmware release you skipped on the Overview, such as `v2.5.0`. The Overview and the Flash item stop mentioning it; the Device page and the tray menu still offer it, and a later release is announced again. |
-| `alert_on` | `permission, question, elicitation` | Which waits alert on the device and tray: `permission`, `question`, `idle`, `elicitation` (MCP input), or `none`. Set on the Hooks page. Other notification types follow `permission`. |
+| `alert_on` | `permission, question, elicitation` | Which waits alert on the device and tray: `permission`, `question`, `idle`, `elicitation` (MCP input), or `none`. Set on the Hooks page. Other notification types that may need you follow `permission`. |
 | `release_repo` | `HermannBjorgvin/Clawdmeter` | GitHub repository used for firmware releases. |
 | `onboarding_done` | unset | `true` after setup is finished or skipped. |
 

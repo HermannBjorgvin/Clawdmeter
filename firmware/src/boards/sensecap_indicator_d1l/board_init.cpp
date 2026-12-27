@@ -3,7 +3,11 @@
 #include <Arduino.h>
 #include <Wire.h>
 
-extern "C" void board_init(void) {
+namespace CLAWD_BOARD {
+
+void board_init(void) {
     Wire.begin(IIC_SDA, IIC_SCL);
     io_expander_init();
 }
+
+}  // namespace CLAWD_BOARD

@@ -4,6 +4,8 @@
 #include "board.h"
 #include "../../hal/imu_hal.h"
 
+namespace CLAWD_BOARD {
+
 // Rotation the panel's MADCTL is set to right now (display.cpp). touch.cpp
 // maps through this, not the IMU, so touch never runs ahead of the picture.
 uint8_t lcd_applied_rotation(void);
@@ -26,3 +28,5 @@ static inline uint8_t lcd_effective_rotation(void) {
     return (uint8_t)(LCD_ROTATION & 3);
 #endif
 }
+
+}  // namespace CLAWD_BOARD

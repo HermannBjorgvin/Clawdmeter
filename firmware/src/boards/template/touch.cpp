@@ -3,6 +3,8 @@
 #include <Arduino.h>
 #include <Wire.h>
 
+namespace CLAWD_BOARD {
+
 // TODO: replace the body with a driver for your controller. Two patterns:
 //   1. A library (SensorLib's CSTxxx, TAMC_GT911, etc.) — add to lib_deps
 //      in platformio.ini, mirror the AMOLED-2.16 port's touch.cpp.
@@ -37,3 +39,5 @@ void touch_hal_read(uint16_t* x, uint16_t* y, bool* pressed) {
     *y = touch_y;
     *pressed = touch_pressed;
 }
+
+}  // namespace CLAWD_BOARD

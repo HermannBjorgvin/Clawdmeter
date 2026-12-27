@@ -2,6 +2,7 @@
 #include "orientation.h"
 #include "hal/board_caps.h"
 #include <Arduino.h>
+#include "hal/console.h"
 
 static DisplayGeometry geo = { 0, 0 };
 static lv_display_t* lv_disp = nullptr;
@@ -45,7 +46,7 @@ void display_geometry_apply_turn(uint8_t turn) {
         lv_display_set_resolution(lv_disp, w, h);
         if (relayout_hook) relayout_hook();
         relayouts++;
-        Serial.printf("Display: %dx%d (turn %u), relayout %lu ms\n", w, h, (unsigned)turn,
+        device_console().printf("Display: %dx%d (turn %u), relayout %lu ms\n", w, h, (unsigned)turn,
                       (unsigned long)(millis() - t0));
     }
     lv_obj_invalidate(lv_screen_active());

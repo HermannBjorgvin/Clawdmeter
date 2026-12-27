@@ -285,6 +285,28 @@ pub fn fable_color(dark: bool) -> u32 {
     preset.colors.get(ColorToken::Fable)
 }
 
+/// What the (i) beside the Fable number explains on hover: why its strip
+/// stops at the middle of the Weekly bar. The Overview only: the macOS tray
+/// panel shows the number with no hover text.
+const FABLE_TIP: &str = "Fable has its own weekly limit, half of your weekly limit.\nIts purple strip reaches the middle of the bar when it's used up.";
+// FABLE_TIP says "half".
+const _: () = assert!(FABLE_WEEKLY_SHARE_PCT == 50);
+
+/// Fable on a Weekly meter: its % for the strip
+/// ([`StatusSnapshot::shown_fable`]) and its number for the reset line
+/// ([`StatusSnapshot::fable_label`]).
+#[derive(Default)]
+struct Fable {
+    pct: Option<u32>,
+    label: Option<String>,
+}
+
+impl Fable {
+    fn of(s: &StatusSnapshot) -> Self {
+        Fable { pct: s.shown_fable(), label: s.fable_label() }
+    }
+}
+
 /// One usage panel as the device draws it: the big percentage at the top
 /// left, the label as a pill at the top right, the track and fill, and the
 /// reset line. `fable` draws the Fable overlay over the fill as the device
@@ -292,15 +314,39 @@ pub fn fable_color(dark: bool) -> u32 {
 /// as the overlay, so its left end is the fill's rounded end and its right
 /// end straight, or, where it reaches the fill's end, the fill's own rounded
 /// corners. Shaped like the fill even where GPUI narrows the corners of a
-/// short one, so it never shows outside it.
-fn meter(t: &Theme, label: &'static str, pct: Option<u32>, fable: Option<u32>, reset: String) -> impl IntoElement {
+/// short one, so it never shows outside it. Its number sits at the right of
+/// the reset line ([`fable_note`]).
+fn meter(t: &Theme, label: &'static str, pct: Option<u32>, fable: Fable, reset: String) -> impl IntoElement {
     meter_in(t, label, pct, fable, reset, fill(t, pct.unwrap_or(0)))
 }
 
 /// A Codex account's meter: white / neutral, as the device marks data from
 /// the GPT side, and never a Fable strip (Fable is Claude's).
 fn codex_meter(t: &Theme, label: &'static str, pct: Option<u32>, reset: String) -> impl IntoElement {
-    meter_in(t, label, pct, None, reset, codex_fill(t))
+    meter_in(t, label, pct, Fable::default(), reset, codex_fill(t))
+}
+
+/// "● Fable 40% (i)" at the right of the Weekly reset line: the strip's
+/// legend in its colour, Fable's own number, and an info icon with
+/// [`FABLE_TIP`] on hover (the text itself has none).
+fn fable_note(t: &Theme, label: String) -> impl IntoElement {
+    div()
+        .debug_selector(|| "fable-note".into())
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .gap(px(6.))
+        .child(div().flex_shrink_0().size(px(8.)).rounded(px(R_PILL)).bg(rgb(fable_color(t.dark))))
+        .child(label)
+        .child(
+            div()
+                .id("fable-info")
+                .debug_selector(|| "fable-info".into())
+                .flex_shrink_0()
+                .ml(px(2.))
+                .tooltip(tooltip(FABLE_TIP))
+                .child(icon("info", 15., t.mute)),
+        )
 }
 
 /// A Codex account's bar fill: the text colour, white on dark, as the
@@ -309,17 +355,11 @@ pub fn codex_fill(t: &Theme) -> Rgba {
     t.text
 }
 
-fn meter_in(
-    t: &Theme,
-    label: &'static str,
-    pct: Option<u32>,
-    fable: Option<u32>,
-    reset: String,
-    fill: Rgba,
-) -> gpui::Div {
+fn meter_in(t: &Theme, label: &'static str, pct: Option<u32>, fable: Fable, reset: String, fill: Rgba) -> gpui::Div {
     let value = pct.map_or_else(|| "--%".to_owned(), |p| format!("{p}%"));
     let frac = pct.unwrap_or(0).min(100) as f32 / 100.;
-    let fable = fable_extent(fable, pct.unwrap_or(0)).map(|(f, _)| {
+    let note = fable.label.map(|l| fable_note(t, l));
+    let fable = fable_extent(fable.pct, pct.unwrap_or(0)).map(|(f, _)| {
         let strip = div().h_full().w(relative(frac / f)).rounded(px(4.)).bg(rgb(fable_color(t.dark)));
         div().absolute().top_0().left_0().h_full().w(relative(f)).overflow_hidden().child(strip)
     });
@@ -359,7 +399,18 @@ fn meter_in(
                 .child(div().h_full().w(relative(frac)).rounded(px(4.)).bg(fill))
                 .children(fable),
         )
-        .child(div().mt(px(8.)).text_size(px(15.)).text_color(t.dim).child(reset))
+        .child(
+            div()
+                .mt(px(8.))
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(12.))
+                .text_size(px(15.))
+                .text_color(t.dim)
+                .child(reset)
+                .children(note),
+        )
 }
 
 /// What the Resets card lists in `cells` chips: each held credit's expiry
@@ -675,14 +726,20 @@ impl Render for OverviewView {
             // A spend-capped account has one meter, the spend; no 5-hour limit
             // (verified Ultra) leaves the week alone.
             let meters: Vec<_> = if s.spend {
-                vec![meter(&t, "Spend", s.session_pct, None, reset_text(s.spend_resets_at, now, "---"))]
+                vec![meter(&t, "Spend", s.session_pct, Fable::default(), reset_text(s.spend_resets_at, now, "---"))]
             } else {
                 let session = (!s.no_session_limit).then(|| {
-                    meter(&t, "Session", s.session_pct, None, reset_text(s.session_resets_at, now, "Not started"))
+                    meter(
+                        &t,
+                        "Session",
+                        s.session_pct,
+                        Fable::default(),
+                        reset_text(s.session_resets_at, now, "Not started"),
+                    )
                 });
                 session
                     .into_iter()
-                    .chain([meter(&t, "Weekly", s.week_pct, s.shown_fable(), reset_text(s.week_resets_at, now, "---"))])
+                    .chain([meter(&t, "Weekly", s.week_pct, Fable::of(&s), reset_text(s.week_resets_at, now, "---"))])
                     .collect()
             };
             page = page.child(div().flex().flex_col().gap(px(12.)).children(meters));
@@ -871,6 +928,12 @@ impl OverviewView {
     /// Whether the account drop-down is open (tests).
     pub fn account_menu_open(&self) -> bool {
         self.account_menu_open
+    }
+
+    /// The weekly % of the status it last read (tests).
+    #[cfg(test)]
+    pub fn read_week_pct(&self) -> Option<u32> {
+        self.snap.as_ref()?.week_pct
     }
 }
 

@@ -3,6 +3,8 @@
 #include <Arduino.h>
 #include <Wire.h>
 
+namespace CLAWD_BOARD {
+
 // Battery + charging come from the IP5306 power-bank IC over I2C. The IP5306
 // only exposes a coarse 4-LED fuel gauge (25/50/75/100 %), which is plenty for
 // the four-state battery icon. Hardware power on/off is handled by the IP5306
@@ -118,3 +120,5 @@ bool power_hal_pwr_released(void) {
     if (pwr_released_flag) { pwr_released_flag = false; return true; }
     return false;
 }
+
+}  // namespace CLAWD_BOARD

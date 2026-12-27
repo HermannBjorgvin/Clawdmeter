@@ -11,9 +11,11 @@
 #include "ble.h"
 #include "build_info.h"
 #include "hal/board_caps.h"
+#include "hal/console.h"
 #include "idle.h"
 #include "ota_proto.h"
 #include "ota_ui.h"
+#include "profile_store.h"
 
 // Arduino marks a freshly installed image as good during boot unless this
 // says to wait (initArduino in esp32-hal-misc.c). Waiting leaves the image
@@ -35,9 +37,8 @@ static const uint32_t DISCONNECT_AFTER_MS = 600;
 static const uint32_t RESTART_AFTER_MS = 1200;
 // How long "Update stopped" stays up.
 static const uint32_t FAILED_SHOW_MS = 4000;
-// A pending image is confirmed this long after the owner connected, even
-// with no payload yet (the app may not be running).
-static const uint32_t CONFIRM_AFTER_MS = 60000;
+// Reconnecting alone cannot prove the updater found the expected board.
+static const uint32_t ACCEPT_TIMEOUT_MS = 180000;
 // A duplicate chunk with nothing left to write repeats the last AT at most
 // this often (the AT for the last bytes may have been lost).
 static const uint32_t REACK_MS = 500;
@@ -63,11 +64,13 @@ static bool req_begin = false, req_end = false, req_drop = false, req_abort = fa
 static uint16_t drop_conn = NO_CONN;   // the connection req_drop is for
 static OtaBegin pending;
 static uint16_t pending_conn = NO_CONN, pending_mtu = 23;
-static volatile bool owner_link = false;
+static uint16_t accept_conn = NO_CONN;
 
 // Loop task only.
 static uint32_t slot_size = 0;
 static bool pending_verify = false;
+static bool accepted_this_boot = false;
+static uint32_t verify_since;
 static uint8_t* ring_buf = nullptr;
 static const esp_partition_t* target = nullptr;
 static esp_ota_handle_t handle = 0;
@@ -79,9 +82,6 @@ static uint32_t restart_at = 0;
 static uint32_t failed_at = 0;
 static bool failed_shown = false;
 static uint32_t awake_at = 0;
-static bool owner_seen = false;     // the loop has seen the owner's link
-static uint32_t owner_seen_at = 0;  // when it first did
-static bool payload_ok = false;
 // The update waiting to be allowed on the board (CONFIRMING), and who may
 // ask, the countdown, presses and the pause after an unanswered question.
 static OtaBegin asked;
@@ -111,10 +111,11 @@ void ota_init(void) {
     esp_ota_img_states_t st;
     if (running && esp_ota_get_state_partition(running, &st) == ESP_OK && st == ESP_OTA_IMG_PENDING_VERIFY) {
         pending_verify = true;
-        Serial.printf("OTA: new firmware in %s, kept once the owner's computer reconnects and a payload parses\n",
+        verify_since = millis();
+        device_console().printf("OTA: new firmware in %s, waiting for desktop confirmation\n",
                       running->label);
     }
-    Serial.printf("OTA: running from %s, update slot %lu bytes\n", running ? running->label : "?",
+    device_console().printf("OTA: running from %s, update slot %lu bytes\n", running ? running->label : "?",
                   (unsigned long)slot_size);
 }
 
@@ -135,10 +136,6 @@ bool ota_button_press(void) {
     if (allow) allowed = true;
     return used;
 }
-
-void ota_on_owner_link(void) { owner_link = true; }
-
-void ota_on_payload(void) { payload_ok = true; }
 
 void ota_on_disconnect(uint16_t conn) {
     portENTER_CRITICAL(&lock);
@@ -186,6 +183,15 @@ void ota_on_frame(const uint8_t* data, size_t len, uint16_t conn, uint16_t mtu) 
         }
         return;
     }
+    case OTA_OP_ACCEPT:
+        if (!ota_accepts_preset(data, len, CLAWD_ENV)) {
+            reply_error(OTA_ERR_WRONG_BOARD, conn);
+            return;
+        }
+        portENTER_CRITICAL(&lock);
+        accept_conn = conn;
+        portEXIT_CRITICAL(&lock);
+        return;
     case OTA_OP_BEGIN: {
         OtaBegin b;
         if (!ota_parse_begin(data, len, &b)) {
@@ -239,7 +245,7 @@ static void stop(OtaErr code, const char* why) {
     mbedtls_sha256_free(&sha);
     heap_caps_free(ring_buf);
     ring_buf = nullptr;
-    Serial.printf("OTA: stopped at %lu of %lu bytes: %s\n", (unsigned long)written, (unsigned long)image_size, why);
+    device_console().printf("OTA: stopped at %lu of %lu bytes: %s\n", (unsigned long)written, (unsigned long)image_size, why);
     if (code != OTA_ERR_NONE) reply_error(code, conn);
     show_failed();
 }
@@ -257,7 +263,7 @@ static void ask(const OtaBegin& b, uint16_t conn, uint16_t mtu) {
     ota_conn = conn;
     state = CONFIRMING;
     portEXIT_CRITICAL(&lock);
-    Serial.printf("OTA: %lu bytes for %s; waiting %d s for a tap or button press to allow it\n",
+    device_console().printf("OTA: %lu bytes for %s; waiting %d s for a tap or button press to allow it\n",
                   (unsigned long)b.size, b.env, OTA_CONFIRM_SECS);
     idle_note_activity();
     awake_at = millis();
@@ -274,7 +280,7 @@ static void unask(OtaErr code, const char* why) {
     state = IDLE;
     ota_conn = NO_CONN;
     portEXIT_CRITICAL(&lock);
-    Serial.printf("OTA: not allowed: %s\n", why);
+    device_console().printf("OTA: not allowed: %s\n", why);
     if (code != OTA_ERR_NONE) reply_error(code, asked_conn);
     show_failed();
 }
@@ -295,7 +301,7 @@ static OtaErr start(const OtaBegin& b, uint16_t conn, uint16_t mtu) {
     if (err != ESP_OK) {
         heap_caps_free(ring_buf);
         ring_buf = nullptr;
-        Serial.printf("OTA: esp_ota_begin failed: %s\n", esp_err_to_name(err));
+        device_console().printf("OTA: esp_ota_begin failed: %s\n", esp_err_to_name(err));
         return OTA_ERR_FLASH;
     }
     handle_open = true;
@@ -313,7 +319,7 @@ static OtaErr start(const OtaBegin& b, uint16_t conn, uint16_t mtu) {
     last_data_ms = millis();
     state = RECEIVING;
     portEXIT_CRITICAL(&lock);
-    Serial.printf("OTA: receiving %lu bytes into %s (mtu %u, window %lu)\n", (unsigned long)b.size, target->label,
+    device_console().printf("OTA: receiving %lu bytes into %s (mtu %u, window %lu)\n", (unsigned long)b.size, target->label,
                   mtu, (unsigned long)cap);
     idle_note_activity();
     awake_at = millis();
@@ -334,7 +340,7 @@ static void drain(void) {
         if (n == 0) return;
         const esp_err_t err = esp_ota_write(handle, stage, n);
         if (err != ESP_OK) {
-            Serial.printf("OTA: esp_ota_write failed: %s\n", esp_err_to_name(err));
+            device_console().printf("OTA: esp_ota_write failed: %s\n", esp_err_to_name(err));
             stop(err == ESP_ERR_OTA_VALIDATE_FAILED ? OTA_ERR_INVALID : OTA_ERR_FLASH, "write failed");
             return;
         }
@@ -370,13 +376,13 @@ static void finish(uint16_t conn) {
     esp_err_t err = esp_ota_end(handle);
     handle_open = false;
     if (err != ESP_OK) {
-        Serial.printf("OTA: esp_ota_end failed: %s\n", esp_err_to_name(err));
+        device_console().printf("OTA: esp_ota_end failed: %s\n", esp_err_to_name(err));
         stop(err == ESP_ERR_OTA_VALIDATE_FAILED ? OTA_ERR_INVALID : OTA_ERR_FLASH, "image rejected");
         return;
     }
     err = esp_ota_set_boot_partition(target);
     if (err != ESP_OK) {
-        Serial.printf("OTA: esp_ota_set_boot_partition failed: %s\n", esp_err_to_name(err));
+        device_console().printf("OTA: esp_ota_set_boot_partition failed: %s\n", esp_err_to_name(err));
         stop(OTA_ERR_FLASH, "couldn't switch the boot slot");
         return;
     }
@@ -387,7 +393,7 @@ static void finish(uint16_t conn) {
     portEXIT_CRITICAL(&lock);
     heap_caps_free(ring_buf);
     ring_buf = nullptr;
-    Serial.printf("OTA: %lu bytes verified, restarting into %s\n", (unsigned long)written, target->label);
+    device_console().printf("OTA: %lu bytes verified, restarting into %s\n", (unsigned long)written, target->label);
     uint8_t out[8];
     reply(out, ota_reply_done(out), conn);
     // No new link to the old firmware in the second before the restart: the
@@ -397,27 +403,14 @@ static void finish(uint16_t conn) {
     restart_at = millis();
 }
 
-static void confirm(const char* why) {
-    pending_verify = false;
-    const esp_err_t err = esp_ota_mark_app_valid_cancel_rollback();
-    Serial.printf("OTA: %s, firmware confirmed (%s)\n", why, esp_err_to_name(err));
-}
-
 void ota_tick(void) {
-    // The owner reached us over this image, and the app's first payload
-    // went through (or a minute passed without one): keep it. Done here, not
-    // in the BLE callback, so the loop has run too; waiting for a payload
-    // means an image that crashes on one still goes back.
-    if (pending_verify && owner_link) {
-        if (!owner_seen) {
-            owner_seen = true;
-            owner_seen_at = millis();
-        }
-        if (payload_ok) confirm("owner reconnected and a payload parsed");
-        else if (millis() - owner_seen_at >= CONFIRM_AFTER_MS) confirm("owner connected for a minute");
-    }
+    // Only an encrypted owner write after the desktop checked INFO can
+    // accept a pending boot. HID reconnects and normal payloads do not.
+    if (pending_verify && millis() - verify_since >= ACCEPT_TIMEOUT_MS) profile_store_rollback();
 
     portENTER_CRITICAL(&lock);
+    const uint16_t accept = accept_conn;
+    accept_conn = NO_CONN;
     // A drop counts only for the connection the update (or its question) is
     // on, checked again after a BEGIN in this pass asks.
     const bool begin = req_begin, end = req_end, abort_req = req_abort;
@@ -427,6 +420,24 @@ void ota_tick(void) {
     const uint16_t conn = pending_conn, mtu = pending_mtu;
     req_begin = req_end = req_drop = req_abort = false;
     portEXIT_CRITICAL(&lock);
+
+    if (accept != NO_CONN && state == IDLE) {
+        if (pending_verify) {
+            if (!profile_store_commit() || esp_ota_mark_app_valid_cancel_rollback() != ESP_OK)
+                profile_store_rollback();
+            pending_verify = false;
+            accepted_this_boot = true;
+            device_console().println("OTA: desktop confirmed the installed preset");
+        }
+        // Re-ack a lost notification only during this boot. A rolled-back
+        // reinstall can have exactly the same preset and version.
+        if (accepted_this_boot) {
+            const uint8_t accepted = OTA_REPLY_ACCEPTED;
+            reply(&accepted, 1, accept);
+        } else {
+            reply_error(OTA_ERR_INVALID, accept);
+        }
+    }
 
     if (state == RESTARTING) {
         const uint32_t since = millis() - restart_at;
@@ -441,9 +452,9 @@ void ota_tick(void) {
     if (state == RECEIVING && (drop || abort_req)) stop(OTA_ERR_NONE, drop ? "link lost" : "cancelled by the app");
     if (state == CONFIRMING && (drop || abort_req)) unask(OTA_ERR_NONE, drop ? "link lost" : "cancelled by the app");
     if (begin) {
-        const OtaErr check = ota_check_begin(&b, CLAWD_ENV, slot_size);
+        const OtaErr check = pending_verify ? OTA_ERR_BUSY : ota_check_begin(&b, CLAWD_ENV, slot_size);
         if (check != OTA_ERR_NONE) {
-            Serial.printf("OTA: refused %lu bytes for %s (error %d)\n", (unsigned long)b.size, b.env, (int)check);
+            device_console().printf("OTA: refused %lu bytes for %s (error %d)\n", (unsigned long)b.size, b.env, (int)check);
             reply_error(check, conn);
         } else if (state == RECEIVING && conn != ota_conn) {
             // Another connection can't cut into a running update.
@@ -465,7 +476,7 @@ void ota_tick(void) {
                 break;
             }
             case OTA_GATE_BUSY:
-                Serial.println("OTA: refused a BEGIN: another connection's question, or a cooldown");
+                device_console().println("OTA: refused a BEGIN: another connection's question, or a cooldown");
                 reply_error(OTA_ERR_BUSY, conn);
                 break;
             }
@@ -480,11 +491,7 @@ void ota_tick(void) {
         if (allowed) {
             allowed = false;
             ota_gate_end(&gate, true, now);
-            // ESP-IDF won't write the other slot while this image is
-            // unconfirmed; someone allowing an update on it is here and the
-            // owner's link works.
-            if (pending_verify) confirm("an update was allowed on the board");
-            Serial.println("OTA: allowed on the board");
+            device_console().println("OTA: allowed on the board");
             const OtaErr err = start(asked, asked_conn, asked_mtu);
             if (err != OTA_ERR_NONE) {
                 portENTER_CRITICAL(&lock);

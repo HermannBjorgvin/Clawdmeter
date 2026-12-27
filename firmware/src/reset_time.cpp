@@ -87,8 +87,7 @@ static void fill(char* s, ResetTimeWidth width, void* ctx) {
     }
 }
 
-bool reset_time_fits(ResetTimeMode mode, int clock_fmt, bool day, ResetTimeWidth width, void* ctx, int max_w) {
-    if (mode == RESET_TIME_COUNTDOWN) return true;
+int reset_time_widest(ResetTimeMode mode, int clock_fmt, bool day, ResetTimeWidth width, void* ctx) {
     const char* wday = nullptr;
     if (day) {
         wday = DAYS[0];
@@ -103,20 +102,32 @@ bool reset_time_fits(ResetTimeMode mode, int clock_fmt, bool day, ResetTimeWidth
     const char* const clocks24[] = {"0#:M#", "1#:M#", "2F:M#"};   // padded: 00-09
     const char* const* clocks = clock_fmt == 12 ? clocks12 : clocks24;
     const int n_clocks = clock_fmt == 12 ? 2 : 3;
+    int widest = 0;
     for (int c = 0; c < n_counts; c++) {
         char count[16];
         snprintf(count, sizeof(count), "%s", counts[c]);
         fill(count, width, ctx);
+        char line[64];
+        if (mode == RESET_TIME_COUNTDOWN) {
+            snprintf(line, sizeof(line), "Resets in %s", count);
+            const int w = width(line, ctx);
+            if (w > widest) widest = w;
+            continue;
+        }
         for (int i = 0; i < n_clocks; i++) {
             char clock[12];
             snprintf(clock, sizeof(clock), "%s", clocks[i]);
             fill(clock, width, ctx);
-            char line[64];
             compose(line, sizeof(line), mode, count, wday, clock);
-            if (width(line, ctx) > max_w) return false;
+            const int w = width(line, ctx);
+            if (w > widest) widest = w;
         }
     }
-    return true;
+    return widest;
+}
+
+bool reset_time_fits(ResetTimeMode mode, int clock_fmt, bool day, ResetTimeWidth width, void* ctx, int max_w) {
+    return mode == RESET_TIME_COUNTDOWN || reset_time_widest(mode, clock_fmt, day, width, ctx) <= max_w;
 }
 
 ResetTimeMode reset_time_shown(ResetTimeMode mode, int clock_fmt, bool day, ResetTimeWidth width, void* ctx,

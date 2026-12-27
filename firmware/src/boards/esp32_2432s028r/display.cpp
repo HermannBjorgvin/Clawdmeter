@@ -5,6 +5,8 @@
 #include <Arduino.h>
 #include <Arduino_GFX_Library.h>
 
+namespace CLAWD_BOARD {
+
 // ILI9341 over plain 4-wire SPI on the ESP32's native HSPI pins. Same shape as
 // the LCD-1.54 ST7789 port — Arduino_GFX hides the bus, the panel has no
 // brightness command so brightness is LEDC PWM on the backlight GPIO, and
@@ -89,3 +91,5 @@ void display_hal_tick(void) {
 void display_hal_round_area(int32_t* x1, int32_t* y1, int32_t* x2, int32_t* y2) {
     (void)x1; (void)y1; (void)x2; (void)y2;
 }
+
+}  // namespace CLAWD_BOARD

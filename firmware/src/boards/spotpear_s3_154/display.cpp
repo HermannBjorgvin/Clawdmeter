@@ -3,6 +3,8 @@
 #include <Arduino.h>
 #include <Arduino_GFX_Library.h>
 
+namespace CLAWD_BOARD {
+
 // SpotPear 1.54" MUMA — plain 4-wire SPI ST7789 (240x240 IPS). No QSPI, no
 // AMOLED brightness command, no CPU rotation. Backlight is a GPIO driven by
 // LEDC PWM and is ACTIVE-LOW (LCD_BL_INVERT), so brightness duty is inverted.
@@ -54,3 +56,5 @@ void display_hal_round_area(int32_t* x1, int32_t* y1, int32_t* x2, int32_t* y2) 
     // ST7789 has no even-alignment requirement — leave the area as-is.
     (void)x1; (void)y1; (void)x2; (void)y2;
 }
+
+}  // namespace CLAWD_BOARD

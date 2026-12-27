@@ -4,6 +4,8 @@
 #include <Arduino.h>
 #include <Arduino_GFX_Library.h>
 
+namespace CLAWD_BOARD {
+
 // 466x466 round panel. Reset is a direct GPIO (LCD_RESET), so the GFX driver
 // drives it; unlike the 1.8 port we do NOT pass GFX_NOT_DEFINED.
 //
@@ -79,3 +81,5 @@ void display_hal_round_area(int32_t* x1, int32_t* y1, int32_t* x2, int32_t* y2) 
     *x2 = *x2 | 1;
     *y2 = *y2 | 1;
 }
+
+}  // namespace CLAWD_BOARD

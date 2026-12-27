@@ -2,6 +2,8 @@
 #include "board.h"
 #include <Arduino.h>
 
+namespace CLAWD_BOARD {
+
 // No PMU on this kit — the ETA6098 charger is a standalone part that exposes
 // nothing over I2C and has no CHG/STAT pin broken out, so charging / VBUS
 // state is unknowable and both report false. Battery percentage comes from
@@ -109,3 +111,5 @@ bool power_hal_pwr_released(void) {
     if (pwr_released_flag) { pwr_released_flag = false; return true; }
     return false;
 }
+
+}  // namespace CLAWD_BOARD
