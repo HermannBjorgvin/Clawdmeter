@@ -138,7 +138,9 @@ The exchange:
 1. The app writes BEGIN with the shared application size, its SHA-256
    and the device's exact preset ID. USB boot sectors and preset data
    stay on the desktop. The board checks the ID and available space, then
-   answers CONFIRM and shows "Update firmware?" with a 30-second countdown.
+   answers CONFIRM and shows "Update firmware?" with a 30-second countdown,
+   with the ding once per question (silent in the quiet hours; the app's
+   Alert and Reset chime switches don't apply).
    Nothing is written until someone taps the screen or presses a button
    twice in quick succession; then the board starts a sequential write into
    the spare slot and answers READY. The question belongs to the connection
