@@ -19,8 +19,10 @@ use clawdmeter_core::backoff;
 use clawdmeter_core::codex::{self, CodexCache};
 use clawdmeter_core::engine::PollPlan;
 use clawdmeter_core::events::EventTail;
+use clawdmeter_core::history::prompts_by_day;
 use clawdmeter_core::platform::AppearanceWatch;
 use clawdmeter_core::probe;
+use clawdmeter_core::town::{self, LocalTime, Town};
 use clawdmeter_core::usage;
 use clawdmeter_core::{unix_now, Engine, EngineStatus, HostClock, Paths, Settings, WriteKind};
 use serde::{Deserialize, Serialize};
@@ -407,6 +409,29 @@ fn reload_settings(paths: &Paths, engine: &mut Engine, claude: &mut Option<PathB
     note_missing_folders(paths, engine);
 }
 
+/// What the device has said since the last time, in order.
+fn hear_device(events: &mut DeviceEvents, paths: &Paths, engine: &mut Engine, claude: &mut Option<PathBuf>, now: i64) {
+    while let Ok(ev) = events.try_recv() {
+        match ev {
+            DeviceEvent::Refresh => {
+                log::info!("refresh requested by device");
+                engine.on_device_empty(now);
+            }
+            DeviceEvent::Dismissed => {
+                log::info!("attention alert dismissed on the device");
+                engine.on_device_dismissed();
+            }
+            DeviceEvent::NextAccount => next_device_account(paths, engine, claude, now),
+            DeviceEvent::Ack => engine.on_device_accepted(),
+            DeviceEvent::Rejected => {
+                if engine.on_device_rejected() {
+                    log::warn!("the device couldn't read the last write; sending it again");
+                }
+            }
+        }
+    }
+}
+
 /// Tell the engine which listed folders don't exist, so it plans the idle
 /// source for them (the probe would create them). Checked with the settings,
 /// every few seconds.
@@ -495,8 +520,10 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
     let appearance = AppearanceWatch::spawn();
     let mut shown_appearance = None;
     let inbox = AttentionInbox::new(&paths.state_dir);
+    let mut kept_town = KeptTown { board: paths.town_file().exists(), ..Default::default() };
+    kept_town.follow(&paths, &mut engine);
     let (mut tail, seed) = EventTail::open(paths.events_log());
-    engine.seed_events(&seed);
+    engine.seed_events(&seed, unix_now());
     engine.set_hooks_installed(tail.exists());
     let cache = AddressCache::new(paths.ble_address_file());
     let link_opts = LinkOptions::default();
@@ -606,6 +633,7 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
             last_settings = now;
             reload_settings(&paths, &mut engine, &mut claude);
         }
+        kept_town.follow(&paths, &mut engine);
 
         // ---- fast clock ----
         if let Some(a) = appearance.known().filter(|a| shown_appearance != Some(*a)) {
@@ -613,6 +641,7 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
             shown_appearance = Some(a);
             engine.set_appearance(a);
         }
+        engine.set_utc_offset(clawdmeter_core::platform::utc_offset_secs());
         for ev in tail.poll() {
             log::debug!("hook {:?} {}", ev.kind, ev.session);
             engine.on_hook_event(&ev, now);
@@ -632,20 +661,7 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
 
         // ---- slow clock ----
         if let Some(rx) = device_events.as_mut() {
-            while let Ok(ev) = rx.try_recv() {
-                match ev {
-                    DeviceEvent::Refresh => {
-                        log::info!("refresh requested by device");
-                        engine.request_refresh(now);
-                    }
-                    DeviceEvent::Dismissed => {
-                        log::info!("attention alert dismissed on the device");
-                        engine.on_device_dismissed();
-                    }
-                    DeviceEvent::NextAccount => next_device_account(&paths, &mut engine, &mut claude, now),
-                    DeviceEvent::Ack => {}
-                }
-            }
+            hear_device(rx, &paths, &mut engine, &mut claude, now);
         }
         if polling.as_ref().is_some_and(JoinHandle::is_finished) {
             if let Ok(results) = polling.take().expect("checked").await {
@@ -655,6 +671,8 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
                     }
                 }
                 engine.on_poll_results(unix_now(), results);
+                kept_town.count_histories(&mut engine);
+                kept_town.save(&paths, &engine);
                 let blocks = engine.blocks(unix_now());
                 if blocks != saved_blocks {
                     if let Err(e) = backoff::save_blocks(&paths.usage_blocks_file(), &blocks) {
@@ -715,25 +733,18 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
                 Ok(Ok((l, rx))) => {
                     log::info!("connected to {} ({})", l.name().unwrap_or("device"), l.key());
                     device = l.info().cloned();
-                    if let Some(i) = &device {
-                        log::info!(
-                            "board: {} {}{}",
-                            i.env,
-                            i.ver,
-                            if i.can_update() { ", updates over Bluetooth" } else { "" }
-                        );
-                        // A pending boot must not replace the last known good record.
-                        if !matches!(firmware_update, Some(FirmwareUpdate::Restarting { .. })) {
-                            record_firmware(&paths, &i.env, &i.ver);
-                        }
-                    }
                     link_state = LinkState::Connected { key: l.key().to_owned(), name: l.name().map(str::to_owned) };
                     link = Some(l);
                     device_events = Some(rx);
                     reconnect.connected();
                     not_found_since = None;
-                    inbox.reset();
-                    engine.on_connected();
+                    take_board(&paths, &mut engine, &mut kept_town, device.as_ref(), firmware_update.as_ref());
+                    // A board that restarted has asked for everything while
+                    // the link was opened: heard after the first write, it
+                    // would get an alert in that twice.
+                    if let Some(rx) = device_events.as_mut() {
+                        hear_device(rx, &paths, &mut engine, &mut claude, now);
+                    }
                 }
                 Ok(Err(e)) => {
                     link_state = match &e {
@@ -782,7 +793,7 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
             }
             connecting = Some(tokio::spawn(async move { DeviceLink::open(&bt, &cache, &opts).await }));
         }
-        if let Some(l) = &link {
+        if let Some(l) = &mut link {
             if now - last_link_check >= LINK_CHECK_EVERY {
                 last_link_check = now;
                 if !l.is_connected().await {
@@ -792,6 +803,9 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
                     device = None;
                     link_state = LinkState::Searching;
                     reconnect.retry_in(now, 2);
+                } else if let Some(i) = l.late_info().await {
+                    device = Some(i.clone());
+                    take_board(&paths, &mut engine, &mut kept_town, device.as_ref(), firmware_update.as_ref());
                 }
             }
         }
@@ -837,7 +851,8 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
                 match confirm_restart(state, link.as_ref(), &mut acceptance, now).await {
                     Some(BootAction::Finished(next)) => {
                         if let FirmwareUpdate::Done { version, .. } = &next {
-                            record_firmware(&paths, env, version);
+                            let voxel = device.as_ref().is_some_and(DeviceInfo::can_voxel);
+                            record_firmware(&paths, env, version, voxel);
                         }
                         log::info!("firmware update: {next:?}");
                         firmware_update = Some(next);
@@ -910,8 +925,151 @@ pub async fn run(paths: Paths, mut commands: mpsc::UnboundedReceiver<Command>, s
     }
 }
 
-fn record_firmware(paths: &Paths, env: &str, version: &str) {
-    let rec = crate::ipc::FirmwareRecord { env: env.into(), ver: version.into() };
+/// The town of Voxel World and its file.
+#[derive(Default)]
+struct KeptTown {
+    /// What the file holds.
+    saved: String,
+    /// There is or was a board that can draw it.
+    board: bool,
+    /// And Voxel World is on, so it is counted ([`KeptTown::follow`]).
+    wanted: bool,
+    /// Its file can't be used: said once, and left alone.
+    given_up: bool,
+    /// That no answer shows the date was said.
+    told: bool,
+}
+
+/// Now, on this computer's clock.
+fn local_time() -> LocalTime {
+    LocalTime { now: unix_now(), utc_offset_secs: clawdmeter_core::platform::utc_offset_secs() }
+}
+
+impl KeptTown {
+    /// Count while Voxel World is on, for a board that can draw it. While it is
+    /// off neither the history nor the file is touched, and nothing is counted;
+    /// switched on again, the history says what was done meanwhile.
+    fn follow(&mut self, paths: &Paths, engine: &mut Engine) {
+        if self.board && engine.settings().voxel_world {
+            self.open(paths, engine);
+        } else if self.wanted {
+            self.wanted = false;
+            engine.drop_town();
+        }
+    }
+
+    /// Go on with the town in the file, and catch up with the days nobody
+    /// counted: Claude Code's history says on which of them it was prompted
+    /// ([`clawdmeter_core::history`]).
+    fn open(&mut self, paths: &Paths, engine: &mut Engine) {
+        if self.given_up || self.wanted {
+            return;
+        }
+        self.saved.clear();
+        let file = paths.town_file();
+        match town::load(&file) {
+            Ok(Some(mut t)) => {
+                self.saved = t.to_json();
+                let at = local_time();
+                let mut dirs = engine.settings().config_dirs.clone();
+                dirs.retain(|d| t.has_counted(d));
+                t.remember(&prompts_by_day(&dirs, at), at);
+                log::info!("town: {:?}", t.shown());
+                engine.set_utc_offset(at.utc_offset_secs);
+                engine.set_town(t);
+            }
+            Ok(None) => {}
+            Err(town::LoadError::Damaged) => {
+                log::warn!("{} is damaged; the town begins anew", file.display());
+                let _ = std::fs::rename(&file, file.with_extension("json.damaged"));
+            }
+            Err(e) => {
+                log::warn!("{}: {e}; the town isn't counted", file.display());
+                self.given_up = true;
+                return;
+            }
+        }
+        self.wanted = true;
+        self.count_histories(engine);
+        self.save(paths, engine);
+    }
+
+    /// The history of every account that hasn't been counted yet: of all of
+    /// them when the town begins, and later of one that was added. Once each,
+    /// and only when Claude has shown that the clock is right; until then the
+    /// board is told nothing and keeps what it has.
+    fn count_histories(&mut self, engine: &mut Engine) {
+        if self.no_date(engine) {
+            log::info!(
+                "the town isn't counted until the usage endpoint's answer shows this computer's date is right; \
+                 `claude -p /usage` doesn't tell"
+            );
+        }
+        let dirs = engine.settings().config_dirs.clone();
+        let counted = |t: &Town| dirs.iter().all(|d| t.has_counted(d));
+        if !self.wanted || engine.clock_right() != Some(true) || engine.town().is_some_and(counted) {
+            return;
+        }
+        let at = local_time();
+        let prompts = prompts_by_day(&dirs, at);
+        let mut town = match engine.town().cloned() {
+            Some(mut t) => {
+                let before: Vec<PathBuf> = dirs.iter().filter(|d| t.has_counted(d)).cloned().collect();
+                t.add_history(&prompts, &prompts_by_day(&before, at), at);
+                t
+            }
+            None => Town::begin(&prompts, at),
+        };
+        town.counts(&dirs);
+        log::info!("town: {:?}, prompts on {} days", town.shown(), prompts.len());
+        engine.set_town(town);
+    }
+
+    /// Whether to say now that Claude answered without showing the date right:
+    /// once.
+    fn no_date(&mut self, engine: &Engine) -> bool {
+        let tell = self.wanted && !self.told && engine.clock_right() == Some(false);
+        self.told |= tell;
+        tell
+    }
+
+    /// Write it when it has changed.
+    fn save(&mut self, paths: &Paths, engine: &Engine) {
+        let Some(json) = engine.town().map(Town::to_json).filter(|j| *j != self.saved) else { return };
+        match town::save(&paths.town_file(), &json) {
+            Ok(()) => self.saved = json,
+            Err(e) => log::warn!("couldn't save the town: {e}"),
+        }
+    }
+}
+
+/// The link is up, or its board has only now said what it is (`None`: it
+/// hasn't): remember it, and send it everything it has a use for.
+fn take_board(
+    paths: &Paths,
+    engine: &mut Engine,
+    kept_town: &mut KeptTown,
+    info: Option<&DeviceInfo>,
+    update: Option<&FirmwareUpdate>,
+) {
+    if let Some(i) = info {
+        log::info!("board: {} {}{}", i.env, i.ver, if i.can_update() { ", updates over Bluetooth" } else { "" });
+        // A pending boot must not replace the last known good record.
+        if !matches!(update, Some(FirmwareUpdate::Restarting { .. })) {
+            record_firmware(paths, &i.env, &i.ver, i.can_voxel());
+        }
+    }
+    let voxel = info.is_some_and(DeviceInfo::can_voxel);
+    if voxel {
+        kept_town.board = true;
+        kept_town.follow(paths, engine);
+    }
+    engine.set_voxel_board(voxel);
+    engine.on_connected();
+}
+
+fn record_firmware(paths: &Paths, env: &str, version: &str, voxel: bool) {
+    let rec = crate::ipc::FirmwareRecord { env: env.into(), ver: version.into(), voxel };
     if let Err(e) = crate::ipc::save_firmware_record(paths, &rec) {
         log::warn!("couldn't save the board's firmware version: {e}");
     }
@@ -1044,6 +1202,7 @@ mod tests {
             rev: String::new(),
             ota_slot: 1,
             ota_proto: 1,
+            voxel: 0,
         }
     }
 
@@ -1127,6 +1286,252 @@ mod tests {
         assert_eq!(err, "The board isn't connected over Bluetooth.");
         let future = FirmwareRequest { version: "v4.0.0".into(), ..req };
         assert!(start_update(None, &future).err().unwrap().contains("Update Clawdmeter first"));
+    }
+
+    // Without its info a board can't be sent the Voxel World setting. It gets
+    // that with the next write once the info has come.
+    #[test]
+    fn a_board_that_says_late_what_it_is_gets_its_settings() {
+        use clawdmeter_core::usage::{SessionLimit, Window};
+        let root = std::env::temp_dir().join(format!("cm-daemon-late-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let paths = Paths::under(&root);
+        std::fs::create_dir_all(&paths.state_dir).unwrap();
+        let a = root.join("a");
+        std::fs::write(
+            &paths.config_file,
+            format!("config_dirs = {}\ncodex_dirs =\nvoxel_world = true\n", a.display()),
+        )
+        .unwrap();
+        let now = unix_now();
+        let mut engine = Engine::new(Settings::load(&paths).unwrap());
+        let reading = clawdmeter_core::UsageReading {
+            session: Some(Window { pct: 10, resets_at: None }),
+            session_limit: SessionLimit::Applies,
+            clock_right: true,
+            ..Default::default()
+        };
+        engine.on_poll_results(now, vec![(a, Ok(reading))]);
+        let write = |e: &mut Engine, now| {
+            let w = e.next_write(now, HostClock::default())?;
+            e.mark_written(now, &w);
+            Some(w.payload)
+        };
+        let mut kept = KeptTown::default();
+        take_board(&paths, &mut engine, &mut kept, None, None);
+        assert_eq!(write(&mut engine, now).unwrap().vw, None);
+        assert!(write(&mut engine, now + 1).is_none());
+        assert!(crate::ipc::load_firmware_record(&paths).is_none());
+
+        let board = DeviceInfo { voxel: 1, ..info("v3.1.0") };
+        assert!(engine.town().is_none() && !paths.town_file().exists(), "nobody could see it");
+        take_board(&paths, &mut engine, &mut kept, Some(&board), None);
+        let p = write(&mut engine, now + 2).expect("at once");
+        assert_eq!((p.vw, p.tn, p.wn), (Some(1), Some(0), Some(0)));
+        assert!(paths.town_file().exists());
+        let rec = crate::ipc::load_firmware_record(&paths).unwrap();
+        assert_eq!((rec.ver.as_str(), rec.voxel), ("v3.1.0", true));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // The town begins with what Claude Code's history knows, once Claude has
+    // shown that the clock is right. It goes on after a restart, takes in the
+    // history of an account that was added, once, and is written only when it
+    // has changed.
+    #[test]
+    fn the_town_is_kept() {
+        use clawdmeter_core::usage::Window;
+        let root = std::env::temp_dir().join(format!("cm-daemon-town-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let paths = Paths::under(&root);
+        let (a, b) = (root.join("a"), root.join("b"));
+        std::fs::create_dir_all(&paths.state_dir).unwrap();
+        let config = |dirs: &str| {
+            std::fs::write(&paths.config_file, format!("config_dirs = {dirs}\ncodex_dirs =\nvoxel_world = true\n"))
+        };
+        config(&a.display().to_string()).unwrap();
+        // Full days: today and the two before it, and with the other account
+        // the ten before those.
+        let now = unix_now();
+        let secret = "nobody's business";
+        let history = |dir: &PathBuf, days: std::ops::Range<i64>| {
+            let line = |day| serde_json::json!({"display": secret, "timestamp": (now - day * 86_400) * 1000});
+            let prompts: Vec<String> = days.flat_map(|d| vec![format!("{}\n", line(d)); 25]).collect();
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::write(dir.join("history.jsonl"), prompts.concat()).unwrap();
+        };
+        history(&a, 0..3);
+        history(&b, 3..13);
+        let open = || {
+            let mut engine = Engine::new(Settings::load(&paths).unwrap());
+            let mut kept = KeptTown { board: true, ..Default::default() };
+            kept.follow(&paths, &mut engine);
+            (engine, kept)
+        };
+        // An answer that shows the clock right, or doesn't.
+        let answer = |(engine, kept): &mut (Engine, KeptTown), clock_right| {
+            let week = Some(Window { pct: 10, resets_at: None });
+            let r = clawdmeter_core::UsageReading { week, clock_right, ..Default::default() };
+            engine.on_poll_results(now, vec![(a.clone(), Ok(r))]);
+            kept.count_histories(engine);
+            kept.save(&paths, engine);
+            engine.town().map(Town::shown)
+        };
+        let shown = |e: &Engine| e.town().map(Town::shown);
+        let file = || std::fs::read_to_string(paths.town_file()).unwrap();
+        let mut now_on = open();
+        assert_eq!(shown(&now_on.0), None);
+        assert_eq!(answer(&mut now_on, false), None, "it can't be told how long ago the prompts were");
+        assert!(!paths.town_file().exists());
+        assert_eq!(answer(&mut now_on, true), Some((1000, 0)));
+        let first = file();
+        assert!(!first.contains(secret));
+
+        // The history is only asked the first time: this one would be nothing.
+        std::fs::remove_file(a.join("history.jsonl")).unwrap();
+        let mut now_on = open();
+        assert_eq!(shown(&now_on.0), Some((1000, 0)));
+        assert_eq!(file(), first);
+        std::fs::remove_file(paths.town_file()).unwrap();
+        now_on.1.save(&paths, &now_on.0);
+        assert!(!paths.town_file().exists(), "nothing has changed");
+
+        // Another account is added while the app runs, and its history once.
+        history(&a, 0..3);
+        config(&format!("{}, {}", a.display(), b.display())).unwrap();
+        now_on.0.update_settings(Settings::load(&paths).unwrap());
+        let both = Some((1000 + 1000 + 3 * 1000 / 14, 0));
+        for _ in 0..3 {
+            assert_eq!(answer(&mut now_on, true), both);
+        }
+        assert!(!file().contains(secret));
+        let mut now_on = open();
+        assert_eq!(answer(&mut now_on, true), both, "nor after a restart");
+
+        // Damaged: it begins anew, and what was there isn't thrown away.
+        std::fs::write(paths.town_file(), &first[..first.len() / 2]).unwrap();
+        let mut now_on = open();
+        assert_eq!(shown(&now_on.0), None);
+        assert_eq!(answer(&mut now_on, true), both);
+        let aside = paths.town_file().with_extension("json.damaged");
+        assert_eq!(std::fs::read_to_string(aside).unwrap(), first[..first.len() / 2]);
+
+        // A later version's is left alone, and nothing is told of it.
+        let later = r#"{"v":2,"streets":[]}"#;
+        std::fs::write(paths.town_file(), later).unwrap();
+        let mut now_on = open();
+        assert_eq!(answer(&mut now_on, true), None);
+        assert_eq!(file(), later);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The default settings, for one Claude account.
+    fn one_account(paths: &Paths, dir: &std::path::Path) -> Settings {
+        let settings = Settings::from_config(&Default::default(), paths, None);
+        Settings { config_dirs: vec![dir.to_owned()], codex_dirs: Vec::new(), ..settings }
+    }
+
+    // Off, as it is at first, nothing is read, counted or written, whatever the
+    // board can draw; and nothing any more once it is off again.
+    #[test]
+    fn the_town_waits_for_voxel_world() {
+        use clawdmeter_core::usage::Window;
+        let root = std::env::temp_dir().join(format!("cm-daemon-off-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let paths = Paths::under(&root);
+        let a = root.join("a");
+        std::fs::create_dir_all(&paths.state_dir).unwrap();
+        std::fs::create_dir_all(&a).unwrap();
+        let now = unix_now();
+        let history = |days: i64| {
+            let line = |day| format!("{{\"timestamp\":{}}}\n", (now - day * 86_400) * 1000);
+            std::fs::write(a.join("history.jsonl"), (0..days).map(|d| line(d).repeat(25)).collect::<String>()).unwrap();
+        };
+        let switch = |engine: &mut Engine, kept: &mut KeptTown, on: bool| {
+            let config = format!("config_dirs = {}\ncodex_dirs =\nvoxel_world = {on}\n", a.display());
+            std::fs::write(&paths.config_file, config).unwrap();
+            engine.update_settings(Settings::load(&paths).unwrap());
+            kept.follow(&paths, engine);
+        };
+        // What the loop does with an answer, and the town the board gets.
+        let answer = |engine: &mut Engine, kept: &mut KeptTown| {
+            let week = Some(Window { pct: 10, resets_at: None });
+            let r = clawdmeter_core::UsageReading { week, clock_right: true, ..Default::default() };
+            engine.on_poll_results(now, vec![(a.clone(), Ok(r))]);
+            kept.count_histories(engine);
+            kept.save(&paths, engine);
+            engine.next_write(now, HostClock::default()).unwrap().payload.tn
+        };
+        history(3);
+        let mut engine = Engine::new(one_account(&paths, &a));
+        let mut kept = KeptTown::default();
+        switch(&mut engine, &mut kept, false);
+        let board = DeviceInfo { voxel: 1, ..info("v3.1.0") };
+        take_board(&paths, &mut engine, &mut kept, Some(&board), None);
+        assert_eq!(answer(&mut engine, &mut kept), None);
+        assert!(engine.town().is_none() && !paths.town_file().exists());
+
+        switch(&mut engine, &mut kept, true);
+        assert!(paths.town_file().exists(), "at once, with what the history shows");
+        assert_eq!(answer(&mut engine, &mut kept), Some(1000));
+        let was = std::fs::read_to_string(paths.town_file()).unwrap();
+
+        switch(&mut engine, &mut kept, false);
+        assert_eq!(answer(&mut engine, &mut kept), None);
+        assert!(engine.town().is_none());
+        assert_eq!(std::fs::read_to_string(paths.town_file()).unwrap(), was);
+
+        // Thrown away meanwhile: it begins anew and is written again.
+        std::fs::remove_file(paths.town_file()).unwrap();
+        switch(&mut engine, &mut kept, true);
+        assert!(paths.town_file().exists());
+        assert_eq!(answer(&mut engine, &mut kept), Some(1000));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn that_no_answer_shows_the_date_is_said_once() {
+        let a = PathBuf::from("/h/.claude");
+        let paths = Paths::under(std::path::Path::new("/nowhere"));
+        let mut engine = Engine::new(one_account(&paths, &a));
+        let mut kept = KeptTown { wanted: true, ..Default::default() };
+        assert!(!kept.no_date(&engine), "nobody was asked yet");
+        // As `/usage` answers.
+        engine.on_poll_results(unix_now(), vec![(a, Ok(clawdmeter_core::UsageReading::default()))]);
+        assert!(!KeptTown::default().no_date(&engine), "it isn't wanted");
+        assert!(kept.no_date(&engine));
+        assert!(!kept.no_date(&engine));
+    }
+
+    // It asks for everything as soon as it is listened to, before the first
+    // write: an alert that waited for the link goes out in that one alone.
+    #[test]
+    fn a_restarted_board_gets_an_alert_once() {
+        use clawdmeter_core::attention::{Alert, AlertKind};
+        use clawdmeter_core::usage::{SessionLimit, Window};
+        let paths = Paths::under(std::path::Path::new("/nowhere"));
+        let a = PathBuf::from("/h/.claude");
+        let mut engine = Engine::new(one_account(&paths, &a));
+        let now = unix_now();
+        let reading = clawdmeter_core::UsageReading {
+            session: Some(Window { pct: 10, resets_at: None }),
+            session_limit: SessionLimit::Applies,
+            ..Default::default()
+        };
+        engine.on_poll_results(now, vec![(a, Ok(reading))]);
+        let at = SystemTime::now();
+        let alert = Alert { message: String::new(), session: "s".into(), kind: AlertKind::Permission, at };
+        engine.on_attention(Some(alert), &Default::default());
+
+        let (tx, mut events) = mpsc::unbounded_channel();
+        tx.send(DeviceEvent::Refresh).unwrap();
+        take_board(&paths, &mut engine, &mut KeptTown::default(), None, None);
+        hear_device(&mut events, &paths, &mut engine, &mut None, now);
+        let w = engine.next_write(now, HostClock::default()).unwrap();
+        assert!(w.payload.m.is_some());
+        engine.mark_written(now, &w);
+        hear_device(&mut events, &paths, &mut engine, &mut None, now + 1);
+        assert!(engine.next_write(now + 1, HostClock::default()).is_none());
     }
 
     // The board's "Next account" button: each press saves the next choice,

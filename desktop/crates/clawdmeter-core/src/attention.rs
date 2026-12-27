@@ -9,7 +9,8 @@
 //!   away), a bare `touch` still alerts with no message;
 //! * a second alert from the session already alerting is ignored
 //!   (AskUserQuestion notifies twice), unless the first was
-//!   [`AlertKind::Other`] and the second names what it waits for;
+//!   [`AlertKind::Other`] and the second names what it waits for, or a clear
+//!   ended the first, even in the same tick;
 //! * a clear only ends the alert when it names the alerting session and is
 //!   newer than the alert (nanosecond mtimes: both can land in one second).
 //!
@@ -17,6 +18,10 @@
 //! dismissed there (a tap, or its own timeout), and after [`ALERT_TTL`]
 //! ([`TEST_ALERT_TTL`] for the Hooks page's test alert), because a session
 //! that is closed or killed never sends its clear.
+//!
+//! A link that drops ends no alert: the device keeps showing it, so its end
+//! still has to reach the device, and one raised meanwhile goes out once the
+//! link is back.
 
 use std::collections::HashMap;
 use std::fs;
@@ -210,13 +215,6 @@ impl AttentionInbox {
         out
     }
 
-    /// Drop leftovers (on connect).
-    pub fn reset(&self) {
-        let _ = fs::remove_file(self.flag());
-        let _ = fs::remove_file(self.dir.join("attention.taking"));
-        let _ = self.take_clears();
-    }
-
     /// The directory this inbox reads.
     pub fn dir(&self) -> &Path {
         &self.dir
@@ -252,6 +250,9 @@ impl AttentionState {
     /// Fold one tick's files into the state.
     /// Returns whether a new alert went up (and is still up after the clears).
     pub fn ingest(&mut self, new_alert: Option<Alert>, clears: &HashMap<String, SystemTime>) -> bool {
+        // First the alert that was up: a session that was answered and asks
+        // again within one tick isn't repeating itself.
+        self.clear(clears);
         let mut raised = false;
         if let Some(a) = new_alert {
             let repeat = self.alert.as_ref().is_some_and(|cur| {
@@ -266,6 +267,11 @@ impl AttentionState {
                 raised = true;
             }
         }
+        raised && !self.clear(clears)
+    }
+
+    /// End the alert if one of `clears` is for it. Returns whether it ended.
+    fn clear(&mut self, clears: &HashMap<String, SystemTime>) -> bool {
         if let Some(cur) = &self.alert {
             if let Some(t) = clears.get(&cur.session) {
                 if !cur.session.is_empty() && *t > cur.at {
@@ -273,11 +279,11 @@ impl AttentionState {
                     self.clear_unsent = self.shown;
                     self.alert = None;
                     self.alert_unsent = false;
-                    raised = false;
+                    return true;
                 }
             }
         }
-        raised
+        false
     }
 
     /// End an alert that has been up for its time to live ([`ALERT_TTL`],
@@ -332,9 +338,12 @@ impl AttentionState {
         self.clear_unsent = false;
     }
 
-    /// Forget everything (new connection).
-    pub fn reset(&mut self) {
-        *self = AttentionState::default();
+    /// The device has nothing on its screen (it restarted): send the alert
+    /// that is up again.
+    pub fn resend(&mut self) {
+        self.shown = false;
+        self.clear_unsent = false;
+        self.alert_unsent = self.alert.is_some();
     }
 }
 
@@ -511,6 +520,88 @@ mod tests {
         let c: HashMap<_, _> = [("s".to_owned(), t0 + Duration::from_secs(1))].into();
         st.ingest(None, &c);
         assert!(!st.pending(), "never shown, nothing to clear");
+    }
+
+    // The link is down: the end of the alert on the device is owed whatever
+    // else comes and goes meanwhile.
+    #[test]
+    fn a_second_alert_that_came_and_went_leaves_the_first_ones_clear() {
+        let t0 = SystemTime::now();
+        let none = HashMap::new();
+        let end = |sid: &str, s| HashMap::from([(sid.to_owned(), t0 + Duration::from_secs(s))]);
+        let x = AttentionFields { beep: false, message: None, clear: true };
+        for second in ["a", "b"] {
+            for (answered, how) in [(true, "answered"), (false, "replaced")] {
+                for expires in [false, true] {
+                    if !answered && second == "a" {
+                        continue; // a repeat of the same alert
+                    }
+                    let mut st = AttentionState::default();
+                    st.ingest(Some(alert("a", "", t0)), &none);
+                    st.mark_sent();
+                    if answered {
+                        st.ingest(None, &end("a", 1));
+                    }
+                    assert!(st.ingest(Some(alert(second, "", t0 + Duration::from_secs(2))), &none));
+                    let f = st.fields(true);
+                    assert!(f.message.is_some() && !f.clear, "the new one goes out alone");
+                    if expires {
+                        assert!(st.expire(t0 + Duration::from_secs(2) + ALERT_TTL));
+                    } else {
+                        st.ingest(None, &end(second, 3));
+                    }
+                    assert_eq!(st.fields(true), x, "{how}, then {second}, expires: {expires}");
+                    st.mark_sent();
+                    assert!(!st.pending());
+                }
+            }
+        }
+
+        // The new one got there: nothing of the old one is left to clear.
+        let mut st = AttentionState::default();
+        st.ingest(Some(alert("a", "", t0)), &none);
+        st.mark_sent();
+        st.ingest(None, &end("a", 1));
+        st.ingest(Some(alert("b", "", t0)), &none);
+        st.mark_sent();
+        assert!(!st.pending());
+
+        // And the device ended the old one itself: the new one still goes out.
+        let mut st = AttentionState::default();
+        st.ingest(Some(alert("a", "", t0)), &none);
+        st.mark_sent();
+        st.ingest(Some(alert("b", "", t0)), &none);
+        st.dismissed();
+        assert!(st.fields(false).message.is_some());
+        st.ingest(None, &end("b", 1));
+        assert!(!st.pending());
+    }
+
+    // Several tools wait for permission: one is granted and the next one asks,
+    // both before the daemon looks again.
+    #[test]
+    fn a_session_answered_and_asking_again_in_one_tick_alerts() {
+        let t0 = SystemTime::now();
+        let s = |n| t0 + Duration::from_secs(n);
+        let end = |n| HashMap::from([("a".to_owned(), s(n))]);
+        let up = || {
+            let mut st = AttentionState::default();
+            st.ingest(Some(alert("a", "", t0)), &HashMap::new());
+            st.mark_sent();
+            st
+        };
+        let mut st = up();
+        assert!(st.ingest(Some(alert("a", "", s(6))), &end(5)));
+        let f = st.fields(true);
+        assert!(f.message.is_some() && !f.clear);
+        // That one was answered as well.
+        let mut st = up();
+        assert!(!st.ingest(Some(alert("a", "", s(6))), &end(7)));
+        assert!(!st.active() && st.fields(true).clear);
+        // Not answered: it says the same thing twice.
+        let mut st = up();
+        assert!(!st.ingest(Some(alert("a", "", s(6))), &HashMap::new()));
+        assert!(st.active() && !st.pending());
     }
 
     #[test]

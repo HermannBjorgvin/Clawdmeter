@@ -1,0 +1,619 @@
+Made by tools/voxel/switch_art.py from the renderer's drawings. Not by hand.
+a de7552
+b 000000
+c bd694a
+d 80583a
+e e2be61
+f 34241c
+g be9643
+h be9642
+i e2be60
+j b08c5c
+k 62422a
+l d97757
+m 8c6c46
+n b25a40
+o fa9c34
+p ffe87a
+q ffe26e
+r e8d096
+s c4a66c
+t 929492
+u cc382e
+v 689c42
+w 96be58
+x f2ecde
+y 2c2428
+z a89c90
+A f0b038
+B d0c6b4
+C 9c5490
+D f8e88c
+E 845a3a
+F 60402c
+G cee078
+H a8c654
+I 7ea43e
+J 588032
+K 3a5c28
+L 886242
+M 684830
+N 463022
+# clawd 330
+.
+.
+.
+.
+.
+.
+.
+.
+.
+.
+.
+.
+.
+.
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aabbaaaaaaaabbaa
+....aabbaaaaaaaabbaa
+aaaaaaaaaaaaaaaaaaaaaaaa
+aaaaaaaaaaaaaaaaaaaaaaaa
+aaaaaaaaaaaaaaaaaaaaaaaa
+aaaaaaaaaaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aa..aa....aa..aa
+....aa..aa....aa..aa
+....aa..aa....aa..aa
+....aa..aa....aa..aa
+# clawd 90
+.
+.
+.
+.
+.
+.
+.
+.
+.
+.
+.
+.
+.
+.
+.
+.
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aabbaaaaaaaabbaa
+aaaaaabbaaaaaaaabbaaaaaa
+aaaaaaaaaaaaaaaaaaaaaaaa
+aaaaaaaaaaaaaaaaaaaaaaaa
+aaaaaaaaaaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....cc..cc....cc..cc
+....aa..aa....aa..aa
+# clawd 80
+.
+.
+.
+.
+.
+.
+..aaaa............aaaa
+..aaaa............aaaa
+..aaaaaaaaaaaaaaaaaaaa
+..aaaaaaaaaaaaaaaaaaaa
+....aabbaaaaaaaabbaa
+....aabbaaaaaaaabbaa
+....aabbaaaaaaaabbaa
+....aabbaaaaaaaabbaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aa..aa....aa..aa
+....aa..aa....aa..aa
+....aa..aa....aa..aa
+....aa..aa....aa..aa
+....aa..aa....aa..aa
+.
+.
+.
+# clawd 80
+.
+.....aaaa......aaaa
+.....aaaa......aaaa
+.....aaaa......aaaa
+.....aaaa......aaaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aabbaaaaaaaabbaa
+....aabbaaaaaaaabbaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aa..aa....aa..aa
+....aa..aa....aa..aa
+....aa..aa....aa..aa
+....aa..aa....aa..aa
+.
+.
+.
+.
+.
+.
+.
+.
+.
+# clawd 90
+......aaaa....aaaa
+......aaaa....aaaa
+......aaaa....aaaa
+......aaaa....aaaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aaabbaaaaaabbaaa
+....aabaabaaaabaabaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aa..aa....aa..aa
+....aa..aa....aa..aa
+....aa..aa....aa..aa
+....aa..aa....aa..aa
+.
+.
+.
+.
+.
+.
+.
+.
+.
+.
+# clawd 80
+.....aaaa......aaaa
+.....aaaa......aaaa
+.....aaaa......aaaa
+.....aaaa......aaaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aaabbaaaaaabbaaa
+....aabaabaaaabaabaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aa..aa....aa..aa
+....aa..aa....aa..aa
+....aa..aa....aa..aa
+....aa..aa....aa..aa
+.
+.
+.
+.
+.
+.
+.
+.
+.
+.
+# clawd 80
+......aaaa....aaaa
+......aaaa....aaaa
+......aaaa....aaaa
+......aaaa....aaaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aaabbaaaaaabbaaa
+....aabaabaaaabaabaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aa..aa....aa..aa
+....aa..aa....aa..aa
+....aa..aa....aa..aa
+....aa..aa....aa..aa
+.
+.
+.
+.
+.
+.
+.
+.
+.
+.
+# clawd 90
+.
+.....aaaa......aaaa
+.....aaaa......aaaa
+.....aaaa......aaaa
+.....aaaa......aaaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aaabbaaaaaabbaaa
+....aabaabaaaabaabaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aa..aa....aa..aa
+....aa..aa....aa..aa
+....aa..aa....aa..aa
+....aa..aa....aa..aa
+.
+.
+.
+.
+.
+.
+.
+.
+.
+# clawd 80
+.
+.....aaaa......aaaa
+.....aaaa......aaaa
+.....aaaa......aaaa
+.....aaaa......aaaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aabbaaaaaaaabbaa
+....aabbaaaaaaaabbaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aa..aa....aa..aa
+....aa..aa....aa..aa
+....aa..aa....aa..aa
+....aa..aa....aa..aa
+.
+.
+.
+.
+.
+.
+.
+.
+.
+# clawd 80
+.
+.
+.
+.
+.
+...aaaa..........aaaa
+...aaaa..........aaaa
+...aaaa..........aaaa
+...aaaaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aabbaaaaaaaabbaa
+....aabbaaaaaaaabbaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aa..aa....aa..aa
+....aa..aa....aa..aa
+....aa..aa....aa..aa
+....aa..aa....aa..aa
+.
+.
+.
+.
+.
+.
+# clawd 90
+.
+.
+.
+.
+.
+.
+.
+.
+.
+.
+.
+....aaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aabbaaaaaaaabbaa
+....aabbaaaaaaaabbaa
+....aabbaaaaaaaabbaa
+aaaaaabbaaaaaaaabbaaaaaa
+aaaaaabbaaaaaaaabbaaaaaa
+aaaaaaaaaaaaaaaaaaaaaaaa
+aaaaaaaaaaaaaaaaaaaaaaaa
+aaaaaaaaaaaaaaaaaaaaaaaa
+.aaaaaaaaaaaaaaaaaaaaaa
+..aaaaaaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+...aaa.aaaa...aaa.aaa
+...aa..aa......aa..aa
+...aaa.aaa....aaa.aaa
+....aa..aa....aa..aa
+# clawd 80
+.
+.
+.
+.
+.
+.
+.
+.
+.
+.
+.
+.
+.
+.
+.
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aabbaaaaaaaabbaa
+....aabbaaaaaaaabbaa
+....aabbaaaaaaaabbaa
+....aaaaaaaaaaaaaaaa
+aaaaaaaaaaaaaaaaaaaaaaaa
+aaaaaaaaaaaaaaaaaaaaaaaa
+aaaaaaaaaaaaaaaaaaaaaaaa
+aaaaaaaaaaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+...aaaaaaaaaaaaaaaaaa
+...aa..aaaaaaaaaa..aa
+...aaa.aaa....aaa.aaa
+....aa..aa....aa..aa
+# clawd 80
+.
+.
+.
+.
+.
+.
+.
+.
+.
+.
+.
+.
+.
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aabbaaaaaaaabbaa
+....aabbaaaaaaaabbaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+aaaaaaaaaaaaaaaaaaaaaaaa
+aaaaaaaaaaaaaaaaaaaaaaaa
+aaaaaaaaaaaaaaaaaaaaaaaa
+aaaaaaaaaaaaaaaaaaaaaaaa
+....aa..aa....aa..aa
+....aa..aa....aa..aa
+....aa..aa....aa..aa
+....aa..aa....aa..aa
+....aa..aa....aa..aa
+# clawd 430
+.
+.
+.
+.
+.
+.
+.
+.
+.
+.
+.
+.
+.
+.
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aabbaaaaaaaabbaa
+....aabbaaaaaaaabbaa
+aaaaaaaaaaaaaaaaaaaaaaaa
+aaaaaaaaaaaaaaaaaaaaaaaa
+aaaaaaaaaaaaaaaaaaaaaaaa
+aaaaaaaaaaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aaaaaaaaaaaaaaaa
+....aa..aa....aa..aa
+....aa..aa....aa..aa
+....aa..aa....aa..aa
+....aa..aa....aa..aa
+# house
+...................................d.d......d.d
+....................................deeffffeed
+..................................eedeeffffeedee
+.................................eeeeeeeeeeeeeeee
+.................................eeegggeeggggeeeeee
+.....................ehhhhhhhhhhheggeeeeiieeegeeeeee
+.....................eeehhhheehheeeeeeiiiihieeehgeeee
+....................eeeeeeeeeeeeeeeeiiiiihjhhhhjhhhehgk
+..................eeeggggeegggggeiiiihhhhkjjlllljjkhmgg
+.................eeeeeeeiieeeeeeeihiihhjjkjlllllnjkjmhgg
+................eeeegeiiiiiieeeeihiiijjjjkjlllllnjkjmmhg
+...............eeeeeeiiiiiiieeiiiiiihjjjjkjlllllnjkjmmkgg
+..............eeehieeiihhhhhiihhhiihffffjkjlllllnjkjmmkhh
+.............eeehiieiiiiiiiiiiiiiihffoffjkjlllllnjkjmmk..h
+............eeegiiiihiiiiiiiiiiiihjfpppfjkjllllqnjkjmmk
+...........eeegiiihhiiiiiiiiiiiihhjooooojkjlllllnjkjmmk
+..........eeegiiihiiihhhiihhhhhijjkkkkkkkkjlllllnjkjmmk
+..........eeeeiihiiiiiiiiiiiiiikkkkrrkrrkkjlllllnjkjmmk
+.........eeieiiiiiiihiiiiiiiiiikkkkkkkkkkkjlllllnjkjmmk
+........iihiiiiiiiihiiiiiiiiiiiksskssksskkttttttttkjmmk
+# yard
+.
+.
+.
+.
+.
+.
+........u
+.......uu
+.v..w..xyx....z
+wv.vwvAxxx...zxz
+.vv.v..uxxxxxxxz
+..v.v...xxBBBxxx
+.CC.CC..xxxBBBx..DD
+.xx.xx...xxxxx..AyDD
+EEEFEE....A.A....DDD
+FFFFFF...AA.AA...A.A
+# yard
+.
+.
+.
+.
+.
+.
+........u
+.......uu
+.v..w..xyx....z
+wv.vwvAxxx...zxz
+.vv.v..uxxxxxxxz
+..v.v...xxBBBxxx
+.CC.CC..xxxBBBx..DD
+.xx.xx...xxxxx..AyDD
+EEEFEE....A.A....DDD
+FFFFFF...AA.AA...A.A
+# yard
+.
+.
+.
+.
+.
+.
+.
+.
+.v..w........zz
+wv.vwv....xxxxzz
+.vv.v...xxBBBxxx
+..v.v..uxxxBBBxx
+.CC.CCuuxxxxxx...DD
+.xx.xxxyxx.A.A..AyDD
+EEEFEE.A...A.A...DDD
+FFFFFFA...AA.AA..A.A
+# yard
+.
+.
+.
+.
+.
+.
+........u
+.......uu
+.v..w..xyx....z
+wv.vwvAxxx...zxz
+.vv.v..uxxxxxxxz
+..v.v...xxBBBxxx.DD
+.CC.CC..xxxBBBx.AyDD
+.xx.xx...xxxxx...DDD
+EEEFEE....A.A....A.A
+FFFFFF...AA.AA
+# yard
+.
+.
+.
+.
+.
+.
+.
+.
+.v..w........zz
+wv.vwv....xxxxzz
+.vv.v...xxBBBxxx
+..v.v..uxxxBBBxx
+.CC.CCuuxxxxxx...DD
+.xx.xxxyxx.A.A..AyDD
+EEEFEE.A...A.A...DDD
+FFFFFFA...AA.AA..A.A
+# yard
+.
+.
+.
+.
+.
+.
+.
+.
+.v..w........zz
+wv.vwv....xxxxzz
+.vv.v...xxBBBxxx
+..v.v..uxxxBBBxx.DD
+.CC.CCuuxxxxxx..AyDD
+.xx.xxxyxx.A.A...DDD
+EEEFEE.A...A.A...A.A
+FFFFFFA...AA.AA
+# tree
+.......G..GGG
+......GGGGGHGH
+...G.GGGGGHHHHHI
+...GGGGGHHGGHHIIH
+...GGGHHHIGGHIJJG
+..GGGGGHIIIIIIIJKIGG
+.GGGGGHHIIJJIJJJKKHH
+GGGHHHGHJJIIJKKKJKJJ
+.GHIHHHHJJIJKKKKIIJK
+.HHIHHIJIJIJKKKKKKKK
+HHIIIIJJJJJJKKKKKKKK
+.HIJKKIJKKKKKJKKKKKK
+..JJKKJKKKKKKKKKKK
+.....K...LMM
+.........LMM
+.........LMM
+.........LMM
+.........LMM
+.........LMM
+........NNNNN

@@ -205,6 +205,9 @@ pub struct UsageReading {
     pub provider: Provider,
     /// Codex's reset credits, when the reading came with them.
     pub resets: Option<ResetCredits>,
+    /// The server's own clock was within a day of this computer's. Only the
+    /// usage endpoint tells.
+    pub clock_right: bool,
 }
 
 impl UsageReading {

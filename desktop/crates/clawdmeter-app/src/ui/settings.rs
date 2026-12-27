@@ -16,7 +16,7 @@ use clawdmeter_core::autostart::{self, LaunchMode};
 use clawdmeter_core::buttons::{KeyChord, LabelStyle, MediaKey, Unmappable, MOD_ALT, MOD_CTRL, MOD_GUI, MOD_SHIFT};
 use clawdmeter_core::config::{
     parse_rgb, AlertOn, AttentionAnim, Button, ButtonAction, ClockMode, ColorToken, ConfigFile, DeviceTheme,
-    DisplaySleep, Palette, QuietHours, ResetTime, Rotation, ScreensaverAfter, TimeOfDay, LIVELINESS_MAX,
+    DisplaySleep, Palette, QuietHours, ResetTime, Rotation, ScreensaverAfter, TimeOfDay, VoxelWeather, LIVELINESS_MAX,
 };
 use clawdmeter_core::platform::{Appearance, AppearanceWatch};
 use clawdmeter_core::themes::{FollowTheme, FOLLOWING, PRESETS};
@@ -30,6 +30,7 @@ use gpui::{
 
 use super::theme::{Theme, FONT_DISPLAY, FONT_MONO, R_ITEM, R_M, R_S};
 use super::update::UpdateView;
+use super::voxel_world::{Switched, VoxelWorld};
 use super::widgets::{
     button, caption, card, checkbox, field, field_stacked, heading, icon, icon_button, notice, para, pill, segmented,
     stepped_slider, subheading, toggle, update_pill, ButtonKind, Dots, Tone,
@@ -153,6 +154,8 @@ pub struct SettingsView {
     update: Option<Entity<UpdateView>>,
     /// The dots after the Device page's "Searching".
     dots: Entity<Dots>,
+    /// The Device page's Voxel World switch.
+    voxel: Entity<VoxelWorld>,
 }
 
 impl EventEmitter<Navigate> for SettingsView {}
@@ -183,6 +186,12 @@ impl SettingsView {
         })
         .detach();
         let hook_exe = hooks::hook_binary(&paths.state_dir).ok();
+        let voxel = cx.new(|_| VoxelWorld::new(false));
+        cx.subscribe(&voxel, |v, _, now: &Switched, cx| {
+            v.save(|s, _| s.voxel_world = now.0);
+            cx.notify();
+        })
+        .detach();
         let mut v = SettingsView {
             settings: Settings::from_config(&ConfigFile::default(), &paths, None),
             paths,
@@ -224,6 +233,7 @@ impl SettingsView {
             ticks: 0,
             update: None,
             dots: cx.new(Dots::new),
+            voxel,
         };
         v.reload();
         v.show(page, false, cx);
@@ -396,8 +406,8 @@ impl SettingsView {
                 v.device.probing = false;
                 v.device.port = port;
                 if let Some(i) = &info {
-                    let _ =
-                        ipc::save_firmware_record(&v.paths, &FirmwareRecord { env: i.env.clone(), ver: i.ver.clone() });
+                    let rec = FirmwareRecord::over_usb(&v.paths, i.env.clone(), i.ver.clone());
+                    let _ = ipc::save_firmware_record(&v.paths, &rec);
                 }
                 v.device.info = info;
             },
@@ -676,6 +686,13 @@ impl SettingsView {
         field(t, "Display orientation", help, control)
     }
 
+    /// Whether to offer Voxel World: the connected board's INFO says it can
+    /// draw it or, with none connected, the last board seen said so.
+    fn can_voxel(&self, rec: Option<&FirmwareRecord>) -> bool {
+        let live = self.snap.as_ref().filter(|s| s.link == "connected").and_then(|s| s.device_voxel);
+        live.unwrap_or_else(|| rec.is_some_and(|r| r.voxel))
+    }
+
     fn device_pane(&mut self, t: &Theme, cx: &mut Context<Self>) -> gpui::Div {
         let snap = self.snap.clone();
         let rec = ipc::load_firmware_record(&self.paths);
@@ -870,6 +887,33 @@ impl SettingsView {
                         .child(liveliness_info(level)),
                 ),
         ));
+        if self.can_voxel(rec.as_ref()) {
+            let on = self.settings.voxel_world;
+            self.voxel.update(cx, |v, _| v.follow(on));
+            pane = pane.child(self.voxel.clone());
+            if on {
+                let me = cx.entity().downgrade();
+                pane = pane.child(field(
+                    t,
+                    "Weather",
+                    "Over Clawd's home in Voxel World. With Random it snows now and then from December to February, \
+                     and Christmas is white. Snow keeps it white all year.",
+                    segmented(
+                        t,
+                        "voxel-weather",
+                        &VoxelWeather::ALL.map(|w| (w, voxel_weather_label(w))),
+                        &self.settings.voxel_weather,
+                        true,
+                        move |w, _, cx| {
+                            let _ = me.update(cx, |v, cx| {
+                                v.save(|s, _| s.voxel_weather = w);
+                                cx.notify();
+                            });
+                        },
+                    ),
+                ));
+            }
+        }
         let me = cx.entity().downgrade();
         pane = pane.child(field(
             t,
@@ -987,7 +1031,8 @@ impl SettingsView {
                 pane = pane.child(self.rotation_field(t, &b, cx));
             }
         }
-        if let Some(buttons) = self.buttons_field(t, board, cx) {
+        let world = self.settings.voxel_world && self.can_voxel(rec.as_ref());
+        if let Some(buttons) = self.buttons_field(t, board, world, cx) {
             pane = pane.child(buttons);
         }
         pane = pane.child(self.colors_field(t, cx));
@@ -1481,10 +1526,12 @@ impl SettingsView {
     /// they sit on it, showing what it does. Clicking one opens its editor
     /// underneath. Until the board is known, all three show by their usual
     /// names; a board without buttons the app can remap has no field.
+    /// `world`: Voxel World is on, on a board that can draw it.
     fn buttons_field(
         &mut self,
         t: &Theme,
         board: Option<&BoardInfo>,
+        world: bool,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
         const UNKNOWN: &[(Button, &str)] =
@@ -1504,19 +1551,26 @@ impl SettingsView {
                     .flex_1()
                     .min_w_0()
                     .max_w(px(220.))
-                    .child(self.keycap(t, b, name, on, cx))
+                    .child(self.keycap(t, (b, name), on, world, cx))
                     .when(open.is_some(), |d| d.child(notch(t, on))),
             );
         }
         let mut body = div().w_full().flex().flex_col().child(row);
         if let Some((b, _)) = open {
-            body = body.child(self.button_editor(t, b, cx));
+            body = body.child(self.button_editor(t, b, world, cx));
         }
         Some(field_stacked(t, "Controls", "Remap the keybindings for the buttons", body))
     }
 
     /// A button drawn as a key: its name on the board, then what it does.
-    fn keycap(&self, t: &Theme, b: Button, name: &'static str, open: bool, cx: &mut Context<Self>) -> impl IntoElement {
+    fn keycap(
+        &self,
+        t: &Theme,
+        (b, name): (Button, &'static str),
+        open: bool,
+        world: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let id = button_id(b);
         let action = self.settings.buttons[b.index()];
         let listening = self.recording == Some(b);
@@ -1525,7 +1579,7 @@ impl SettingsView {
             false => (
                 action_icon(action),
                 action.label(LabelStyle::current()),
-                action_hint(b, action, self.settings.accounts().nth(1).is_some()),
+                action_hint(b, action, self.settings.accounts().nth(1).is_some(), world),
             ),
         };
         let label_color = match (listening, action) {
@@ -1591,7 +1645,7 @@ impl SettingsView {
     /// A button's editor: keys, media keys, the board's own actions and a
     /// recorded shortcut. Picking a choice closes it; a recorded shortcut
     /// keeps it open for its modifiers and hold.
-    fn button_editor(&self, t: &Theme, b: Button, cx: &mut Context<Self>) -> impl IntoElement {
+    fn button_editor(&self, t: &Theme, b: Button, world: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let id = button_id(b);
         let action = self.settings.buttons[b.index()];
         let style = LabelStyle::current();
@@ -1623,6 +1677,10 @@ impl SettingsView {
             .child(choice(format!("{id}-brightness"), ButtonAction::Brightness, "Brightness".into()))
             .when(next_account, |d| {
                 d.child(choice(format!("{id}-next-account"), ButtonAction::NextAccount, "Next account".into()))
+            })
+            // The same with Voxel World: only where there is one to go to.
+            .when(world || action == ButtonAction::WorldMeters, |d| {
+                d.child(choice(format!("{id}-world-meters"), ButtonAction::WorldMeters, "World / meters".into()))
             })
             .child(choice(format!("{id}-nothing"), ButtonAction::None, "Nothing".into()));
         div()
@@ -2555,6 +2613,7 @@ fn action_icon(a: ButtonAction) -> &'static str {
         ButtonAction::ShiftTab | ButtonAction::Escape | ButtonAction::Chord(_) => "keyboard",
         ButtonAction::Brightness => "sun",
         ButtonAction::NextAccount => "users",
+        ButtonAction::WorldMeters => "box",
         ButtonAction::Media(MediaKey::PlayPause) => "play",
         ButtonAction::Media(MediaKey::Previous) => "skip-back",
         ButtonAction::Media(MediaKey::Next) => "skip-forward",
@@ -2565,8 +2624,9 @@ fn action_icon(a: ButtonAction) -> &'static str {
 }
 
 /// The line under a keycap's action. `several`: two or more accounts are
-/// listed, so Next account has another to show.
-fn action_hint(b: Button, a: ButtonAction, several: bool) -> &'static str {
+/// listed, so Next account has another to show. `world`: Voxel World is on, on
+/// a board that can draw it.
+fn action_hint(b: Button, a: ButtonAction, several: bool, world: bool) -> &'static str {
     match a {
         ButtonAction::None => "Unassigned",
         ButtonAction::Space if b.can_hold() => "Push to talk",
@@ -2575,6 +2635,8 @@ fn action_hint(b: Button, a: ButtonAction, several: bool) -> &'static str {
         ButtonAction::Brightness => "Cycles the brightness",
         ButtonAction::NextAccount if several => "Shows the next account",
         ButtonAction::NextAccount => "Needs two accounts",
+        ButtonAction::WorldMeters if world => "Voxel World and back",
+        ButtonAction::WorldMeters => "Needs Voxel World",
         ButtonAction::Media(_) => "Media key",
         ButtonAction::Chord(c) if c.hold && b.can_hold() => "Shortcut, held",
         ButtonAction::Chord(_) => "Shortcut",
@@ -2863,6 +2925,14 @@ fn reset_time_label(r: ResetTime) -> &'static str {
     }
 }
 
+fn voxel_weather_label(w: VoxelWeather) -> &'static str {
+    match w {
+        VoxelWeather::Off => "Off",
+        VoxelWeather::Random => "Random",
+        VoxelWeather::Snow => "Snow",
+    }
+}
+
 fn display_sleep_label(d: DisplaySleep) -> &'static str {
     match d {
         DisplaySleep::Off => "Off",
@@ -3038,8 +3108,35 @@ mod tests {
                 assert!(std::fs::read_to_string(&paths.config_file).unwrap().contains("button_pwr = next-account"));
             }
         }
-        assert_eq!(action_hint(Button::Pwr, ButtonAction::NextAccount, true), "Shows the next account");
-        assert_eq!(action_hint(Button::Pwr, ButtonAction::NextAccount, false), "Needs two accounts");
+        assert_eq!(action_hint(Button::Pwr, ButtonAction::NextAccount, true, false), "Shows the next account");
+        assert_eq!(action_hint(Button::Pwr, ButtonAction::NextAccount, false, false), "Needs two accounts");
+    }
+
+    // "World / meters" needs both: a board that says it can draw Voxel World
+    // and the setting on. What a button already does stays in its editor.
+    #[gpui::test]
+    fn world_and_meters_is_offered_with_voxel_world(cx: &mut TestAppContext) {
+        let paths = home("world");
+        let on = "voxel_world = true\n";
+        let left = "button_pwr = world-meters\n";
+        for (board, config, offered) in
+            [(true, "", false), (false, on, false), (true, on, true), (false, left, true), (true, left, true)]
+        {
+            std::fs::write(&paths.config_file, config).unwrap();
+            let rec = FirmwareRecord { env: "waveshare_amoled_175c".into(), ver: "3.1.0".into(), voxel: board };
+            ipc::save_firmware_record(&paths, &rec).unwrap();
+            let p = paths.clone();
+            let (_, cx) = cx.add_window_view(move |_, cx| SettingsView::with_usb(p, Page::Device, false, cx));
+            cx.simulate_resize(gpui::size(px(2400.), px(2400.)));
+            click(cx, "button-pwr");
+            assert_eq!(cx.debug_bounds("button-pwr-world-meters").is_some(), offered, "{board} {config}");
+            if offered {
+                click(cx, "button-pwr-world-meters");
+                assert!(std::fs::read_to_string(&paths.config_file).unwrap().contains(left));
+            }
+        }
+        assert_eq!(action_hint(Button::Pwr, ButtonAction::WorldMeters, false, true), "Voxel World and back");
+        assert_eq!(action_hint(Button::Pwr, ButtonAction::WorldMeters, false, false), "Needs Voxel World");
     }
 
     #[gpui::test]
@@ -3265,7 +3362,8 @@ mod tests {
     #[gpui::test]
     fn custom_board_can_turn_without_auto_or_a_prior_choice(cx: &mut TestAppContext) {
         let paths = home("custom-rotation");
-        ipc::save_firmware_record(&paths, &FirmwareRecord { env: diy::ENV.into(), ver: "1.9.0".into() }).unwrap();
+        ipc::save_firmware_record(&paths, &FirmwareRecord { env: diy::ENV.into(), ver: "1.9.0".into(), voxel: false })
+            .unwrap();
         let p = paths.clone();
         let (view, cx) = cx.add_window_view(move |_, cx| SettingsView::with_usb(p, Page::Device, false, cx));
         // Standalone, without the app’s page-width constraint, the settings
@@ -3360,7 +3458,8 @@ mod tests {
             ("waveshare_lcd_4", [true, false, false]),
         ] {
             let paths = home(env);
-            ipc::save_firmware_record(&paths, &FirmwareRecord { env: env.into(), ver: "2.3.3".into() }).unwrap();
+            let rec = FirmwareRecord { env: env.into(), ver: "2.3.3".into(), voxel: false };
+            ipc::save_firmware_record(&paths, &rec).unwrap();
             let p = paths.clone();
             let (_, cx) = cx.add_window_view(move |_, cx| SettingsView::with_usb(p, Page::Device, false, cx));
             cx.simulate_resize(gpui::size(px(2400.), px(1600.)));
@@ -3373,6 +3472,53 @@ mod tests {
                 let [left, pwr, right] = [Button::Primary, Button::Pwr, Button::Secondary]
                     .map(|b| cx.debug_bounds(button_id(b)).unwrap().left());
                 assert!(left < pwr && pwr < right);
+            }
+            let _ = std::fs::remove_dir_all(&paths.home);
+        }
+    }
+
+    // Voxel World is offered only for a board that says it can draw it: the
+    // connected one, or the last one seen while none is. Its switch and its
+    // picture both save the setting, and its weather is there while it's on.
+    #[gpui::test]
+    fn voxel_world_is_offered_where_it_runs(cx: &mut TestAppContext) {
+        let (yes, no, old) = (Some(true), Some(false), None);
+        for (remembered, link, live, shown) in [
+            (false, "searching", old, false),
+            (true, "searching", old, true),
+            (true, "connected", old, true), // its INFO couldn't be read this time
+            (true, "connected", no, false),
+            (false, "connected", yes, true),
+        ] {
+            let paths = home("voxel");
+            let rec = FirmwareRecord { env: "waveshare_amoled_175".into(), ver: "3.1.0".into(), voxel: remembered };
+            ipc::save_firmware_record(&paths, &rec).unwrap();
+            let now = clawdmeter_core::unix_now();
+            let snap = StatusSnapshot { updated_at: now, link: link.into(), device_voxel: live, ..Default::default() };
+            ipc::write_status(&paths, &snap).unwrap();
+            let p = paths.clone();
+            let (view, cx) = cx.add_window_view(move |_, cx| SettingsView::with_usb(p, Page::Device, false, cx));
+            // Wide: without the app's shell the column takes the width it likes.
+            cx.simulate_resize(gpui::size(px(2400.), px(2400.)));
+            cx.run_until_parked();
+            let what = format!("remembered {remembered}, {link}, {live:?}");
+            assert_eq!(cx.debug_bounds("voxel-world").is_some(), shown, "{what}");
+            assert_eq!(cx.debug_bounds("voxel-world-picture").is_some(), shown, "{what}");
+            assert!(cx.debug_bounds("voxel-weather-0").is_none(), "no weather while it's off: {what}");
+            if shown {
+                let saved = || std::fs::read_to_string(&paths.config_file).unwrap();
+                assert!(!saved().contains("voxel_world"), "nothing saved by looking");
+                click(cx, "voxel-world");
+                assert!(saved().contains("voxel_world = true\n"), "{}", saved());
+                view.read_with(cx, |v, _| assert!(v.settings.voxel_world));
+                assert!(!saved().contains("voxel_weather"), "random, unless another is picked");
+                for (choice, text) in [("voxel-weather-2", "snow"), ("voxel-weather-0", "off")] {
+                    click(cx, choice);
+                    assert!(saved().contains(&format!("voxel_weather = {text}\n")), "{}", saved());
+                }
+                click(cx, "voxel-world-picture");
+                assert!(saved().contains("voxel_world = false\n"), "{}", saved());
+                assert!(saved().contains("voxel_weather = off\n"), "kept for the next time");
             }
             let _ = std::fs::remove_dir_all(&paths.home);
         }

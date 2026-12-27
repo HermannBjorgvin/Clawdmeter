@@ -18,6 +18,7 @@ use crate::platform::Appearance;
 use crate::probe::{self, Plan as ProbePlan, Source};
 use crate::rate::{Mood, RateTracker};
 use crate::selector::PlanSelector;
+use crate::town::{LocalTime, Town};
 use crate::usage::{AccountState, Provider, UsageError, UsageReading, STALE_AFTER_MISSES};
 
 /// `a` changes are sent at most this often (s).
@@ -25,6 +26,9 @@ pub const ACTIVITY_MIN_INTERVAL: i64 = 5;
 /// `e`/`es` ride along for this long after the event (s), so a device that
 /// reconnects or reboots later doesn't react to an old event.
 pub const EVENT_FRESH_SECS: i64 = 60;
+/// Writes in a row the device couldn't read that are repeated at once; after
+/// these it waits for the next regular one.
+pub const MAX_REJECTED: u8 = 3;
 
 /// Why a write happens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -231,6 +235,21 @@ pub struct Engine {
     sent_th: Option<Palette>,
     /// The rotation the device last got (`ro`).
     sent_ro: Option<i8>,
+    /// The connected board can draw Voxel World ([`Engine::set_voxel_board`]).
+    voxel_board: bool,
+    /// Voxel World as the device last got it (`vw`).
+    sent_vw: Option<u8>,
+    /// Its weather, likewise (`wx`).
+    sent_wx: Option<u8>,
+    /// The town there ([`Engine::set_town`]). `None`: nobody counts.
+    town: Option<Town>,
+    /// This computer's date is right, by the last word of the usage endpoint
+    /// ([`UsageReading::clock_right`]). `None`: no answer yet.
+    clock_right: Option<bool>,
+    /// This computer's UTC offset, for the days of the town.
+    utc_offset_secs: i64,
+    /// Writes in a row the device couldn't read.
+    rejected: u8,
     /// The OS's light/dark mode, which picks System's or Solarized's palette.
     appearance: Appearance,
     /// The clock's hour format the device last got (`tf`; 0 = no clock).
@@ -306,6 +325,13 @@ impl Engine {
             sent_k: None,
             sent_th: None,
             sent_ro: None,
+            voxel_board: false,
+            sent_vw: None,
+            sent_wx: None,
+            town: None,
+            clock_right: None,
+            utc_offset_secs: 0,
+            rejected: 0,
             appearance: Appearance::default(),
             sent_tf: None,
             sent_clock_on: None,
@@ -392,13 +418,57 @@ impl Engine {
     }
 
     /// History from events.log at start-up (no `e` is emitted for it).
-    pub fn seed_events(&mut self, events: &[HookEvent]) {
+    pub fn seed_events(&mut self, events: &[HookEvent], now: i64) {
         self.activity.seed(events);
+        for ev in events.iter().filter(|ev| ev.kind.sends_messages()) {
+            self.claude_used(ev.ts, now);
+        }
+    }
+
+    /// The town of Voxel World, as it was kept. From here on the engine
+    /// counts; without one it doesn't, and sends none.
+    pub fn set_town(&mut self, town: Town) {
+        self.town = Some(town);
+    }
+
+    /// Voxel World was switched off: nobody counts any more.
+    pub fn drop_town(&mut self) {
+        self.town = None;
+    }
+
+    /// The town as it is now, to be kept.
+    pub fn town(&self) -> Option<&Town> {
+        self.town.as_ref()
+    }
+
+    /// This computer's date is right: the server has said so. Without that
+    /// there is no telling how long ago anything was, and no town is counted.
+    /// `None` until an account has answered.
+    pub fn clock_right(&self) -> Option<bool> {
+        self.clock_right
+    }
+
+    /// This computer's UTC offset, which can change (daylight saving, a
+    /// journey): the town's days are local ones.
+    pub fn set_utc_offset(&mut self, secs: i64) {
+        self.utc_offset_secs = secs;
+    }
+
+    fn local_time(&self, now: i64) -> LocalTime {
+        LocalTime { now, utc_offset_secs: self.utc_offset_secs }
+    }
+
+    fn claude_used(&mut self, ts: i64, now: i64) {
+        let at = self.local_time(now);
+        if let Some(town) = &mut self.town {
+            town.used(ts, at);
+        }
     }
 
     /// One live hook event.
     pub fn on_hook_event(&mut self, ev: &HookEvent, now: i64) {
         if ev.kind.sends_messages() {
+            self.claude_used(ev.ts, now);
             match ev.account.as_ref().and_then(|a| self.settings.config_dirs.iter().find(|d| *d == a)) {
                 Some(d) => self.accounts.entry(d.clone()).or_default().note_activity(ev.ts),
                 None => self.unattributed_activity = self.unattributed_activity.max(Some(ev.ts)),
@@ -443,16 +513,46 @@ impl Engine {
         self.attention.dismissed();
     }
 
-    /// The device (REQ notify) or the user asked for fresh numbers. Accounts
+    /// The user, or a device with no data, asked for fresh numbers. Accounts
     /// that are backing off, or were polled in the last 2 minutes, still
     /// wait for that to pass.
     pub fn request_refresh(&mut self, now: i64) {
         self.scheduler.request(now);
     }
 
-    /// A (re)connection: resend everything the device needs.
+    /// The device says it has no data (REQ notify). It restarted, and the link
+    /// can be back before anybody here saw it drop, so it gets everything
+    /// again now, an alert that is up included, not with the next poll or
+    /// heartbeat; and fresh numbers when they may be asked for.
+    pub fn on_device_empty(&mut self, now: i64) {
+        self.on_connected();
+        self.attention.resend();
+        self.request_refresh(now);
+    }
+
+    /// The device couldn't read the last write (`{"err":true}`): nothing in
+    /// it arrived, so everything goes out again, the end of an alert too.
+    /// Only [`MAX_REJECTED`] times in a row, so a write it can never read
+    /// isn't repeated forever. Returns whether it goes out again.
+    pub fn on_device_rejected(&mut self) -> bool {
+        self.rejected = self.rejected.saturating_add(1);
+        if self.rejected > MAX_REJECTED {
+            return false;
+        }
+        self.on_connected();
+        self.attention.resend();
+        self.attention.clear_unsent = !self.attention.active();
+        true
+    }
+
+    /// The device took a write.
+    pub fn on_device_accepted(&mut self) {
+        self.rejected = 0;
+    }
+
+    /// A (re)connection: resend everything the device needs. An alert stays
+    /// as it was: the device may still show it.
     pub fn on_connected(&mut self) {
-        self.attention.reset();
         self.sent_a = None;
         self.sent_n = None;
         self.sent_lv = None;
@@ -466,6 +566,8 @@ impl Engine {
         self.sent_k = None;
         self.sent_th = None;
         self.sent_ro = None;
+        self.sent_vw = None;
+        self.sent_wx = None;
         self.sent_tf = None;
         self.sent_clock_on = None;
         // A fresh poll still waiting for its write goes out as one.
@@ -480,6 +582,12 @@ impl Engine {
         if resend && self.active.is_some() && self.polled_account.is_some() && self.active != self.polled_account {
             self.shown_changed = true;
         }
+    }
+
+    /// Whether the board just connected says it can draw Voxel World (`vw` in
+    /// its INFO). Only such a board is sent the setting and its weather.
+    pub fn set_voxel_board(&mut self, can: bool) {
+        self.voxel_board = can;
     }
 
     /// Listed folders that don't exist (the daemon's `probe::cli_may_run`
@@ -699,6 +807,13 @@ impl Engine {
         // week or spend: verified for no 5-hour limit, or a first reading
         // that couldn't tell). The jump is neither a rise nor a reset.
         let mut rekinded: Vec<PathBuf> = Vec::new();
+        // Claude accounts that were asked and answered, and whether any's
+        // usage rose, for the town.
+        let (mut answers, mut worked): (Vec<PathBuf>, bool) = (Vec::new(), false);
+        // Of the idle sources only the endpoint tells the time. The probe
+        // doesn't, but runs in a window the endpoint or `/usage` was asked
+        // about, so what was last said holds.
+        let mut clock_right = None;
         for (dir, r) in results {
             let st = self.accounts.entry(dir.clone()).or_default();
             // Results without a `begin_poll` (`--once`) count as attempted now.
@@ -707,6 +822,14 @@ impl Engine {
             }
             let kind = st.last.as_ref().map(UsageReading::meter_kind);
             let (answered, probed) = (r.result.is_ok(), r.probe != probe::ProbeRun::NotRun);
+            // Not a reading known without a call ([`ProbePlan::Known`]).
+            if answered && (r.idle || probed) && self.settings.config_dirs.contains(&dir) {
+                answers.push(dir.clone());
+                if r.idle {
+                    let right = r.result.as_ref().is_ok_and(|r| r.clock_right);
+                    clock_right = Some(right || clock_right == Some(true));
+                }
+            }
             st.record_polled(now, r);
             let rekind = kind.is_some_and(|k| st.last.as_ref().is_some_and(|l| l.meter_kind() != k));
             if rekind {
@@ -720,6 +843,7 @@ impl Engine {
                     let mark = self.usage_marks.entry(dir.clone()).or_insert(UsageMark { pct, probes: 0 });
                     if mark.rose(pct, probed) {
                         self.claude_rise_at = Some(now);
+                        worked = true;
                     }
                 }
                 Some(pct) if answered => {
@@ -738,6 +862,16 @@ impl Engine {
         }
         for d in &rekinded {
             self.selector.forget(d);
+        }
+        let at = self.local_time(now);
+        let last = |d: &PathBuf| self.accounts.get(d).and_then(|a| a.last.as_ref());
+        let answers: Vec<_> = answers.iter().filter_map(|d| Some((d.as_path(), last(d)?))).collect();
+        self.clock_right = clock_right.or(self.clock_right);
+        if let Some(town) = self.town.as_mut().filter(|_| self.clock_right == Some(true)) {
+            if worked {
+                town.rose(at);
+            }
+            town.readings(answers, at);
         }
         (ok_dirs, rekinded)
     }
@@ -923,11 +1057,19 @@ impl Engine {
         // Only a chosen orientation goes out: without one the board keeps its
         // own (a CYD left in landscape stays there).
         let ro = self.settings.rotation.map(Rotation::code);
+        let vw = self.voxel_board.then_some(u8::from(self.settings.voxel_world));
+        let wx = self.voxel_board.then_some(self.settings.voxel_weather.code());
+        // It grows by the day: the regular writes are soon enough for it.
+        let town = self.town.as_ref().filter(|_| self.voxel_board).map(Town::shown);
         let clock = clock_fields(self.settings.clock, utc(now), host.utc_offset_secs, host.prefers_12h);
         // With the title clock off, the reset lines still need the time to
-        // say when a reset falls: `lt`, in this computer's hour format.
+        // say when a reset falls, and Voxel World for its sun, moon and
+        // weather: `lt`, in this computer's hour format. A board that can
+        // draw it gets the time while it is off too: the write that switches
+        // it off still finds it on the glass, and without the time its moon
+        // would turn full and its snow melt while Clawd is on his way out.
         let reset_times = self.settings.reset_time != ResetTime::Countdown;
-        let reset_fields = (clock.is_none() && reset_times)
+        let reset_fields = (clock.is_none() && (reset_times || self.voxel_board))
             .then(|| clock_fields(ClockMode::Auto, utc(now), host.utc_offset_secs, host.prefers_12h))
             .flatten();
         let tf = clock.as_ref().or(reset_fields.as_ref()).map_or(0, |cf| cf.hour_format);
@@ -942,6 +1084,8 @@ impl Engine {
             || self.sent_k != Some(k)
             || self.sent_th != Some(th)
             || (ro.is_some() && self.sent_ro != ro)
+            || (vw.is_some() && self.sent_vw != vw)
+            || (wx.is_some() && self.sent_wx != wx)
             || self.sent_tf != Some(tf)
             || self.sent_clock_on != Some(clock.is_some());
 
@@ -953,6 +1097,7 @@ impl Engine {
         } else {
             // Nothing to show until the first good poll.
             let reading = self.active_reading()?.clone();
+            let stale = self.stale(now);
             // Right after a switch the device gets the shown account's
             // numbers as a replay first, even fresh ones (a poll still
             // waiting from before the switch, or a reconnect's resend): the
@@ -961,18 +1106,21 @@ impl Engine {
                 WriteKind::Poll
             } else if self.attention.pending() {
                 WriteKind::Attention
-            } else if (new_event || a_changed || n_changed || prefs_changed || self.mode_changed) && !self.stale(now)
+            } else if (new_event || a_changed || n_changed || prefs_changed || self.mode_changed) && !stale
+                || (prefs_changed && self.voxel_board)
                 || self.shown_changed
             {
-                // Any ok payload refreshes the device's DATA_FRESH_MS, so
-                // while the numbers are stale only alerts and polls go out
-                // and the device can show its stale state. A switch goes out
+                // Any ok payload refreshes the DATA_FRESH_MS of a device that
+                // doesn't know `sl`, so while the numbers are stale only
+                // alerts and polls go out to it and it can show its stale
+                // state. Every firmware that can draw Voxel World knows it,
+                // and gets a changed setting at once. A switch goes out
                 // even then, once, so the device shows the account the app
                 // does; it goes stale on its own when nothing follows. A
                 // change of `al` alone doesn't: the same account's numbers
                 // are on the device already.
                 WriteKind::Event
-            } else if !self.stale(now) && heartbeat_due(self.last_write, self.settings.heartbeat_interval, now) {
+            } else if !stale && heartbeat_due(self.last_write, self.settings.heartbeat_interval, now) {
                 WriteKind::Heartbeat
             } else {
                 return None;
@@ -1001,6 +1149,9 @@ impl Engine {
             if kind != WriteKind::Poll {
                 p.rp = Some(1);
             }
+            // Old numbers never pass for live ones, whatever they came along
+            // with: a setting, an alert, a reconnection.
+            p.sl = stale.then_some(1);
             p.lv = Some(self.settings.liveliness);
             p.aa = Some(aa);
             p.pm = Some(pm);
@@ -1015,6 +1166,9 @@ impl Engine {
             [p.k1, p.k2, p.k3] = k.map(Some);
             p.th = Some(th);
             p.ro = ro;
+            p.vw = vw;
+            p.wx = wx;
+            (p.tn, p.wn) = town.unzip();
             // The Fable overlay's colour goes with Claude's numbers only; the
             // device keeps the last one, and the Codex screen draws no strip.
             if p.pv.is_none() {
@@ -1095,6 +1249,12 @@ impl Engine {
         }
         if let Some(ro) = w.payload.ro {
             self.sent_ro = Some(ro);
+        }
+        if let Some(vw) = w.payload.vw {
+            self.sent_vw = Some(vw);
+        }
+        if let Some(wx) = w.payload.wx {
+            self.sent_wx = Some(wx);
         }
         // Every data payload carries the clock (no `tf` means it's off).
         if w.kind != WriteKind::NoData {
@@ -1355,6 +1515,39 @@ mod tests {
         assert!(write(&mut e, T0 + 10).is_none());
     }
 
+    // A setting still reaches a board that knows `sl`, once, and the numbers
+    // that come along are marked as old: so are an alert's and a resend's.
+    #[test]
+    fn a_setting_goes_out_while_stale_with_the_numbers_marked_old() {
+        let mut e = Engine::new(settings(""));
+        e.set_voxel_board(true);
+        let dir = PathBuf::from("/h/.claude");
+        e.on_poll_results(T0, vec![(dir.clone(), Ok(reading(15)))]);
+        assert_eq!(write(&mut e, T0).unwrap().payload.sl, None);
+        for i in 1..=3 {
+            e.on_poll_results(T0 + i, vec![(dir.clone(), Err(UsageError::Timeout))]);
+        }
+        assert!(write(&mut e, T0 + 100).is_none(), "nothing new: no heartbeat");
+        e.update_settings(settings("voxel_world = true\n"));
+        let w = write(&mut e, T0 + 101).expect("the switch, not with the next good poll");
+        assert_eq!((w.payload.vw, w.payload.rp, w.payload.sl), (Some(1), Some(1), Some(1)));
+        e.update_settings(settings("voxel_world = true\nvoxel_weather = snow\n"));
+        let w = write(&mut e, T0 + 102).expect("the weather too");
+        assert_eq!((w.payload.wx, w.payload.sl), (Some(2), Some(1)));
+        assert!(write(&mut e, T0 + 200).is_none(), "once");
+
+        let alert =
+            Alert { message: "m".into(), session: "s".into(), kind: AlertKind::Permission, at: SystemTime::now() };
+        e.on_attention(Some(alert), &HashMap::new());
+        assert_eq!(write(&mut e, T0 + 201).unwrap().payload.sl, Some(1));
+        e.on_connected();
+        assert_eq!(write(&mut e, T0 + 202).unwrap().payload.sl, Some(1));
+
+        e.on_poll_results(T0 + 300, vec![(dir, Ok(reading(16)))]);
+        let w = write(&mut e, T0 + 300).unwrap();
+        assert_eq!((w.payload.s, w.payload.sl), (Some(16), None));
+    }
+
     #[test]
     fn all_logged_out_sends_no_data() {
         let mut e = Engine::new(settings(""));
@@ -1545,6 +1738,87 @@ mod tests {
         write(&mut e, T0).unwrap();
         e.on_connected();
         assert_eq!(write(&mut e, T0 + 1).unwrap().kind, WriteKind::Poll);
+    }
+
+    #[test]
+    fn a_device_with_no_data_gets_everything_at_once() {
+        let mut e = Engine::new(settings("voxel_world = true\n"));
+        e.set_voxel_board(true);
+        e.on_poll_results(T0, vec![(PathBuf::from("/h/.claude"), Ok(reading(15)))]);
+        write(&mut e, T0).unwrap();
+        let at = SystemTime::now();
+        let alert = Alert { message: "m".into(), session: "s".into(), kind: AlertKind::Permission, at };
+        e.on_attention(Some(alert), &HashMap::new());
+        write(&mut e, T0 + 1).unwrap();
+        assert!(write(&mut e, T0 + 2).is_none());
+        // It restarted, and was back before the link check saw it gone. No
+        // poll is due yet (the 2-minute gap), but the numbers are known.
+        e.on_device_empty(T0 + 3);
+        let w = write(&mut e, T0 + 3).expect("not with the next poll or heartbeat");
+        assert_eq!((w.payload.s, w.payload.vw, w.payload.th.is_some()), (Some(15), Some(1), true));
+        assert_eq!(w.payload.m.as_deref(), Some("Permission needed!"), "its alert went with the restart");
+        assert!(write(&mut e, T0 + 4).is_none(), "once");
+        assert_eq!(e.poll_due(T0 + 4), None);
+        assert_eq!(e.poll_due(T0 + 121), Some(PollReason::Requested));
+    }
+
+    // The first write after a restart can arrive cut short.
+    #[test]
+    fn a_write_the_device_could_not_read_goes_out_again() {
+        let mut e = Engine::new(settings("voxel_world = true\n"));
+        e.set_voxel_board(true);
+        e.on_poll_results(T0, vec![(PathBuf::from("/h/.claude"), Ok(reading(15)))]);
+        let at = SystemTime::now();
+        let alert = Alert { message: "m".into(), session: "s".into(), kind: AlertKind::Permission, at };
+        e.on_attention(Some(alert), &HashMap::new());
+        write(&mut e, T0).unwrap();
+        assert!(e.on_device_rejected());
+        let w = write(&mut e, T0 + 1).expect("not with the next heartbeat");
+        assert_eq!((w.payload.s, w.payload.vw, w.payload.m.is_some()), (Some(15), Some(1), true));
+        // The end of an alert was in it: again too.
+        e.on_attention(None, &HashMap::from([("s".to_owned(), at + Duration::from_secs(1))]));
+        assert_eq!(write(&mut e, T0 + 2).unwrap().payload.x, Some(1));
+        assert!(e.on_device_rejected());
+        assert_eq!(write(&mut e, T0 + 3).unwrap().payload.x, Some(1));
+        // Never forever.
+        assert!(e.on_device_rejected());
+        assert!(write(&mut e, T0 + 4).is_some());
+        assert!(!e.on_device_rejected());
+        assert!(write(&mut e, T0 + 5).is_none());
+        e.on_device_accepted();
+        assert!(e.on_device_rejected());
+    }
+
+    #[test]
+    fn an_alert_outlives_a_dropped_link() {
+        let mut e = Engine::new(settings(""));
+        e.on_poll_results(T0, vec![(PathBuf::from("/h/.claude"), Ok(reading(15)))]);
+        write(&mut e, T0).unwrap();
+        let at = SystemTime::now();
+        let alert = |s: &str| Alert { message: "m".into(), session: s.into(), kind: AlertKind::Permission, at };
+        let clear = |s: &str| HashMap::from([(s.to_owned(), at + Duration::from_secs(1))]);
+
+        // On the device, and answered after the link came back: it hears so.
+        e.on_attention(Some(alert("a")), &HashMap::new());
+        write(&mut e, T0 + 1).unwrap();
+        e.on_connected();
+        let w = write(&mut e, T0 + 2).unwrap();
+        assert_eq!((w.payload.m, e.status(T0 + 2).attention), (None, true), "not raised twice");
+        e.on_attention(None, &clear("a"));
+        assert_eq!(write(&mut e, T0 + 3).unwrap().payload.x, Some(1));
+
+        // Answered while the link was down: it hears so with the first write.
+        e.on_attention(Some(alert("b")), &HashMap::new());
+        write(&mut e, T0 + 4).unwrap();
+        e.on_attention(None, &clear("b"));
+        e.on_connected();
+        assert_eq!(write(&mut e, T0 + 5).unwrap().payload.x, Some(1));
+
+        // Raised while the link was down: it goes out once that is back.
+        e.on_attention(Some(alert("c")), &HashMap::new());
+        e.on_connected();
+        assert!(write(&mut e, T0 + 6).unwrap().payload.m.is_some());
+        assert!(write(&mut e, T0 + 7).is_none());
     }
 
     #[test]
@@ -1864,6 +2138,167 @@ mod tests {
         assert!(write(&mut e, T0 + 3).is_none());
         e.on_connected();
         assert_eq!(write(&mut e, T0 + 4).unwrap().payload.pm, Some(1), "resent on a reconnect");
+    }
+
+    #[test]
+    fn voxel_world_goes_only_to_a_board_that_can_draw_it() {
+        let mut e = Engine::new(settings("voxel_world = true\n"));
+        e.on_poll_results(T0, vec![(PathBuf::from("/h/.claude"), Ok(reading(15)))]);
+        let w = write(&mut e, T0).unwrap();
+        assert_eq!(w.payload.vw, None, "nobody said it can");
+        assert!(!w.payload.to_json().contains("\"vw\""), "no bytes for it");
+        e.update_settings(settings("voxel_world = false\n"));
+        assert!(write(&mut e, T0 + 1).is_none(), "and a change isn't worth a write");
+
+        e.set_voxel_board(true);
+        e.on_connected();
+        assert_eq!(write(&mut e, T0 + 2).unwrap().payload.vw, Some(0), "every data payload carries it");
+        assert!(write(&mut e, T0 + 3).is_none(), "nothing new");
+        e.update_settings(settings("voxel_world = true\n"));
+        let w = write(&mut e, T0 + 4).expect("a new setting is sent right away");
+        assert_eq!((w.kind, w.payload.vw, w.payload.rp), (WriteKind::Event, Some(1), Some(1)));
+        assert!(write(&mut e, T0 + 5).is_none());
+        e.on_connected();
+        assert_eq!(write(&mut e, T0 + 6).unwrap().payload.vw, Some(1), "resent on a reconnect");
+
+        // Another board next, one that can't.
+        e.set_voxel_board(false);
+        e.on_connected();
+        assert_eq!(write(&mut e, T0 + 7).unwrap().payload.vw, None);
+        assert!(write(&mut e, T0 + 8).is_none());
+    }
+
+    #[test]
+    fn its_weather_goes_to_the_same_boards() {
+        let mut e = Engine::new(settings(""));
+        e.on_poll_results(T0, vec![(PathBuf::from("/h/.claude"), Ok(reading(15)))]);
+        let w = write(&mut e, T0).unwrap();
+        assert!(!w.payload.to_json().contains("\"wx\""), "no bytes for it elsewhere");
+        e.update_settings(settings("voxel_weather = snow\n"));
+        assert!(write(&mut e, T0 + 1).is_none(), "and a change isn't worth a write");
+        e.update_settings(settings(""));
+
+        e.set_voxel_board(true);
+        e.on_connected();
+        let p = write(&mut e, T0 + 2).unwrap().payload;
+        assert_eq!((p.vw, p.wx), (Some(0), Some(1)), "random, for when the world is switched on");
+        assert!(write(&mut e, T0 + 3).is_none(), "nothing new");
+        e.update_settings(settings("voxel_weather = snow\n"));
+        let w = write(&mut e, T0 + 4).expect("a new setting is sent right away");
+        assert_eq!((w.kind, w.payload.wx, w.payload.rp), (WriteKind::Event, Some(2), Some(1)));
+        assert!(write(&mut e, T0 + 5).is_none());
+        e.update_settings(settings("voxel_weather = off\n"));
+        assert_eq!(write(&mut e, T0 + 6).unwrap().payload.wx, Some(0), "off is sent, or the snow would stay");
+        e.on_connected();
+        assert_eq!(write(&mut e, T0 + 7).unwrap().payload.wx, Some(0), "resent on a reconnect");
+    }
+
+    // Its town goes to the same boards, by the regular writes, and counts what
+    // Claude answered, not what the engine made up or what Codex did.
+    #[test]
+    fn the_town_is_counted_and_sent() {
+        let (claude, codex) = (PathBuf::from("/h/.claude"), PathBuf::from("/h/.codex"));
+        let mut e = Engine::new(settings("codex_dirs = /h/.codex\n"));
+        let shown = |e: &Engine| e.town().unwrap().shown();
+        let at = |now| LocalTime { now, utc_offset_secs: 0 };
+        let poll = |e: &mut Engine, now: i64, pct| {
+            let mut r = reading(5);
+            r.session.as_mut().unwrap().resets_at = Some(utc(now + 3600));
+            r.week = Some(Window { pct, resets_at: Some(utc(T0 + 6 * 86_400)) });
+            r.clock_right = true;
+            e.on_poll_results(now, vec![(claude.clone(), Ok(r))]);
+        };
+        e.set_voxel_board(true);
+        assert_eq!(e.clock_right(), None);
+        poll(&mut e, T0, 10);
+        assert_eq!(e.clock_right(), Some(true));
+        let p = write(&mut e, T0).unwrap().payload;
+        assert_eq!((p.vw, p.tn, p.wn), (Some(0), None, None), "nobody counts: not known, not 0");
+
+        e.set_town(Town::begin(&BTreeMap::new(), at(T0)));
+        poll(&mut e, T0 + 60, 10);
+        // T0 is 8:53 UTC, so a window that ends in an hour began today.
+        let used = shown(&e);
+        assert_eq!(used, (116, 0));
+        let p = write(&mut e, T0 + 60).unwrap().payload;
+        assert_eq!((p.tn, p.wn), (Some(116), Some(0)));
+        poll(&mut e, T0 + 120, 20);
+        assert_eq!(shown(&e), (333, 0));
+
+        // Codex: whatever it does, however long.
+        let theirs = |pct, now| UsageReading {
+            week: Some(Window { pct, resets_at: Some(utc(now + 86_400)) }),
+            provider: Provider::Codex,
+            session_limit: crate::usage::SessionLimit::Absent,
+            ..Default::default()
+        };
+        for i in 0..30 {
+            let now = T0 + 180 + i * 86_400;
+            e.on_codex_results(now, vec![(codex.clone(), Ok(theirs(i as u32 * 3, now)).into())]);
+        }
+        assert_eq!(shown(&e), (333, 0));
+
+        // An answer that doesn't show the date right, a month from now and a
+        // month ago: nothing. The probe's goes by what was said before it.
+        let answer = |pct, idle| {
+            let mut r = reading(5);
+            r.week = Some(Window { pct, resets_at: None });
+            let probe = if idle { probe::ProbeRun::NotRun } else { probe::ProbeRun::Answered };
+            vec![(claude.clone(), probe::Polled { idle, probe, ..Ok(r).into() })]
+        };
+        e.on_poll_results(T0 + 180, answer(20, false));
+        assert_eq!(e.clock_right(), Some(true));
+        for now in [T0 + 30 * 86_400, T0 - 30 * 86_400] {
+            e.on_poll_results(now, answer(20, true));
+            assert_eq!(e.clock_right(), Some(false));
+            e.on_poll_results(now, answer(20, false));
+            assert_eq!(shown(&e), (333, 0));
+        }
+
+        // Misses, and a reading known without asking: no time has passed.
+        let later = T0 + 5 * 86_400;
+        e.on_poll_results(later, vec![(claude.clone(), Err::<UsageReading, _>(UsageError::Timeout))]);
+        let known = probe::Polled { idle: false, ..Ok(probe::not_started(&reading(5), later)).into() };
+        e.on_poll_results(later, vec![(claude.clone(), known)]);
+        assert_eq!(shown(&e), (333, 0));
+        // A hook event is work, once Claude has answered again.
+        e.on_hook_event(&ev(later, "UserPromptSubmit"), later);
+        assert_eq!(shown(&e), (333, 0));
+        poll(&mut e, later + 60, 20);
+        assert_eq!(shown(&e), (366, 0), "a quarter of a day repairs what four quiet ones did");
+
+        // Another board, one that can't.
+        e.set_voxel_board(false);
+        e.on_connected();
+        assert_eq!(write(&mut e, later + 120).unwrap().payload.tn, None);
+    }
+
+    // Its sun and its random weather go by the date and the hour, which
+    // the device has only from here, whether or not the title shows a clock.
+    #[test]
+    fn voxel_world_is_told_the_time_without_a_clock() {
+        let mut e = Engine::new(settings("voxel_world = true\n"));
+        e.on_poll_results(T0, vec![(PathBuf::from("/h/.claude"), Ok(reading(15)))]);
+        let p = write(&mut e, T0).unwrap().payload;
+        assert_eq!((p.t, p.lt, p.tf), (None, None, None), "another board has no use for it");
+        e.set_voxel_board(true);
+        e.on_connected();
+        let p = write(&mut e, T0 + 1).unwrap().payload;
+        assert_eq!((p.t, p.lt, p.tf, p.rt), (None, Some(T0 + 1), Some(24), Some(0)));
+        assert_eq!((p.so, p.wo), (None, None), "the reset lines stay the countdown");
+        assert!(write(&mut e, T0 + 2).is_none(), "the time moving on is nothing new");
+        e.update_settings(settings("voxel_world = true\nclock = 24\n"));
+        let p = write(&mut e, T0 + 3).unwrap().payload;
+        assert_eq!((p.t, p.lt), (Some(T0 + 3), None), "the title clock carries it itself");
+        e.update_settings(settings(""));
+        let p = write(&mut e, T0 + 4).unwrap().payload;
+        assert_eq!(
+            (p.vw, p.t, p.lt, p.tf),
+            (Some(0), None, Some(T0 + 4), Some(24)),
+            "off: it's still there while he leaves"
+        );
+        assert_eq!((p.rt, p.so, p.wo), (Some(0), None, None));
+        assert!(write(&mut e, T0 + 5).is_none());
     }
 
     #[test]

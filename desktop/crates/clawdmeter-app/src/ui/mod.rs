@@ -10,6 +10,7 @@ pub mod settings;
 pub mod setup;
 pub mod theme;
 pub mod update;
+pub mod voxel_world;
 pub mod widgets;
 
 use std::borrow::Cow;
@@ -105,6 +106,7 @@ const ASSETS: &[(&str, &[u8])] = bundled![
         "tablet",
         "zap",
         "users",
+        "box",
         "webhook",
         "settings",
         "rotate-ccw",

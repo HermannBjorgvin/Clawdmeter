@@ -65,6 +65,7 @@ use btleplug::api::{
 use btleplug::platform::{Adapter, Peripheral};
 use futures::{Stream, StreamExt};
 use tokio::sync::{mpsc, oneshot};
+use tokio::task::JoinHandle;
 use uuid::Uuid;
 
 pub use clawdmeter_core::DEVICE_NAME;
@@ -418,13 +419,60 @@ pub enum DeviceEvent {
     /// TX `{"ack":true}`: a payload parsed on the board (sent after the
     /// board has taken it, so a freshly updated image is kept).
     Ack,
+    /// TX `{"err":true}`: a payload didn't parse on the board. The first
+    /// write after a board restarts can arrive cut short.
+    Rejected,
 }
 
 /// The device's events, in order.
 pub type DeviceEvents = mpsc::UnboundedReceiver<DeviceEvent>;
 
-/// Read one notification. TX also carries the nack (`{"err":true}`, a
-/// payload that didn't parse), which means nothing here.
+/// How long a step of opening a link waits before its second try.
+const SECOND_TRY_AFTER: Duration = Duration::from_secs(1);
+
+/// Runs a step of opening a link, once more if it fails at once. A board that
+/// restarts can drop the link just then and be back before anybody notices.
+/// A step that timed out isn't repeated: it has waited long enough.
+async fn twice<T, E, F>(wait: Duration, step: impl Fn() -> F) -> Result<Result<T, E>, tokio::time::error::Elapsed>
+where
+    F: std::future::Future<Output = Result<Result<T, E>, tokio::time::error::Elapsed>>,
+{
+    match step().await {
+        Ok(Err(_)) => {
+            tokio::time::sleep(wait).await;
+            step().await
+        }
+        done => done,
+    }
+}
+
+/// Reads INFO again on a link that came up without it, for as long as it
+/// takes: without it the app takes the board for one that can't draw Voxel
+/// World or update over Bluetooth. A read may hang, so each is a task and
+/// nobody waits for it.
+#[derive(Default)]
+struct InfoAgain(Option<JoinHandle<Option<DeviceInfo>>>);
+
+impl InfoAgain {
+    /// What the last read brought; if that was nothing, the next one starts.
+    async fn next<F>(&mut self, read: impl FnOnce() -> F) -> Option<DeviceInfo>
+    where
+        F: std::future::Future<Output = Option<DeviceInfo>> + Send + 'static,
+    {
+        if self.0.as_ref().is_some_and(|t| !t.is_finished()) {
+            return None;
+        }
+        if let Some(t) = self.0.take() {
+            if let Ok(Some(info)) = t.await {
+                return Some(info);
+            }
+        }
+        self.0 = Some(tokio::spawn(read()));
+        None
+    }
+}
+
+/// Read one notification; `None` for one that means nothing here.
 pub fn device_event(uuid: Uuid, value: &[u8]) -> Option<DeviceEvent> {
     if uuid == REQ_UUID {
         return Some(DeviceEvent::Refresh);
@@ -437,6 +485,8 @@ pub fn device_event(uuid: Uuid, value: &[u8]) -> Option<DeviceEvent> {
         Some(DeviceEvent::Dismissed)
     } else if text.contains("\"next\":true") {
         Some(DeviceEvent::NextAccount)
+    } else if text.contains("\"err\":true") {
+        Some(DeviceEvent::Rejected)
     } else {
         text.contains("\"ack\":true").then_some(DeviceEvent::Ack)
     }
@@ -451,6 +501,9 @@ pub struct DeviceLink {
     health: WriteHealth,
     /// What INFO said (firmware older than INFO has none).
     info: Option<DeviceInfo>,
+    /// The INFO characteristic, when the firmware has one.
+    info_char: Option<Characteristic>,
+    info_again: InfoAgain,
     /// The update characteristic, when the firmware has one.
     ota: Option<Characteristic>,
     /// Where the forwarder sends update replies while an update runs.
@@ -610,7 +663,7 @@ impl DeviceLink {
         let mut tx_subscribed = false;
         for c in &notifying {
             let what = if c.uuid == REQ_UUID { "refresh" } else { "device event" };
-            match tokio::time::timeout(opts.subscribe_timeout, p.subscribe(c)).await {
+            match twice(SECOND_TRY_AFTER, || tokio::time::timeout(opts.subscribe_timeout, p.subscribe(c))).await {
                 Ok(Ok(())) => tx_subscribed |= c.uuid == TX_UUID,
                 Ok(Err(e)) => log::warn!("{what} subscription unavailable: {e}"),
                 Err(_) => log::warn!("{what} subscription timed out; carrying on without it"),
@@ -627,18 +680,21 @@ impl DeviceLink {
         }
         let ours = |u: Uuid| chars.iter().find(|c| c.uuid == u && c.service_uuid == SERVICE_UUID).cloned();
         let ota = ours(OTA_UUID);
-        let info = match ours(INFO_UUID) {
-            Some(c) => match tokio::time::timeout(opts.subscribe_timeout, p.read(&c)).await {
-                Ok(Ok(v)) => DeviceInfo::parse(&v),
-                Ok(Err(e)) => {
-                    log::warn!("couldn't read the board's info: {e}");
-                    None
+        let info_char = ours(INFO_UUID);
+        let info = match &info_char {
+            Some(c) => {
+                match twice(SECOND_TRY_AFTER, || tokio::time::timeout(opts.subscribe_timeout, p.read(c))).await {
+                    Ok(Ok(v)) => DeviceInfo::parse(&v),
+                    Ok(Err(e)) => {
+                        log::warn!("couldn't read the board's info: {e}");
+                        None
+                    }
+                    Err(_) => {
+                        log::warn!("reading the board's info timed out");
+                        None
+                    }
                 }
-                Err(_) => {
-                    log::warn!("reading the board's info timed out");
-                    None
-                }
-            },
+            }
             None => None,
         };
         let link = DeviceLink {
@@ -648,6 +704,8 @@ impl DeviceLink {
             rx,
             health: WriteHealth::default(),
             info,
+            info_char,
+            info_again: InfoAgain::default(),
             ota,
             replies,
             forwarder,
@@ -712,9 +770,24 @@ impl DeviceLink {
         self.peripheral.id().to_string()
     }
 
-    /// What the board's INFO characteristic said on connect (`None`:
-    /// firmware from before INFO, or the read failed).
+    /// What the board's INFO characteristic said (`None`: firmware from
+    /// before INFO, or it couldn't be read yet, see [`DeviceLink::late_info`]).
     pub fn info(&self) -> Option<&DeviceInfo> {
+        self.info.as_ref()
+    }
+
+    /// Call now and then: INFO, once, when it couldn't be read on connecting
+    /// and has been since. Never waits for the board.
+    pub async fn late_info(&mut self) -> Option<&DeviceInfo> {
+        if self.info.is_some() {
+            return None;
+        }
+        let (p, c) = (self.peripheral.clone(), self.info_char.clone()?);
+        let read = || async move {
+            let value = tokio::time::timeout(Duration::from_secs(10), p.read(&c)).await.ok()?.ok()?;
+            DeviceInfo::parse(&value)
+        };
+        self.info = self.info_again.next(read).await;
         self.info.as_ref()
     }
 
@@ -1349,7 +1422,7 @@ mod tests {
         assert_eq!(device_event(TX_UUID, br#"{ "dismiss": true }"#), Some(DeviceEvent::Dismissed));
         assert_eq!(device_event(TX_UUID, br#"{"next":true}"#), Some(DeviceEvent::NextAccount));
         assert_eq!(device_event(TX_UUID, br#"{"ack":true}"#), Some(DeviceEvent::Ack));
-        assert_eq!(device_event(TX_UUID, br#"{"err":true}"#), None);
+        assert_eq!(device_event(TX_UUID, br#"{"err":true}"#), Some(DeviceEvent::Rejected));
         assert_eq!(device_event(TX_UUID, &[0xff, 0xfe]), None);
         assert_eq!(device_event(RX_UUID, br#"{"dismiss":true}"#), None);
         // The firmware's reply, as written.
@@ -1360,6 +1433,47 @@ mod tests {
         assert!(src.contains(r#"tx_char->setValue("{\"dismiss\":true}");"#));
         assert!(src.contains(r#"tx_char->setValue("{\"next\":true}");"#));
         assert!(src.contains(r#"tx_char->setValue("{\"ack\":true}");"#));
+        assert!(src.contains(r#"tx_char->setValue("{\"err\":true}");"#));
+    }
+
+    // The board restarted while the link was being opened: the first try finds
+    // it gone, the next one doesn't.
+    #[tokio::test]
+    async fn a_step_of_opening_a_link_gets_a_second_try() {
+        let run = |fails: u32| async move {
+            let tries = std::cell::Cell::new(0);
+            let r = twice(Duration::from_millis(1), || {
+                tries.set(tries.get() + 1);
+                let ok = tries.get() > fails;
+                tokio::time::timeout(Duration::from_secs(1), async move { ok.then_some("info").ok_or("not connected") })
+            })
+            .await;
+            (r.unwrap(), tries.get())
+        };
+        assert_eq!(run(0).await, (Ok("info"), 1));
+        assert_eq!(run(1).await, (Ok("info"), 2));
+        assert_eq!(run(5).await, (Err("not connected"), 2), "no more than that");
+    }
+
+    // Both tries on connecting may fail, or one hang.
+    #[tokio::test]
+    async fn info_is_read_again_until_it_comes() {
+        let info = DeviceInfo::parse(br#"{"env":"waveshare_amoled_216","ver":"v3.1.0","vw":1}"#).unwrap();
+        let mut again = InfoAgain::default();
+        for _ in 0..3 {
+            assert!(again.next(|| async { None }).await.is_none());
+            tokio::task::yield_now().await;
+        }
+        let (answer, hangs) = oneshot::channel();
+        assert!(again.next(|| async { hangs.await.ok() }).await.is_none());
+        for _ in 0..3 {
+            let next = again.next(|| async { panic!("one at a time") });
+            let next = tokio::time::timeout(Duration::from_secs(1), next).await;
+            assert_eq!(next, Ok(None), "nobody waits for it");
+        }
+        answer.send(info.clone()).unwrap();
+        tokio::task::yield_now().await;
+        assert_eq!(again.next(|| async { None }).await, Some(info));
     }
 
     #[test]

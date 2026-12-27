@@ -558,7 +558,7 @@ pub const BOARDS: [BoardInfo; 33] = [
         summary: "466×466 · round",
         chip: "ESP32-S3",
         pwr_button: true,
-        orientation: Orientation::NONE,
+        orientation: Orientation::MOTION_ALL,
         buttons: &[(Button::Primary, "BOOT"), (Button::Pwr, "PWR")],
     },
     BoardInfo {

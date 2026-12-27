@@ -11,7 +11,7 @@
 //!   [--app-update download|downloading|ready|failed|none|linux|linux-menu]
 //!   [--advanced] [--session idle|week] [--buttons custom] [--edit primary|secondary|pwr] [--record]
 //!   [--firmware-skipped] [--codex week|5h|listed] [--resets N] [--fable PCT] [--week PCT]
-//!   [--account-menu] [--bluetooth on|same|newer|usb-only|old] [--width PX] [--height PX]
+//!   [--account-menu] [--bluetooth on|same|newer|usb-only|old] [--voxel off|on|snow] [--width PX] [--height PX]
 //! ```
 //!
 //! `--board custom` attaches a fresh USB serial adapter. Add `--flash-to
@@ -36,6 +36,9 @@
 //! `listed` keeps Claude on the device. `--resets N` sets how many reset
 //! credits the `week` account holds (default 3); past ten, the rest have no
 //! date, as `rx` carries at most ten.
+//!
+//! `--voxel` has the connected board say it can draw Voxel World, so the
+//! Device page offers the switch, off or on; `snow` is on with that weather.
 //!
 //! `--fable PCT` gives the account a Fable weekly window at PCT % of its own
 //! limit, drawn inside the Overview's weekly meter (half the bar at 100).
@@ -168,6 +171,7 @@ struct FakeUsage {
     fable: Option<u32>,
     week_pct: Option<u32>,
     bluetooth: Option<String>,
+    voxel: bool,
 }
 
 /// `--bluetooth on`: a made-up update for the window's request, by the
@@ -196,7 +200,7 @@ fn fake_update(req: &clawdmeter_app::daemon::FirmwareRequest, secs: f32, reinsta
 }
 
 fn fake_status(paths: &Paths, searching: bool, retrying: bool, refresh: Option<String>, usage: FakeUsage) {
-    let FakeUsage { session, codex, resets, fable, week_pct, bluetooth } = usage;
+    let FakeUsage { session, codex, resets, fable, week_pct, bluetooth, voxel } = usage;
     // `idle`: session not started; `week`: no 5-hour limit (verified Ultra).
     let idle = session.as_deref() == Some("idle");
     let week = session.as_deref() == Some("week");
@@ -243,6 +247,7 @@ fn fake_status(paths: &Paths, searching: bool, retrying: bool, refresh: Option<S
             latest_firmware: Some(VERSION.into()),
             device_firmware: Some(OLD_VERSION.into()),
             tray: "Connected".into(),
+            device_voxel: Some(voxel),
             errors,
             refresh_at: (refresh.as_deref() == Some("wait")).then_some(started + 100),
             polling: refresh.as_deref() == Some("checking"),
@@ -342,6 +347,14 @@ fn main() {
         std::fs::create_dir_all(paths.home.join(".codex")).unwrap();
         std::fs::write(paths.home.join(".codex/auth.json"), "{}").unwrap();
     }
+    let voxel = arg(&args, "--voxel");
+    match voxel.as_deref() {
+        Some("on") => std::fs::write(&paths.config_file, "voxel_world = true\n").unwrap(),
+        Some("snow") => {
+            std::fs::write(&paths.config_file, "voxel_world = true\nvoxel_weather = snow\n").unwrap();
+        }
+        _ => {}
+    }
     if arg(&args, "--status").as_deref() != Some("off") {
         fake_status(
             &paths,
@@ -355,9 +368,11 @@ fn main() {
                 fable: arg(&args, "--fable").and_then(|p| p.parse().ok()),
                 week_pct: arg(&args, "--week").and_then(|p| p.parse().ok()),
                 bluetooth: arg(&args, "--bluetooth"),
+                voxel: voxel.is_some(),
             },
         );
-        let _ = ipc::save_firmware_record(&paths, &FirmwareRecord { env: ENV.into(), ver: OLD_VERSION.into() });
+        let rec = FirmwareRecord { env: ENV.into(), ver: OLD_VERSION.into(), voxel: voxel.is_some() };
+        let _ = ipc::save_firmware_record(&paths, &rec);
     } else {
         let _ = std::fs::remove_file(ipc::status_file(&paths));
     }

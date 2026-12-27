@@ -4,7 +4,7 @@
 //! the old daemons wrote them, plus the Fable weekly % `wf`, the Codex keys
 //! `pv`, `rc`, `rx`, the additive fast-clock fields `a`, `e`, `es`, `n`, `rp`
 //! and the device settings `lv`, `aa`, `pm`, `ss`, `pk`, `ds`, `qs`, `qe`, `k1`–`k3`,
-//! `th`, `ro` and `fc` (old firmware ignores unknown keys).
+//! `th`, `ro`, `fc`, `vw`, `wx`, `tn` and `wn` (old firmware ignores unknown keys).
 
 use chrono::{DateTime, Datelike, Months, TimeZone, Utc};
 use serde::Serialize;
@@ -78,9 +78,9 @@ pub struct Payload {
     /// Hour format, 12 or 24: the title clock's (`t`), else the reset lines' (`lt`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tf: Option<u8>,
-    /// Local wall-clock epoch for the reset lines alone, sent instead of `t`
-    /// while the title clock is off and `rt` asks for the time. Older
-    /// firmware ignores it.
+    /// Local wall-clock epoch for the reset lines and Voxel World, sent
+    /// instead of `t` while the title clock is off and `rt` asks for the time
+    /// or the board can draw that world. Older firmware ignores it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lt: Option<i64>,
     /// Minutes the local clock moves before the session reset, a
@@ -123,6 +123,10 @@ pub struct Payload {
     /// the same write still count.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rp: Option<u8>,
+    /// `1`: the numbers are stale here too (missed polls). The device takes
+    /// the rest of the write and shows them as stale, not as live.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sl: Option<u8>,
     /// How lively Clawd is, 1 (No-nonsense) to 5 (All-nonsense). The device
     /// keeps the last value it got across reboots.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -185,13 +189,30 @@ pub struct Payload {
     /// the last value it got; other boards ignore it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ro: Option<i8>,
+    /// Voxel World, the block-world look: 1 on, 0 off. Sent only to a board
+    /// whose INFO says it can draw it (`vw`); it keeps the last value it got.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vw: Option<u8>,
+    /// The weather in Voxel World: 0 clear, 1 the device's own, 2 snow
+    /// ([`crate::config::VoxelWeather::code`]). Sent and kept like `vw`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wx: Option<u8>,
+    /// How far the town there has grown, 0 to 5999: century * 1000 + how far
+    /// it is built towards the next, from the 17th on ([`crate::town`]). To the
+    /// same boards. Absent when nobody has counted yet or `vw` is 0, never 0 for
+    /// that; the device keeps the last one it got.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tn: Option<u16>,
+    /// How much it has crumbled, 0 (in good order) to 100. Always with `tn`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wn: Option<u8>,
 }
 
 /// Every key [`Payload`] can emit, in serialization order.
 pub const PAYLOAD_KEYS: &[&str] = &[
     "s", "sr", "w", "wr", "wf", "st", "acct", "pv", "an", "al", "rc", "rx", "tp", "pd", "rd", "t", "tf", "lt", "so",
-    "wo", "c", "ok", "b", "m", "x", "a", "e", "es", "n", "rp", "lv", "aa", "pm", "rt", "ss", "pk", "ds", "qs", "qe",
-    "k1", "k2", "k3", "th", "fc", "ro",
+    "wo", "c", "ok", "b", "m", "x", "a", "e", "es", "n", "rp", "sl", "lv", "aa", "pm", "rt", "ss", "pk", "ds", "qs",
+    "qe", "k1", "k2", "k3", "th", "fc", "ro", "vw", "wx", "tn", "wn",
 ];
 
 /// The fast-clock keys added in v0.4 (old firmware ignores them).
@@ -476,6 +497,8 @@ impl Payload {
 
     /// JSON for one write of at most `limit` bytes: drop the reset dates
     /// past the [`RX_DEVICE_MAX`] the device shows, the latest first, then
+    /// `rp` where `sl` says as much, then the town (`tn` and `wn`), `wx` and
+    /// `vw`, which the device has stored and the next write repeats, then
     /// shorten the alert message, then drop it, until it fits (Python
     /// daemon's `encode_payload`). The device counts the dates it wasn't
     /// sent in its "+N more" from `rc`, so its Resets card looks the same.
@@ -488,6 +511,16 @@ impl Payload {
                 _ => break,
             }
             data = p.to_json().into_bytes();
+        }
+        if data.len() > limit && p.sl.is_some() && p.rp.take().is_some() {
+            data = p.to_json().into_bytes();
+        }
+        let stored: [fn(&mut Payload); 3] = [|p| (p.tn, p.wn) = (None, None), |p| p.wx = None, |p| p.vw = None];
+        for drop in stored {
+            if data.len() > limit {
+                drop(&mut p);
+                data = p.to_json().into_bytes();
+            }
         }
         let mut msg = p.m.clone().unwrap_or_default();
         while data.len() > limit && !msg.is_empty() {
@@ -880,7 +913,8 @@ mod tests {
     /// Claude's carries `wf`/`fc`, only Codex's `pv`/`rc`/`rx`, and only a
     /// spend-only account's `tp`/`pd`/`rd`. Any of them names its account
     /// (`an`, `al`) with two or more. A Codex one with ten reset dates
-    /// gives up the four the device has no chips for (`RX_DEVICE_MAX`).
+    /// gives up the four the device has no chips for (`RX_DEVICE_MAX`), and
+    /// `wx` and `vw` while an alert takes their place.
     #[test]
     fn widest_payload_fits() {
         let chord = 0x1_1F73; // hold, all four modifiers, F24
@@ -905,6 +939,7 @@ mod tests {
             es: Some(u32::MAX),
             n: Some(99),
             rp: Some(1),
+            sl: Some(1),
             lv: Some(5),
             aa: Some(120),
             pm: Some(1),
@@ -919,6 +954,10 @@ mod tests {
             k3: Some(chord),
             th: Some(Palette::default()),
             ro: Some(-1),
+            vw: Some(1),
+            wx: Some(2),
+            tn: Some(5999),
+            wn: Some(100),
             ..Default::default()
         };
         let claude = Payload { wf: Some(999), fc: Some(Palette::default().fable()), ..common.clone() };
@@ -949,8 +988,22 @@ mod tests {
             let v: serde_json::Value = serde_json::from_slice(&data).unwrap();
             let kept = v["rx"].as_array().map(Vec::len);
             assert!(kept.is_none_or(|n| n >= RX_DEVICE_MAX), "{kept:?} dates");
-            let sent = Payload { rx: pl.rx.clone().map(|rx| rx[..kept.unwrap()].to_vec()), ..pl };
+            let rx = pl.rx.clone().map(|rx| rx[..kept.unwrap()].to_vec());
+            let vw = pl.vw.filter(|_| v.get("vw").is_some());
+            let wx = pl.wx.filter(|_| v.get("wx").is_some());
+            assert!((vw.is_some() && wx.is_some()) || pl.pv.is_some(), "only a Codex alert is that long");
+            let (tn, wn) = (pl.tn.filter(|_| v.get("tn").is_some()), pl.wn.filter(|_| v.get("wn").is_some()));
+            assert_eq!(tn.is_some(), wn.is_some(), "one says nothing without the other");
+            // `sl` says what `rp` does, so that goes before anything is lost.
+            let rp = pl.rp.filter(|_| v.get("rp").is_some());
+            assert!(rp.is_some() || pl.pv.is_some());
+            let sent = Payload { rx, vw, wx, tn, wn, rp, ..pl.clone() };
             assert_eq!(String::from_utf8(data).unwrap(), sent.to_json());
+
+            // The writes between alerts have room for both.
+            let quiet = Payload { b: None, m: None, x: None, ..pl };
+            let v: serde_json::Value = serde_json::from_slice(&quiet.encode(500)).unwrap();
+            assert_eq!((v["vw"].as_i64(), v["wx"].as_i64()), (Some(1), Some(2)));
         }
     }
 
@@ -987,6 +1040,7 @@ mod tests {
             es: Some(7),
             n: Some(1),
             rp: Some(1),
+            sl: Some(1),
             lv: Some(3),
             aa: Some(120),
             pm: Some(1),
@@ -1002,6 +1056,10 @@ mod tests {
             th: Some(Palette::default()),
             fc: Some(Palette::default().fable()),
             ro: Some(-1),
+            vw: Some(1),
+            wx: Some(2),
+            tn: Some(2500),
+            wn: Some(60),
         };
         let v: serde_json::Map<String, serde_json::Value> = serde_json::from_str(&pl.to_json()).unwrap();
         // serde_json's Map is sorted without preserve_order; check membership.

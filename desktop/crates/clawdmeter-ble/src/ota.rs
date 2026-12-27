@@ -47,6 +47,11 @@ pub struct DeviceInfo {
     /// The update protocol it speaks.
     #[serde(rename = "otav", default)]
     pub ota_proto: u32,
+    /// 1: it can draw Voxel World, the block-world look. 2: it should be able to,
+    /// but nobody has seen it run on this board. Absent (0) on every other
+    /// board and older firmware.
+    #[serde(rename = "vw", default)]
+    pub voxel: u32,
 }
 
 impl DeviceInfo {
@@ -58,6 +63,12 @@ impl DeviceInfo {
     /// It takes updates over Bluetooth, in a protocol this app speaks.
     pub fn can_update(&self) -> bool {
         self.ota_slot > 0 && self.ota_proto == PROTO_VERSION
+    }
+
+    /// It can draw Voxel World, so it is offered and sent the setting (`vw`).
+    /// A board nobody has tried it on isn't.
+    pub fn can_voxel(&self) -> bool {
+        self.voxel == 1
     }
 }
 
@@ -273,6 +284,13 @@ mod tests {
             .unwrap();
         assert_eq!(i.env, "waveshare_amoled_216");
         assert!(i.can_update());
+        assert!(!i.can_voxel(), "absent: it can't");
+        let voxel =
+            DeviceInfo::parse(br#"{"env":"waveshare_amoled_216","ver":"dev","ota":1,"otav":1,"vw":1}"#).unwrap();
+        assert!(voxel.can_voxel() && voxel.can_update());
+        let untried =
+            DeviceInfo::parse(br#"{"env":"waveshare_amoled_18","ver":"dev","ota":1,"otav":1,"vw":2}"#).unwrap();
+        assert!(!untried.can_voxel() && untried.can_update(), "not offered before somebody has seen it");
         let usb_only = DeviceInfo::parse(br#"{"env":"esp32_2432s028r","ver":"v1.10.0","ota":0,"otav":1}"#).unwrap();
         assert!(!usb_only.can_update());
         let future = DeviceInfo::parse(br#"{"env":"x","ver":"v9","ota":1,"otav":2}"#).unwrap();
