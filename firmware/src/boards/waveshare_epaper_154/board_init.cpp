@@ -2,9 +2,11 @@
 #include <Arduino.h>
 #include <esp_system.h>
 
+namespace CLAWD_BOARD {
+
 // SPI is brought up inside display_hal_init().
 // No IO expander, no I2C peripherals are used by this port.
-extern "C" void board_init(void) {
+void board_init(void) {
     // ---- Latch the battery power rail ON, as early as possible ----
     // On battery, pressing the PWR side-button only momentarily applies
     // power. We must immediately drive VBAT_PWR HIGH to hold the rail on;
@@ -21,3 +23,5 @@ extern "C" void board_init(void) {
     // is distinguishable from a clean boot when debugging on battery.
     Serial.printf("{\"reset_reason\":%d}\n", (int)esp_reset_reason());
 }
+
+}  // namespace CLAWD_BOARD

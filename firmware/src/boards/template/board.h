@@ -7,7 +7,7 @@
 #define BOARD_NAME           "TODO: human-readable board name"
 
 // ---- Display geometry ----
-// Active panel pixel dimensions (post-orientation).
+// Upright dimensions at turn zero. The shared layout handles quarter turns.
 #define LCD_WIDTH            240   // TODO
 #define LCD_HEIGHT           240   // TODO
 

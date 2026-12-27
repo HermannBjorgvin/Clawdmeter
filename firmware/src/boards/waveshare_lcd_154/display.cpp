@@ -7,6 +7,8 @@
 #include <Arduino_GFX_Library.h>
 #include <lvgl.h>
 
+namespace CLAWD_BOARD {
+
 // ST7789 over plain 4-wire SPI — the first non-QSPI panel in the tree, but
 // Arduino_GFX abstracts the bus so the HAL surface is identical. The ST7789
 // has no in-panel brightness command; brightness is a LEDC PWM duty on the
@@ -64,3 +66,5 @@ void display_hal_tick(void) {
 void display_hal_round_area(int32_t* x1, int32_t* y1, int32_t* x2, int32_t* y2) {
     (void)x1; (void)y1; (void)x2; (void)y2;
 }
+
+}  // namespace CLAWD_BOARD

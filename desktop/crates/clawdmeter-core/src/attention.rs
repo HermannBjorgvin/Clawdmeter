@@ -8,7 +8,8 @@
 //! * an alert file older than 60 s is dropped (written while the device was
 //!   away), a bare `touch` still alerts with no message;
 //! * a second alert from the session already alerting is ignored
-//!   (AskUserQuestion notifies twice);
+//!   (AskUserQuestion notifies twice), unless the first was
+//!   [`AlertKind::Other`] and the second names what it waits for;
 //! * a clear only ends the alert when it names the alerting session and is
 //!   newer than the alert (nanosecond mtimes: both can land in one second).
 //!
@@ -47,9 +48,11 @@ pub enum AlertKind {
     Question,
     /// The prompt has sat idle, waiting for input (`idle_prompt`).
     Idle,
-    /// An MCP server asks for input (`elicitation_dialog`).
+    /// An MCP server asks for input (`elicitation_dialog`) or to open a page
+    /// (`elicitation_url_dialog`).
     Elicitation,
-    /// Any other notification type; follows [`AlertKind::Permission`].
+    /// Any other notification type that may need the user; follows
+    /// [`AlertKind::Permission`].
     Other,
 }
 
@@ -78,15 +81,26 @@ impl AlertKind {
     }
 
     /// The kind for one hook input: `PreToolUse` is the question tool,
-    /// `Notification` is told apart by its `notification_type`.
-    pub fn from_hook(event: Option<&str>, notification_type: Option<&str>) -> Self {
-        match (event, notification_type) {
+    /// `Notification` is told apart by its `notification_type`. `None` for the
+    /// types that only report something and wait for nobody.
+    pub fn from_hook(event: Option<&str>, notification_type: Option<&str>) -> Option<Self> {
+        Some(match (event, notification_type) {
             (Some("PreToolUse"), _) => AlertKind::Question,
             (_, None | Some("permission_prompt")) => AlertKind::Permission,
             (_, Some("idle_prompt")) => AlertKind::Idle,
-            (_, Some("elicitation_dialog")) => AlertKind::Elicitation,
+            (_, Some("elicitation_dialog" | "elicitation_url_dialog")) => AlertKind::Elicitation,
+            (
+                _,
+                Some(
+                    "agent_completed"
+                    | "auth_success"
+                    | "elicitation_complete"
+                    | "elicitation_response"
+                    | "quota_auto_resume_fired",
+                ),
+            ) => return None,
             (_, Some(_)) => AlertKind::Other,
-        }
+        })
     }
 
     /// The fixed line the device shows for this kind, in place of Claude
@@ -94,9 +108,10 @@ impl AlertKind {
     pub fn device_text(self) -> &'static str {
         match self {
             AlertKind::Question => "Question for you",
-            AlertKind::Permission | AlertKind::Other => "Permission needed!",
+            AlertKind::Permission => "Permission needed!",
             AlertKind::Idle => "Waiting for you!",
             AlertKind::Elicitation => "MCP request!",
+            AlertKind::Other => "Check Claude Code",
         }
     }
 }
@@ -217,6 +232,9 @@ pub struct AttentionState {
     pub alert_unsent: bool,
     /// A clear for a shown alert hasn't been sent yet.
     pub clear_unsent: bool,
+    /// The device shows an alert: `alert`, or the one it replaced while
+    /// `alert_unsent`.
+    pub shown: bool,
 }
 
 /// Fields to merge into the next payload.
@@ -236,7 +254,11 @@ impl AttentionState {
     pub fn ingest(&mut self, new_alert: Option<Alert>, clears: &HashMap<String, SystemTime>) -> bool {
         let mut raised = false;
         if let Some(a) = new_alert {
-            let repeat = self.alert.as_ref().is_some_and(|cur| !cur.session.is_empty() && cur.session == a.session);
+            let repeat = self.alert.as_ref().is_some_and(|cur| {
+                // A kind that says what is needed replaces one that doesn't.
+                let clearer = cur.kind == AlertKind::Other && a.kind != AlertKind::Other;
+                !cur.session.is_empty() && cur.session == a.session && !clearer
+            });
             if !repeat {
                 self.alert = Some(a);
                 self.alert_unsent = true;
@@ -248,7 +270,7 @@ impl AttentionState {
             if let Some(t) = clears.get(&cur.session) {
                 if !cur.session.is_empty() && *t > cur.at {
                     // Never shown: nothing to clear on the device.
-                    self.clear_unsent = !self.alert_unsent;
+                    self.clear_unsent = self.shown;
                     self.alert = None;
                     self.alert_unsent = false;
                     raised = false;
@@ -267,7 +289,7 @@ impl AttentionState {
         if now.duration_since(cur.at).unwrap_or_default() < ttl {
             return false;
         }
-        self.clear_unsent = !self.alert_unsent;
+        self.clear_unsent = self.shown;
         self.alert = None;
         self.alert_unsent = false;
         true
@@ -275,6 +297,7 @@ impl AttentionState {
 
     /// The device ended the alert itself: forget it without sending a clear.
     pub fn dismissed(&mut self) {
+        self.shown = false;
         if !self.alert_unsent {
             self.alert = None;
             self.clear_unsent = false;
@@ -304,6 +327,7 @@ impl AttentionState {
 
     /// The payload carrying [`AttentionState::fields`] was written.
     pub fn mark_sent(&mut self) {
+        self.shown = (self.shown || self.alert_unsent) && !self.clear_unsent;
         self.alert_unsent = false;
         self.clear_unsent = false;
     }
@@ -490,6 +514,30 @@ mod tests {
     }
 
     #[test]
+    fn a_named_kind_replaces_an_unnamed_one() {
+        let at = SystemTime::now();
+        let alert = |kind| Some(Alert { message: String::new(), session: "a".into(), kind, at });
+        let none = HashMap::new();
+        let mut st = AttentionState::default();
+        assert!(st.ingest(alert(AlertKind::Other), &none));
+        st.mark_sent();
+        assert!(!st.ingest(alert(AlertKind::Other), &none), "a repeat");
+        assert!(st.ingest(alert(AlertKind::Permission), &none));
+        assert_eq!(st.fields(false).message.as_deref(), Some("Permission needed!"));
+        assert!(!st.ingest(alert(AlertKind::Other), &none), "the named kind stays");
+        assert!(!st.ingest(alert(AlertKind::Question), &none));
+
+        // Answered before the replacement went out: the device still shows
+        // the first alert, so it needs the clear.
+        let clears = HashMap::from([("a".to_owned(), at + Duration::from_secs(1))]);
+        st.ingest(None, &clears);
+        assert!(!st.active());
+        assert_eq!(st.fields(false), AttentionFields { beep: false, message: None, clear: true });
+        st.mark_sent();
+        assert!(!st.pending() && !st.shown);
+    }
+
+    #[test]
     fn device_shows_a_fixed_line_per_kind() {
         let at = SystemTime::now();
         let line = |kind, session: &str, message: &str| {
@@ -500,7 +548,7 @@ mod tests {
         let hook_text = "Claude needs your permission to use Bash";
         assert_eq!(line(AlertKind::Question, "a", "Which file?"), "Question for you");
         assert_eq!(line(AlertKind::Permission, "a", hook_text), "Permission needed!");
-        assert_eq!(line(AlertKind::Other, "a", hook_text), "Permission needed!");
+        assert_eq!(line(AlertKind::Other, "a", hook_text), "Check Claude Code");
         assert_eq!(line(AlertKind::Idle, "a", "Claude is waiting for your input"), "Waiting for you!");
         assert_eq!(line(AlertKind::Elicitation, "a", hook_text), "MCP request!");
         assert_eq!(line(AlertKind::Permission, "a", ""), "Permission needed!", "a bare touch still says why");
@@ -510,12 +558,32 @@ mod tests {
     #[test]
     fn alert_kinds_from_hook_input() {
         let k = AlertKind::from_hook;
-        assert_eq!(k(Some("PreToolUse"), None), AlertKind::Question);
-        assert_eq!(k(Some("Notification"), None), AlertKind::Permission);
-        assert_eq!(k(Some("Notification"), Some("permission_prompt")), AlertKind::Permission);
-        assert_eq!(k(Some("Notification"), Some("idle_prompt")), AlertKind::Idle);
-        assert_eq!(k(Some("Notification"), Some("elicitation_dialog")), AlertKind::Elicitation);
-        assert_eq!(k(Some("Notification"), Some("auth_success")), AlertKind::Other);
+        assert_eq!(k(Some("PreToolUse"), None), Some(AlertKind::Question));
+        let n = |t: Option<&str>| k(Some("Notification"), t);
+        assert_eq!(n(None), Some(AlertKind::Permission));
+        assert_eq!(n(Some("permission_prompt")), Some(AlertKind::Permission));
+        assert_eq!(n(Some("idle_prompt")), Some(AlertKind::Idle));
+        assert_eq!(n(Some("elicitation_dialog")), Some(AlertKind::Elicitation));
+        assert_eq!(n(Some("elicitation_url_dialog")), Some(AlertKind::Elicitation));
+        for waiting in [
+            "agent_needs_input",
+            "auth_storage_failure",
+            "plugin_notification",
+            "quota_auto_resume_disabled",
+            "quota_auto_resume_stale",
+            "a_type_added_later",
+        ] {
+            assert_eq!(n(Some(waiting)), Some(AlertKind::Other), "{waiting}");
+        }
+        for done in [
+            "agent_completed",
+            "auth_success",
+            "elicitation_complete",
+            "elicitation_response",
+            "quota_auto_resume_fired",
+        ] {
+            assert_eq!(n(Some(done)), None, "{done}");
+        }
         for kind in [AlertKind::Permission, AlertKind::Question, AlertKind::Idle, AlertKind::Elicitation] {
             assert_eq!(AlertKind::parse(Some(kind.as_str())), kind);
         }

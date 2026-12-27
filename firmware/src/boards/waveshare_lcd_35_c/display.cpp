@@ -6,6 +6,8 @@
 #include <Arduino_GFX_Library.h>
 #include <lvgl.h>
 
+namespace CLAWD_BOARD {
+
 // Waveshare LCD-3.5-C: ST7796 IPS panel over 4-wire SPI, 320x480 portrait.
 // Every turn is the driver's own Arduino_ST7796::setRotation (MADCTL row /
 // column exchange in hardware), so there is no software rotation or PSRAM
@@ -64,3 +66,5 @@ void display_hal_round_area(int32_t* x1, int32_t* y1, int32_t* x2, int32_t* y2) 
     // ST7796 has no even-alignment constraint on flush regions.
     (void)x1; (void)y1; (void)x2; (void)y2;
 }
+
+}  // namespace CLAWD_BOARD

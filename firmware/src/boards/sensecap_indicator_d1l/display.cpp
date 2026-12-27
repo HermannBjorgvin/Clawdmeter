@@ -4,6 +4,8 @@
 #include <Arduino.h>
 #include <Arduino_GFX_Library.h>
 
+namespace CLAWD_BOARD {
+
 // ST7701S init sequence for SenseCap Indicator D1L.
 // Based on Arduino_GFX type9 with two corrections:
 //   1. Register 0xCD: 0x00 → 0x08  (wrong value produces a green tint on all content)
@@ -180,3 +182,5 @@ void display_hal_round_area(int32_t* x1, int32_t* y1, int32_t* x2, int32_t* y2) 
     // RGB parallel panel has no even-alignment requirement; no-op.
     (void)x1; (void)y1; (void)x2; (void)y2;
 }
+
+}  // namespace CLAWD_BOARD

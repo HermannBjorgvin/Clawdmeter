@@ -4,6 +4,8 @@
 #include "pm1.h"
 #include <Arduino.h>
 
+namespace CLAWD_BOARD {
+
 // The M5PM1 PMIC owns the battery (VBAT/VIN telemetry over I2C) and hard
 // power (its PEK button: click = on, double-click = off, entirely in
 // hardware). The PWR *role* — screen toggle, hold-to-pair — lives on the
@@ -106,3 +108,5 @@ bool power_hal_pwr_released(void) {
     if (pwr_released_flag) { pwr_released_flag = false; return true; }
     return false;
 }
+
+}  // namespace CLAWD_BOARD

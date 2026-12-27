@@ -1,6 +1,8 @@
 #pragma once
 #include <stdint.h>
 
+namespace CLAWD_BOARD {
+
 // The FT6336U driver. Only touch.cpp (touch_hal_read, called every LVGL
 // refresh, asleep or not) runs ft6336_poll(), so the controller is read in one
 // place (firmware/CLAUDE.md gotcha 5); input.cpp (A, C) and power.cpp (B)
@@ -17,3 +19,5 @@ void ft6336_poll(void);
 TouchZone ft6336_zone(void);
 uint16_t ft6336_x(void);
 uint16_t ft6336_y(void);
+
+}  // namespace CLAWD_BOARD

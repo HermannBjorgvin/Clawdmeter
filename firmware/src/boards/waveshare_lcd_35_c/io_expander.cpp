@@ -3,6 +3,8 @@
 #include <Arduino.h>
 #include <Wire.h>
 
+namespace CLAWD_BOARD {
+
 // TCA9554 register map
 #define IOX_REG_OUTPUT   0x01
 #define IOX_REG_CONFIG   0x03   // 1 = input, 0 = output
@@ -66,3 +68,5 @@ void io_expander_set(uint8_t pin, bool high) {
     if (!write_verified(IOX_REG_OUTPUT, output_state))
         Serial.printf("TCA9554 EXIO%u write failed\n", pin);
 }
+
+}  // namespace CLAWD_BOARD

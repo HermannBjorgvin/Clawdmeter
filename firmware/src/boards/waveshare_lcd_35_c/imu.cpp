@@ -1,8 +1,11 @@
+#include "../../hal/driver_instance.h"
 #include "../../hal/imu_hal.h"
 #include "board.h"
 #include <Arduino.h>
 #include <Wire.h>
 #include <ImuDrv.hpp>
+
+namespace CLAWD_BOARD {
 
 // Poll and hysteresis timing
 #define IMU_POLL_MS       100    // ~10 Hz
@@ -11,7 +14,7 @@
 
 // Only 0 (upright) and 2 (upside down) are reported: the panel flips in
 // hardware and stays 320x480. Flat or ambiguous keeps the current value.
-static SensorQMI8658 imu;
+
 static uint8_t  current_rotation   = 0;
 static uint8_t  candidate_rotation = 0;
 static uint32_t candidate_since    = 0;
@@ -27,6 +30,7 @@ static uint8_t accel_to_rotation(float ax) {
 }
 
 void imu_hal_init(void) {
+    auto& imu = driver_instance<SensorQMI8658>();
     if (!imu.begin(Wire, QMI8658_L_SLAVE_ADDRESS, IIC_SDA, IIC_SCL)) {
         Serial.println("QMI8658 init failed");
         return;
@@ -41,6 +45,7 @@ void imu_hal_init(void) {
 }
 
 void imu_hal_tick(void) {
+    auto& imu = driver_instance<SensorQMI8658>();
     if (!imu_ok) return;
     uint32_t now = millis();
     if (now - last_poll_ms < IMU_POLL_MS) return;
@@ -65,3 +70,5 @@ void imu_hal_tick(void) {
 }
 
 uint8_t imu_hal_rotation_quadrant(void) { return current_rotation; }
+
+}  // namespace CLAWD_BOARD

@@ -3,6 +3,8 @@
 
 #include <Arduino.h>
 
+namespace CLAWD_BOARD {
+
 static bool button_down = false;
 static bool long_press_sent = false;
 static uint32_t button_down_since_ms = 0;
@@ -56,3 +58,5 @@ bool power_hal_pwr_released(void) {
     released_flag = false;
     return value;
 }
+
+}  // namespace CLAWD_BOARD

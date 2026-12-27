@@ -2,6 +2,8 @@
 #include "board.h"
 #include <Arduino.h>
 
+namespace CLAWD_BOARD {
+
 // Only the BOOT button (primary, GPIO 9, active LOW — verified on hardware)
 // is a GPIO input here. The PWR button comes through power_hal (AXP2101
 // PKEY). No secondary button on this board.
@@ -19,3 +21,5 @@ bool input_hal_is_held(InputButton btn) {
     }
     return false;
 }
+
+}  // namespace CLAWD_BOARD

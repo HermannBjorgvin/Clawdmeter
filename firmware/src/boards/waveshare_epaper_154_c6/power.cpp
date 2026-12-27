@@ -2,6 +2,8 @@
 #include "board.h"
 #include <Arduino.h>
 
+namespace CLAWD_BOARD {
+
 // SSD1681 e-paper board: NO PMU / fuel gauge. Battery voltage is sensed on
 // VBAT_ADC_GPIO (GPIO0 = ADC1_CH0) behind a 200k/200k divider — the firmware
 // reconstructs the pack voltage as (measured pin mV * VBAT_ADC_DIVIDER).
@@ -171,3 +173,5 @@ bool power_hal_pwr_released(void) {
     if (pwr_released_flag) { pwr_released_flag = false; return true; }
     return false;
 }
+
+}  // namespace CLAWD_BOARD

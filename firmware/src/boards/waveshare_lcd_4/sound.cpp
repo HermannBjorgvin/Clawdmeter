@@ -3,6 +3,8 @@
 #include "io_expander.h"
 #include <Arduino.h>
 
+namespace CLAWD_BOARD {
+
 // Active buzzer on the expander's BEE_EN pin: HIGH sounds a fixed tone, with
 // no pitch or volume, so the shared ding (ding.h) is not used here.
 // sound_hal_chime() plays three short beeps instead (alerts and session
@@ -21,3 +23,5 @@ void sound_hal_tune(float gain, int volume) {
     (void)volume;
     buzzer_start(millis(), BUZZER_BEEPS);
 }
+
+}  // namespace CLAWD_BOARD

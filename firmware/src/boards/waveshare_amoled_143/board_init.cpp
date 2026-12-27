@@ -3,6 +3,8 @@
 #include <Arduino.h>
 #include <Wire.h>
 
+namespace CLAWD_BOARD {
+
 // No IO expander on this board — the display/touch reset lines are direct
 // GPIO, so all we do at boot is start the I2C bus and sniff the panel
 // revision from the touch controller address.
@@ -16,7 +18,7 @@ static bool i2c_present(uint8_t addr) {
     return Wire.endTransmission() == 0;
 }
 
-extern "C" void board_init(void) {
+void board_init(void) {
     Wire.begin(IIC_SDA, IIC_SCL);
     delay(10);
 
@@ -32,3 +34,5 @@ extern "C" void board_init(void) {
                        "(47/48) — defaulting to CO5300 + CST820");
     }
 }
+
+}  // namespace CLAWD_BOARD

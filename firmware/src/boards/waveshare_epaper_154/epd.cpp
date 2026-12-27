@@ -3,6 +3,8 @@
 #include <Arduino.h>
 #include <SPI.h>
 
+namespace CLAWD_BOARD {
+
 // 1bpp framebuffer size: 200 x 200 / 8 = 5000 bytes
 #define FB_BYTES  ((LCD_WIDTH * LCD_HEIGHT) / 8)
 
@@ -10,8 +12,14 @@
 // (the secondary SPI peripheral on S3) since the default SPI object is
 // already in use by the framework. FSPI maps to the same peripheral as
 // the old VSPI on S3.
-static SPIClass         spi_bus(FSPI);
-static SPISettings      spi_cfg(4000000, MSBFIRST, SPI_MODE0);
+static SPIClass& spi_bus() {
+    static SPIClass instance(FSPI);
+    return instance;
+}
+static SPISettings& spi_cfg() {
+    static SPISettings instance(4000000, MSBFIRST, SPI_MODE0);
+    return instance;
+}
 
 // ---------------------------------------------------------------------------
 // Waveform LUTs for the Waveshare 1.54" V2 SSD1681 panel
@@ -85,32 +93,32 @@ static bool wait_busy(void) {
 // Send a command byte (DC = LOW).
 static void write_cmd(uint8_t cmd) {
     digitalWrite(EPD_DC, LOW);
-    spi_bus.beginTransaction(spi_cfg);
+    spi_bus().beginTransaction(spi_cfg());
     digitalWrite(EPD_CS, LOW);
-    spi_bus.transfer(cmd);
+    spi_bus().transfer(cmd);
     digitalWrite(EPD_CS, HIGH);
-    spi_bus.endTransaction();
+    spi_bus().endTransaction();
 }
 
 // Send a single data byte (DC = HIGH).
 static void write_data(uint8_t data) {
     digitalWrite(EPD_DC, HIGH);
-    spi_bus.beginTransaction(spi_cfg);
+    spi_bus().beginTransaction(spi_cfg());
     digitalWrite(EPD_CS, LOW);
-    spi_bus.transfer(data);
+    spi_bus().transfer(data);
     digitalWrite(EPD_CS, HIGH);
-    spi_bus.endTransaction();
+    spi_bus().endTransaction();
 }
 
 // Send a multi-byte data buffer (DC = HIGH).
 static void write_data_n(const uint8_t* buf, size_t len) {
     if (!buf || len == 0) return;
     digitalWrite(EPD_DC, HIGH);
-    spi_bus.beginTransaction(spi_cfg);
+    spi_bus().beginTransaction(spi_cfg());
     digitalWrite(EPD_CS, LOW);
-    spi_bus.writeBytes(buf, len);
+    spi_bus().writeBytes(buf, len);
     digitalWrite(EPD_CS, HIGH);
-    spi_bus.endTransaction();
+    spi_bus().endTransaction();
 }
 
 // Reference's EPD_SetWindows: X is divided by 8 (byte addressing),
@@ -175,7 +183,7 @@ void epd_init(void) {
     digitalWrite(EPD_PWR, LOW);   // active-LOW: drive LOW to enable
     delay(10);                    // let Vcc settle before clocking SCLK/CS
 
-    spi_bus.begin(EPD_SCLK, /*MISO=*/-1, EPD_MOSI, /*SS=*/-1);
+    spi_bus().begin(EPD_SCLK, /*MISO=*/-1, EPD_MOSI, /*SS=*/-1);
 
     pinMode(EPD_CS,   OUTPUT);  digitalWrite(EPD_CS,   HIGH);
     pinMode(EPD_DC,   OUTPUT);  digitalWrite(EPD_DC,   HIGH);
@@ -303,3 +311,5 @@ void epd_deep_sleep(void) {
     write_cmd(0x10);                // deep sleep mode
     write_data(0x01);               //   mode 1: retain RAM contents
 }
+
+}  // namespace CLAWD_BOARD

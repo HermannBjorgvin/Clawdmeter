@@ -1,6 +1,8 @@
 #include "../../hal/input_hal.h"
 #include "board.h"
 
+namespace CLAWD_BOARD {
+
 // This kit has exactly one readable key (BOOT / GPIO9) and power.cpp owns it
 // as the PWR button — without it there is no way to open the BLE pairing
 // window, which would make the device unusable. So there is no HID
@@ -13,3 +15,5 @@ bool input_hal_is_held(InputButton btn) {
     (void)btn;
     return false;
 }
+
+}  // namespace CLAWD_BOARD

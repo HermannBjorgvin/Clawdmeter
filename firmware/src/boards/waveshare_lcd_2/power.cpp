@@ -10,6 +10,8 @@
 #define HAVE_USB_PLUG_SENSE 0
 #endif
 
+namespace CLAWD_BOARD {
+
 // No PMU: battery percentage is estimated from the VBAT divider on
 // BAT_ADC_PIN (LiPo voltage curve below). The charger status pin is not
 // exposed, so "USB plugged in" (the native USB PHY sees VBUS) stands in for
@@ -73,3 +75,5 @@ bool power_hal_is_vbus_in(void)  { return cached_vbus; }
 bool power_hal_pwr_pressed(void)      { return false; }
 bool power_hal_pwr_long_pressed(void) { return false; }
 bool power_hal_pwr_released(void)     { return false; }
+
+}  // namespace CLAWD_BOARD

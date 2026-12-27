@@ -2,6 +2,8 @@
 #include "board.h"
 #include <Arduino.h>
 
+namespace CLAWD_BOARD {
+
 // No PMU: the ETA6098 charger is standalone and exposes nothing over I2C.
 // Battery percentage comes from the 200k/100k divider on BAT_ADC_PIN;
 // charging state is unknowable. SW1 is a battery slide switch and RESET is
@@ -55,3 +57,5 @@ bool power_hal_is_vbus_in(void)  { return true; }
 bool power_hal_pwr_pressed(void) { return false; }
 bool power_hal_pwr_long_pressed(void) { return false; }
 bool power_hal_pwr_released(void) { return false; }
+
+}  // namespace CLAWD_BOARD

@@ -745,6 +745,52 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // Fable's number at the right of the Weekly reset line: its (i) explains
+    // the strip on hover, and the number itself has no tooltip. (No reading
+    // first: gpui's test frames keep the bounds of elements that are gone.)
+    #[gpui::test]
+    fn the_fable_number_explains_itself_from_its_info_icon(cx: &mut TestAppContext) {
+        let root = std::env::temp_dir().join(format!("cm-app-fable-{}", std::process::id()));
+        let claude = root.join("acct");
+        let config = format!("config_dirs = {}\ncodex_dirs =\n", claude.display());
+        let (paths, _view, overview, cx) = overview_window(cx, &root, &config, &claude);
+        let now = clawdmeter_core::unix_now();
+        let snap = ipc::StatusSnapshot {
+            updated_at: now,
+            account: Some(claude.display().to_string()),
+            link: "connected".into(),
+            read_at: Some(now - 60),
+            no_session_limit: true,
+            week_pct: Some(91),
+            week_resets_at: Some(now + 86_400),
+            ..Default::default()
+        };
+        // No Fable reading: no number, no icon.
+        ipc::write_status(&paths, &snap).unwrap();
+        cx.executor().advance_clock(REFRESH);
+        cx.run_until_parked();
+        assert_eq!(overview.read_with(cx, |o, _| o.read_week_pct()), Some(91), "the week is drawn");
+        assert!(cx.debug_bounds("fable-note").is_none() && cx.debug_bounds("fable-info").is_none());
+        ipc::write_status(&paths, &ipc::StatusSnapshot { fable_pct: Some(100), ..snap }).unwrap();
+        cx.executor().advance_clock(REFRESH);
+        cx.run_until_parked();
+        let note = cx.debug_bounds("fable-note").expect("Fable's number");
+        let info = cx.debug_bounds("fable-info").expect("its info icon");
+        assert!(info.left() > note.left() && info.right() <= note.right(), "the icon ends the note");
+        let hover = |cx: &mut gpui::VisualTestContext, at| {
+            cx.simulate_mouse_move(at, None, Modifiers::none());
+            cx.executor().advance_clock(std::time::Duration::from_secs(1));
+            cx.run_until_parked();
+            cx.debug_bounds("tooltip").is_some()
+        };
+        // The dot and the number first: once a tooltip has shown, its bounds
+        // stay.
+        assert!(!hover(cx, gpui::point(note.left() + px(2.), note.center().y)), "not on the dot");
+        assert!(!hover(cx, gpui::point(info.left() - px(20.), note.center().y)), "not on the number");
+        assert!(hover(cx, info.center()), "on the (i)");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     // The chime on this computer: a bell and a switch at the page's foot,
     // the heading as their tooltip; the switch saves `desktop_chime`.
     #[gpui::test]
@@ -843,7 +889,7 @@ mod tests {
             };
             ipc::write_status(&paths, &snap).unwrap();
         };
-        status("v2.99.0");
+        status("v3.99.0");
         let p = paths.clone();
         let (view, cx) = cx.add_window_view(move |window, cx| {
             let overview = cx.new(|cx| OverviewView::new(p.clone(), cx));
@@ -857,16 +903,16 @@ mod tests {
         click(cx, "skip-firmware");
         overview.read_with(cx, |o, _| assert!(!o.update_available(), "no nudge and no Flash badge"));
         let saved = clawdmeter_core::Settings::load(&paths).unwrap().skipped_firmware;
-        assert_eq!(saved.as_deref(), Some("v2.99.0"));
+        assert_eq!(saved.as_deref(), Some("v3.99.0"));
 
         // The same release written without its `v` is still skipped.
-        status("2.99.0");
+        status("3.99.0");
         cx.executor().advance_clock(REFRESH * 2);
         cx.run_until_parked();
         overview.read_with(cx, |o, _| assert!(!o.update_available()));
 
         // A later release nudges again.
-        status("v2.99.1");
+        status("v3.99.1");
         cx.executor().advance_clock(REFRESH * 2);
         cx.run_until_parked();
         overview.read_with(cx, |o, _| assert!(o.update_available()));
