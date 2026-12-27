@@ -2,6 +2,8 @@
 #include "board.h"
 #include <Arduino.h>
 
+namespace CLAWD_BOARD {
+
 // No PMU: battery percentage is estimated from the VBAT divider on
 // BAT_ADC_PIN (LiPo voltage curve below). Charging and VBUS state are not
 // observable on this board, so both report false.
@@ -105,3 +107,5 @@ bool power_hal_pwr_released(void) {
     if (pwr_released_flag) { pwr_released_flag = false; return true; }
     return false;
 }
+
+}  // namespace CLAWD_BOARD

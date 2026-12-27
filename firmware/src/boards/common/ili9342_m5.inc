@@ -73,7 +73,7 @@
 enum Ili9342Variant : uint8_t { ILI9342_VARIANT_UNKNOWN, ILI9342_VARIANT_C, ILI9342_VARIANT_E };
 
 // {command, data length, data...}
-static const uint8_t ili9342c_init_list[] = {
+inline constexpr uint8_t ili9342c_init_list[] = {
     0xC8, 3, 0xFF, 0x93, 0x42,       // SETEXTC: unlock the extended commands
     0xC0, 2, 0x12, 0x12,             // power control 1
     0xC1, 1, 0x03,                   // power control 2
@@ -85,7 +85,7 @@ static const uint8_t ili9342c_init_list[] = {
     0xB6, 4, 0x08, 0x82, 0x1D, 0x04, // display function control (240 lines)
 };
 
-static const uint8_t ili9342e_init_list[] = {
+inline constexpr uint8_t ili9342e_init_list[] = {
     0xDD, 1, 0x01,                   // unlock the extended commands
     0xD5, 1, 0x00,
     0xB1, 1, 0x22,
@@ -156,6 +156,9 @@ __attribute__((unused)) static const char* ili9342_variant_name(Ili9342Variant v
     }
 }
 
+// Only boards with fixed SPI wiring probe the panel. A standalone module
+// must have the exact C or E variant selected in the wiring profile.
+#ifdef LCD_MOSI
 // ---- C / E probe (M5GFX board_detect's), bit-banged before the SPI bus starts ----
 // D9h (0x10 | n) selects which parameter of the next read comes out. The panel
 // answers on its bidirectional data line, i.e. MOSI (M5GFX reads there too;
@@ -251,3 +254,4 @@ __attribute__((unused)) static Ili9342Variant ili9342_probe(uint32_t poll_ms) {
         delay(1);
     }
 }
+#endif // LCD_MOSI

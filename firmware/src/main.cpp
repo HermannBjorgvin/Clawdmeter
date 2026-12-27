@@ -1,4 +1,5 @@
 #include <Arduino.h>
+#include "hal/console.h"
 #include <Wire.h>
 #include <lvgl.h>
 #include <ArduinoJson.h>
@@ -16,6 +17,9 @@
 #include "payload.h"
 #include "minimal_mode.h"
 #include "build_info.h"
+#ifdef ARDUINO
+#include "profile_store.h"
+#endif
 #include "idle.h"
 #include "idle_cfg.h"
 #include "brightness.h"
@@ -44,13 +48,13 @@ static UsageData usage = {};
 // PSRAM-equipped boards (S3) can comfortably hold larger strips. PSRAM-free
 // boards (e.g. ESP32-C6) allocate from internal SRAM, so we shrink the strip
 // — 480×20 RGB565 = 19 KB × 2 buffers = 38 KB, fits beside everything else.
-#ifdef BOARD_HAS_PSRAM
-#define BUF_LINES 40
-#define LV_BUF_CAPS (MALLOC_CAP_SPIRAM)
+static bool has_psram() {
+#ifdef ARDUINO
+    return heap_caps_get_total_size(MALLOC_CAP_SPIRAM) != 0;
 #else
-#define BUF_LINES 20
-#define LV_BUF_CAPS (MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)
+    return true;   // simulator
 #endif
+}
 static uint16_t* buf1 = nullptr;
 static uint16_t* buf2 = nullptr;
 
@@ -123,7 +127,7 @@ static void my_touch_cb(lv_indev_t* indev, lv_indev_data_t* data) {
 static bool parse_json(const char* json, UsageData* out) {
     const char* err = nullptr;
     if (!payload_parse(json, out, &err)) {
-        Serial.printf("JSON parse error: %s\n", err ? err : "?");
+        device_console().printf("JSON parse error: %s\n", err ? err : "?");
         return false;
     }
     return true;
@@ -134,7 +138,7 @@ static bool parse_json(const char* json, UsageData* out) {
 // touch hold on boards without PWR, and the `unpair` serial command all end
 // here.
 static void clear_pairing(const char* why) {
-    Serial.printf("Pair: clearing bonds (%s), advertising\n", why);
+    device_console().printf("Pair: clearing bonds (%s), advertising\n", why);
     ble_clear_bonds();
     ui_set_pair_hint(PAIR_HINT_CLEARED);
 }
@@ -148,22 +152,22 @@ static void send_screenshot() {
     if (!screenshot_supported()) {
         // A full RGB565 framebuffer doesn't fit in internal SRAM on PSRAM-free
         // boards (e.g. 480×480×2 = 460 KB). Capture is unsupported there.
-        Serial.println("SCREENSHOT_UNSUPPORTED");
+        device_console().println("SCREENSHOT_UNSUPPORTED");
         return;
     }
     Screenshot s = screenshot_take();
     if (!s.pixels) {
-        Serial.println("SCREENSHOT_ERR");
+        device_console().println("SCREENSHOT_ERR");
         return;
     }
     const uint32_t size = (uint32_t)s.w * s.h * 2;
-    Serial.printf("SCREENSHOT_START %lu %lu %lu\n",
+    device_console().printf("SCREENSHOT_START %lu %lu %lu\n",
         (unsigned long)s.w, (unsigned long)s.h, (unsigned long)size);
-    Serial.flush();
-    Serial.write(s.pixels, size);
-    Serial.flush();
-    Serial.println();
-    Serial.println("SCREENSHOT_END");
+    device_console().flush();
+    device_console().write(s.pixels, size);
+    device_console().flush();
+    device_console().println();
+    device_console().println("SCREENSHOT_END");
     screenshot_free(s);
 }
 
@@ -174,13 +178,13 @@ static void send_screenshot() {
 static void send_info() {
     char ro[16] = "";
     if (board_caps().orient_turns) snprintf(ro, sizeof(ro), ",\"ro\":%d", (int)rotation_get());
-    Serial.printf("{\"env\":\"%s\",\"ver\":\"%s\",\"rev\":\"%s\",\"link\":\"ble\"%s}\n",
+    device_console().printf("{\"env\":\"%s\",\"ver\":\"%s\",\"rev\":\"%s\",\"link\":\"ble\"%s}\n",
                   CLAWD_ENV, CLAWD_VERSION, board_hal_rev(), ro);
 }
 
 static void check_serial_cmd() {
-    while (Serial.available()) {
-        char c = Serial.read();
+    while (device_console().available()) {
+        char c = device_console().read();
         if (c == '\n' || c == '\r') {
             cmd_buf[cmd_pos] = '\0';
             if (strcmp(cmd_buf, "screenshot") == 0) send_screenshot();
@@ -192,9 +196,9 @@ static void check_serial_cmd() {
                 int v = -1;
                 if (sscanf(cmd_buf + 6, "%f %d", &g, &v) >= 1) {
                     sound_hal_tune(g, v);
-                    Serial.printf("{\"chime\":{\"gain\":%.2f,\"volume\":%d}}\n", g, v);
+                    device_console().printf("{\"chime\":{\"gain\":%.2f,\"volume\":%d}}\n", g, v);
                 } else {
-                    Serial.println("usage: chime [<gain 0..1> [<volume 0..100>]]");
+                    device_console().println("usage: chime [<gain 0..1> [<volume 0..100>]]");
                 }
             }
             else if (strcmp(cmd_buf, "info") == 0)  send_info();
@@ -203,21 +207,21 @@ static void check_serial_cmd() {
             else if (strcmp(cmd_buf, "disconnect") == 0) ble_disconnect_all();
             else if (strcmp(cmd_buf, "unpair") == 0) {
                 clear_pairing("serial");
-                Serial.println("{\"unpair\":true}");
+                device_console().println("{\"unpair\":true}");
             }
             else if (strcmp(cmd_buf, "liveliness") == 0 || strncmp(cmd_buf, "liveliness ", 11) == 0) {
                 // QA: `liveliness [1-5]` (until the app sends its own).
                 if (cmd_buf[10] == ' ') liveliness_set(atoi(cmd_buf + 11));
-                Serial.printf("{\"liveliness\":%d}\n", liveliness_get());
+                device_console().printf("{\"liveliness\":%d}\n", liveliness_get());
             }
             else if (strcmp(cmd_buf, "attention_anim") == 0 || strncmp(cmd_buf, "attention_anim ", 15) == 0) {
                 // QA: `attention_anim [seconds]` (0 = off; until the app sends its own).
                 if (cmd_buf[14] == ' ') attn_anim_set(atoi(cmd_buf + 15));
-                Serial.printf("{\"attention_anim\":%d}\n", attn_anim_get());
+                device_console().printf("{\"attention_anim\":%d}\n", attn_anim_get());
             }
             else if (strcmp(cmd_buf, "buttons") == 0) {
                 // QA: what the primary, secondary and PWR buttons do (`k1`..`k3`).
-                Serial.printf("{\"k1\":%ld,\"k2\":%ld,\"k3\":%ld}\n",
+                device_console().printf("{\"k1\":%ld,\"k2\":%ld,\"k3\":%ld}\n",
                               (long)button_action_get(BTN_SLOT_PRIMARY),
                               (long)button_action_get(BTN_SLOT_SECONDARY),
                               (long)button_action_get(BTN_SLOT_PWR));
@@ -225,27 +229,27 @@ static void check_serial_cmd() {
             else if (strcmp(cmd_buf, "pace_marker") == 0 || strncmp(cmd_buf, "pace_marker ", 12) == 0) {
                 // QA: `pace_marker [0|1]` (until the app sends its own).
                 if (cmd_buf[11] == ' ') pace_marker_set(atoi(cmd_buf + 12) != 0);
-                Serial.printf("{\"pace_marker\":%s}\n", pace_marker_get() ? "true" : "false");
+                device_console().printf("{\"pace_marker\":%s}\n", pace_marker_get() ? "true" : "false");
             }
             else if (strcmp(cmd_buf, "reset_time") == 0 || strncmp(cmd_buf, "reset_time ", 11) == 0) {
                 // QA: `reset_time [0-2]` (reset_time.h; until the app sends its own).
                 if (cmd_buf[10] == ' ') reset_time_set(reset_time_mode_clamp(atoi(cmd_buf + 11)));
-                Serial.printf("{\"reset_time\":%d}\n", (int)reset_time_get());
+                device_console().printf("{\"reset_time\":%d}\n", (int)reset_time_get());
             }
             else if (strcmp(cmd_buf, "screensaver") == 0 || strncmp(cmd_buf, "screensaver ", 12) == 0) {
                 // QA: `screensaver [minutes]` (0 = never; until the app sends its own).
                 if (cmd_buf[11] == ' ') screensaver_set(atoi(cmd_buf + 12));
-                Serial.printf("{\"screensaver\":%d}\n", screensaver_get());
+                device_console().printf("{\"screensaver\":%d}\n", screensaver_get());
             }
             else if (strcmp(cmd_buf, "tap_face") == 0 || strncmp(cmd_buf, "tap_face ", 9) == 0) {
                 // QA: `tap_face [0|1]` (until the app sends its own).
                 if (cmd_buf[8] == ' ') tap_face_set(atoi(cmd_buf + 9) != 0);
-                Serial.printf("{\"tap_face\":%s}\n", tap_face_get() ? "true" : "false");
+                device_console().printf("{\"tap_face\":%s}\n", tap_face_get() ? "true" : "false");
             }
             else if (strcmp(cmd_buf, "display_sleep") == 0 || strncmp(cmd_buf, "display_sleep ", 14) == 0) {
                 // QA: `display_sleep [0-2]` (display_sleep.h; until the app sends its own).
                 if (cmd_buf[13] == ' ') display_sleep_set(display_sleep_mode_clamp(atoi(cmd_buf + 14)));
-                Serial.printf("{\"display_sleep\":%d,\"quiet\":%s}\n", (int)display_sleep_get(),
+                device_console().printf("{\"display_sleep\":%d,\"quiet\":%s}\n", (int)display_sleep_get(),
                               idle_in_quiet_hours() ? "true" : "false");
             }
             else if (strncmp(cmd_buf, "quiet_hours ", 12) == 0) {
@@ -254,7 +258,7 @@ static void check_serial_cmd() {
                 int begins = 0, ends = 0;
                 sscanf(cmd_buf + 12, "%d %d", &begins, &ends);
                 idle_set_quiet_hours(quiet_hours_clamp(begins, ends));
-                Serial.printf("{\"quiet\":%s}\n", idle_in_quiet_hours() ? "true" : "false");
+                device_console().printf("{\"quiet\":%s}\n", idle_in_quiet_hours() ? "true" : "false");
             }
             else if (strcmp(cmd_buf, "rotation") == 0 || strncmp(cmd_buf, "rotation ", 9) == 0) {
                 // QA: `rotation [auto|0-3]`, the `ro` setting (until the app sends its own).
@@ -264,12 +268,12 @@ static void check_serial_cmd() {
                     const long v = strtol(arg, &end, 10);
                     if (strcasecmp(arg, "auto") == 0) rotation_set(ROTATION_AUTO);
                     else if (end != arg && *end == '\0' && v >= 0 && v <= 3) rotation_set((int8_t)v);
-                    else Serial.println("usage: rotation [auto|0-3]");
+                    else device_console().println("usage: rotation [auto|0-3]");
                 }
                 // Applied on the next loop (display_hal_tick); `size` and
                 // `relayouts` are what the panel showed when this was read.
                 const DisplayGeometry g = display_geometry();
-                Serial.printf("{\"rotation\":%d,\"quadrant\":%u,\"turns\":%u,\"auto\":%u,"
+                device_console().printf("{\"rotation\":%d,\"quadrant\":%u,\"turns\":%u,\"auto\":%u,"
                               "\"size\":\"%dx%d\",\"relayouts\":%lu,\"internal_free\":%lu}\n",
                               (int)rotation_get(), (unsigned)display_rotation_quadrant(),
                               (unsigned)board_caps().orient_turns, (unsigned)board_caps().orient_auto,
@@ -283,7 +287,7 @@ static void check_serial_cmd() {
                 char hex[THEME_HEX_LEN + 1];
                 for (int i = 0; i < TH_COUNT; i++) p[i] = theme_hex((ThemeColor)i);
                 theme_format_hex(p, hex);
-                Serial.printf("{\"theme\":\"%s\"}\n", hex);
+                device_console().printf("{\"theme\":\"%s\"}\n", hex);
             }
             else if (strncmp(cmd_buf, "ota_ui ", 7) == 0) {
                 // QA: `ota_ui <0-100>` shows the firmware-update screen at that
@@ -295,17 +299,18 @@ static void check_serial_cmd() {
                     else if (ask) ota_ui_show(OTA_UI_CONFIRM, 24);
                     else ota_ui_show(OTA_UI_RECEIVING, atoi(cmd_buf + 7));
                 }
-                Serial.printf("{\"ota_ui\":%s}\n", ota_ui_visible() ? "true" : "false");
+                device_console().printf("{\"ota_ui\":%s}\n", ota_ui_visible() ? "true" : "false");
             }
             else if (strcmp(cmd_buf, "ota_allow") == 0) {
                 // QA: allow a firmware update waiting on the board, as a tap
                 // or a button press does (USB access can flash it anyway).
-                Serial.printf("{\"ota_allow\":%s}\n", ota_allow() ? "true" : "false");
+                device_console().printf("{\"ota_allow\":%s}\n", ota_allow() ? "true" : "false");
             }
             else if (strncmp(cmd_buf, "clawd ", 6) == 0) {
                 const bool ok = director_debug(cmd_buf + 6);
-                Serial.printf("{\"clawd\":\"%s\",\"ok\":%s}\n", cmd_buf + 6, ok ? "true" : "false");
+                device_console().printf("{\"clawd\":\"%s\",\"ok\":%s}\n", cmd_buf + 6, ok ? "true" : "false");
             }
+            else if (cmd_pos > 0) board_serial_command(cmd_buf);
             cmd_pos = 0;
         } else if (cmd_pos < CMD_BUF_SIZE - 1) {
             cmd_buf[cmd_pos++] = c;
@@ -337,9 +342,15 @@ void setup() {
     // attachInterrupt() accepts the service already being installed.
     gpio_install_isr_service(ARDUINO_ISR_FLAG);
 
-    Serial.begin(115200);
+#ifdef ARDUINO
+    profile_store_init();
+#endif
+    console_begin();
+#ifdef ARDUINO
+    device_console().println(profile_store_marker());
+#endif
     delay(300);
-    Serial.println("{\"ready\":true}");
+    device_console().println("{\"ready\":true}");
 
     board_init();
 
@@ -371,13 +382,17 @@ void setup() {
     lv_init();
     lv_tick_set_cb(my_tick);
 
-    buf1 = (uint16_t*)heap_caps_malloc(BUF_W * BUF_LINES * 2, LV_BUF_CAPS);
-    buf2 = (uint16_t*)heap_caps_malloc(BUF_W * BUF_LINES * 2, LV_BUF_CAPS);
+    const bool external = has_psram();
+    const uint32_t strip_bytes = BUF_W * (external ? 40 : 20) * sizeof(uint16_t);
+    const uint32_t caps = external ? MALLOC_CAP_SPIRAM : (MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    buf1 = (uint16_t*)heap_caps_malloc(strip_bytes, caps);
+    buf2 = (uint16_t*)heap_caps_malloc(strip_bytes, caps);
+    if (!buf1 || !buf2) abort();  // never accept a pending OTA without draw buffers
 
     lv_display_t* disp = lv_display_create(W, H);
     lv_display_set_color_format(disp, LV_COLOR_FORMAT_RGB565);
     lv_display_set_flush_cb(disp, my_flush_cb);
-    lv_display_set_buffers(disp, buf1, buf2, BUF_W * BUF_LINES * 2,
+    lv_display_set_buffers(disp, buf1, buf2, strip_bytes,
                            LV_DISPLAY_RENDER_MODE_PARTIAL);
     lv_display_add_event_cb(disp, rounder_cb, LV_EVENT_INVALIDATE_AREA, NULL);
     perf_attach(disp, LV_DEF_REFR_PERIOD);
@@ -398,7 +413,7 @@ void setup() {
     clawd_prefs_init();  // the saved device settings, before the app says otherwise
     display_geometry_attach(disp, relayout);   // from here a turn resizes live
 
-    Serial.printf("Dashboard ready (%s, %dx%d) %lu ms after boot, waiting for data on BLE...\n",
+    device_console().printf("Dashboard ready (%s, %dx%d) %lu ms after boot, waiting for data on BLE...\n",
         board_caps().name, W, H, (unsigned long)millis());
 }
 
@@ -424,7 +439,7 @@ static void pair_tick(void) {
     // The update screen takes the button: clearing the bonds under it would
     // end the update. Drain the edges so a hold doesn't arm once it's gone.
     if (ota_ui_visible()) {
-        if (pair_state != PAIR_IDLE) Serial.println("Pair: cancelled, a firmware update is on screen");
+        if (pair_state != PAIR_IDLE) device_console().println("Pair: cancelled, a firmware update is on screen");
         pair_state = PAIR_IDLE;
         (void)power_hal_pwr_long_pressed();
         (void)power_hal_pwr_released();
@@ -434,7 +449,7 @@ static void pair_tick(void) {
         pair_state = PAIR_PENDING;
         pair_long_seen_ms = millis();
         (void)power_hal_pwr_released();  // drain any stale release edge
-        Serial.println("PWR long-press: hold to ~3s then release to pair");
+        device_console().println("PWR long-press: hold to ~3s then release to pair");
         return;
     }
     if (pair_state == PAIR_IDLE) return;
@@ -443,7 +458,7 @@ static void pair_tick(void) {
         if (pair_state == PAIR_ARMED) {
             clear_pairing("PWR hold");
         } else {
-            Serial.println("Pair: released too early — cancelled");
+            device_console().println("Pair: released too early — cancelled");
         }
         pair_state = PAIR_IDLE;
         return;
@@ -452,10 +467,10 @@ static void pair_tick(void) {
     uint32_t held = millis() - pair_long_seen_ms;
     if (pair_state == PAIR_PENDING && held >= PAIR_ARM_AFTER_LONG_MS) {
         pair_state = PAIR_ARMED;
-        Serial.println("Pair: armed — release to pair");
+        device_console().println("Pair: armed — release to pair");
     } else if (pair_state == PAIR_ARMED && held >= PAIR_DISARM_AFTER_LONG_MS) {
         pair_state = PAIR_IDLE;  // power-off territory; don't pair
-        Serial.println("Pair: disarmed (holding toward power-off)");
+        device_console().println("Pair: disarmed (holding toward power-off)");
     }
 }
 
@@ -471,11 +486,11 @@ static void touch_pair_tick(void) {
                          !ota_ui_visible();   // the update screen covers the hint
     switch (pair_hold_step(&touch_hold, enabled, touch_down, millis())) {
     case PAIR_HOLD_HOLDING:
-        Serial.println("Pair: touch hold, keep holding to clear the pairing");
+        device_console().println("Pair: touch hold, keep holding to clear the pairing");
         ui_set_pair_hint(PAIR_HINT_HOLDING);
         break;
     case PAIR_HOLD_CANCEL:
-        Serial.println("Pair: touch hold released early, cancelled");
+        device_console().println("Pair: touch hold released early, cancelled");
         ui_set_pair_hint(PAIR_HINT_NORMAL);
         break;
     case PAIR_HOLD_FIRE:
@@ -696,7 +711,7 @@ void loop() {
             const int g_after  = sig.group_after;
             shown_group = g_after;
             if (sig.event_fired)
-                Serial.printf("[%lu] hook event '%c' (#%lu)\n", (unsigned long)millis(),
+                device_console().printf("[%lu] hook event '%c' (#%lu)\n", (unsigned long)millis(),
                               sig.event ? sig.event : '?', (unsigned long)sig.event_seq);
             // Display sleep first: the quiet hours this payload brings also
             // decide whether its own chimes sound.
@@ -706,13 +721,13 @@ void loop() {
             // use Claude again (no-op on boards without sound). Gated on the
             // app's opt-in `c` (reset_chime); the `chime` serial cmd ignores it.
             if (session_reset && usage.chime && !idle_in_quiet_hours()) {
-                Serial.println("session reset detected — chime");
+                device_console().println("session reset detected — chime");
                 sound_hal_chime();
             }
             // Claude Code hook fired on the host: the same ding. Not gated on
             // `c`: the app only sets `b` when its alert chime is on.
             if (usage.beep && !idle_in_quiet_hours()) {
-                Serial.println("attention — chime");
+                device_console().println("attention — chime");
                 sound_hal_chime();
             }
             if (usage.pace_marker >= 0) pace_marker_set(usage.pace_marker != 0);
@@ -726,7 +741,6 @@ void loop() {
             if (usage.has_theme) theme_set(usage.theme);
             if (usage.has_fable_color) fable_color_set(usage.fable_color);
             ui_update(&usage);
-            ota_on_payload();   // a freshly updated image can be kept (ota.h)
             // A prompt (or you're back after a gap): you're at the computer,
             // so a dimmed or dark panel wakes before Clawd notices you. A
             // Stop or tool activity doesn't: Claude working alone isn't you.
@@ -737,13 +751,13 @@ void loop() {
             if (usage.attn_anim_s >= 0) attn_anim_set(usage.attn_anim_s);
             director_on_payload(&usage, &sig);
             if (usage.alert_msg[0]) {
-                Serial.println("attention — mascot");
+                device_console().println("attention — mascot");
                 idle_note_activity();
                 director_alert(usage.alert_msg);
             }
             if (usage.alert_clear) director_alert_clear();
             if (g_after != g_before)
-                Serial.printf("usage rate: group %d -> %d (s=%.2f%%)\n",
+                device_console().printf("usage rate: group %d -> %d (s=%.2f%%)\n",
                     g_before, g_after, usage.session_pct);
             ble_send_ack();
         } else {
@@ -761,7 +775,7 @@ void loop() {
             last_check = millis();
             const int g = usage_rate_group();
             if (g != shown_group) {
-                Serial.printf("usage rate: group %d -> %d (decay)\n", shown_group, g);
+                device_console().printf("usage rate: group %d -> %d (decay)\n", shown_group, g);
                 shown_group = g;
             }
         }

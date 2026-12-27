@@ -7,16 +7,19 @@
 #include "ota_ui.h"
 
 bool screenshot_supported(void) {
-#ifdef BOARD_HAS_PSRAM
-    return true;
-#else
+#if !LV_USE_SNAPSHOT
     return false;
+#elif defined(ARDUINO)
+    // One image serves a whole chip family, so only the running board knows.
+    return heap_caps_get_total_size(MALLOC_CAP_SPIRAM) != 0;
+#else
+    return true;   // simulator
 #endif
 }
 
 Screenshot screenshot_take(void) {
     Screenshot s = { nullptr, 0, 0, false };
-#ifdef BOARD_HAS_PSRAM
+#if LV_USE_SNAPSHOT
     const DisplayGeometry g = display_geometry();
     const uint32_t row_bytes = (uint32_t)g.width * 2;
     const uint32_t size = row_bytes * g.height;

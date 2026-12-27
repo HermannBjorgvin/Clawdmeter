@@ -1,5 +1,6 @@
 #include "perf.h"
 #include <Arduino.h>
+#include "hal/console.h"
 #if CONFIG_PM_PROFILING
 #include <esp_pm.h>
 #include <stdio.h>
@@ -88,12 +89,12 @@ void perf_end(PerfWindow w) {
 }
 
 void perf_print(void) {
-    Serial.printf("perf: refresh period %lu ms\n", (unsigned long)period_ms);
+    device_console().printf("perf: refresh period %lu ms\n", (unsigned long)period_ms);
     for (int i = 0; i < PERF_WINDOW_COUNT; i++) {
         const PerfStats& s = stats[i];
-        if (!s.done) { Serial.printf("perf %s: no run yet\n", NAMES[i]); continue; }
+        if (!s.done) { device_console().printf("perf %s: no run yet\n", NAMES[i]); continue; }
         const uint32_t f = s.frames ? s.frames : 1;
-        Serial.printf("perf %s: %lu ms%s, %lu frames (%.1f fps), longest gap %lu ms; "
+        device_console().printf("perf %s: %lu ms%s, %lu frames (%.1f fps), longest gap %lu ms; "
                       "refresh avg %.1f ms (max %.1f), flush avg %.1f ms; "
                       "%lu px/frame (%.1f%% of the panel)\n",
                       NAMES[i], (unsigned long)s.dur_ms, s.cut ? " (cut short)" : "",
@@ -112,7 +113,7 @@ void perf_print(void) {
     if (f) {
         esp_pm_dump_locks(f);
         fclose(f);
-        Serial.write((const uint8_t*)buf, len);
+        device_console().write((const uint8_t*)buf, len);
     }
     free(buf);
 #endif

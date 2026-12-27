@@ -13,6 +13,7 @@ extern bool     fake_serial_echo;
 static inline unsigned long millis(void) { return fake_now_ms; }
 
 struct FakeSerial {
+    void begin(unsigned long) {}
     void printf(const char* fmt, ...) __attribute__((format(printf, 2, 3))) {
         if (!fake_serial_echo) return;
         va_list ap;

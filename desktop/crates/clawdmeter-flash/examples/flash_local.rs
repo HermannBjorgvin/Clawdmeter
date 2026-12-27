@@ -3,7 +3,10 @@
 //!
 //!     cargo run -p clawdmeter-flash --example flash_local -- <dist-dir> <env> <port>
 //!
-//! `<dist-dir>` holds `manifest.json` and the merged images
+//! To verify every local board's assets without opening a port, use
+//! `<dist-dir> --verify`.
+//!
+//! `<dist-dir>` holds `manifest-v3.json` and the shared release assets
 //! (`tools/ci/merge_firmware.py` + `make_manifest.py` produce it). After the
 //! write the board is reset once and must come back answering `info` as
 //! `<env>`; the reported version is printed. The flasher's debug log goes to
@@ -14,6 +17,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 use std::{env, fs, process};
 
+use clawdmeter_flash::delivery::{self, Firmware, Via};
 use clawdmeter_flash::device::{self, FlashProgress};
 use clawdmeter_flash::release;
 use clawdmeter_flash::Manifest;
@@ -39,23 +43,34 @@ fn main() {
         log::set_max_level(log::LevelFilter::Debug);
     }
     let args: Vec<String> = env::args().skip(1).collect();
-    let [dist, env_name, port] = args.as_slice() else {
-        eprintln!("usage: flash_local <dist-dir> <env> <port>");
-        process::exit(2);
+    let (dist, selected) = match args.as_slice() {
+        [dist, flag] if flag == "--verify" => (dist, None),
+        [dist, env, port] => (dist, Some((env.as_str(), port.as_str()))),
+        _ => {
+            eprintln!("usage: flash_local <dist-dir> <env> <port> | <dist-dir> --verify");
+            process::exit(2);
+        }
     };
-    if let Err(e) = run(PathBuf::from(dist), env_name, port) {
+    if let Err(e) = run(PathBuf::from(dist), selected) {
         eprintln!("error: {e}");
         process::exit(1);
     }
 }
 
-fn run(dist: PathBuf, env_name: &str, port: &str) -> Result<(), Box<dyn std::error::Error>> {
-    let manifest = Manifest::parse(&fs::read_to_string(dist.join("manifest.json"))?)?;
+fn run(dist: PathBuf, selected: Option<(&str, &str)>) -> Result<(), Box<dyn std::error::Error>> {
+    let manifest = Manifest::parse(&fs::read_to_string(dist.join("manifest-v3.json"))?)?;
     release::check_firmware(release::installer_version(), &manifest.version)?;
+    let manifest = delivery::for_installer(manifest)?;
+    let Some((env_name, port)) = selected else {
+        for board in &manifest.boards {
+            let image = Firmware::local(&manifest, board, &dist, Via::Usb)?;
+            println!("{}: {} verified ({} bytes)", board.env, board.app.file, image.app().len());
+        }
+        return Ok(());
+    };
     let board = manifest.board(env_name).ok_or_else(|| format!("{env_name} is not in the manifest"))?;
-    let image = fs::read(dist.join(&board.file))?;
-    release::verify(board, &image)?;
-    println!("{} {} verified ({} bytes)", board.file, manifest.version, image.len());
+    let image = Firmware::local(&manifest, board, &dist, Via::Usb)?;
+    println!("{} {} verified ({} bytes)", board.app.file, manifest.version, image.app().len());
 
     let mut total = 0;
     let mut last_pct = usize::MAX;

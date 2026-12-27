@@ -103,6 +103,33 @@ fn main() {
             },
         ),
         (
+            // Fable used up on a weekly-only account: the strip stops at the
+            // middle of the bar, and the reset line says "Fable 100%".
+            "fable-used-up",
+            true,
+            StatusSnapshot {
+                no_session_limit: true,
+                week_pct: Some(91),
+                week_resets_at: Some(now + (24 + 13) * 3600 + 60),
+                fable_pct: Some(100),
+                ..base.clone()
+            },
+        ),
+        (
+            // A real 0 %: the number with no strip.
+            "fable-zero",
+            false,
+            StatusSnapshot {
+                session_pct: Some(34),
+                window_started: true,
+                session_resets_at: Some(now + 9000),
+                week_pct: Some(62),
+                week_resets_at: Some(now + (5 * 24 + 11) * 3600),
+                fable_pct: Some(0),
+                ..base.clone()
+            },
+        ),
+        (
             "near-limit",
             false,
             StatusSnapshot {

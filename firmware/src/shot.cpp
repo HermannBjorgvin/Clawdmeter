@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "ble.h"
+#include "hal/console.h"
 #include "ota.h"
 #include "screenshot.h"
 #include "shot_proto.h"
@@ -75,7 +76,7 @@ static void release(void) {
 }
 
 static void stop(const char* why) {
-    if (why) Serial.printf("shot: stopped (%s)\n", why);
+    if (why) device_console().printf("shot: stopped (%s)\n", why);
     release();
     set_live(NO_CONN);
 }
@@ -83,7 +84,7 @@ static void stop(const char* why) {
 static void refuse(uint16_t c, ShotErr code) {
     uint8_t out[2];
     ble_tx_reply(out, shot_error_frame(out, code), c);
-    Serial.printf("shot: refused (error %u)\n", (unsigned)code);
+    device_console().printf("shot: refused (error %u)\n", (unsigned)code);
 }
 
 static void start(uint16_t c, uint16_t mtu) {
@@ -108,7 +109,7 @@ static void start(uint16_t c, uint16_t mtu) {
     sent = 0;
     moved_at = millis();
     base_free = ble_tx_free_blocks();
-    Serial.printf("shot: %ux%u, %lu bytes encoded in %lu ms, %u-byte frames\n", (unsigned)s.w, (unsigned)s.h,
+    device_console().printf("shot: %ux%u, %lu bytes encoded in %lu ms, %u-byte frames\n", (unsigned)s.w, (unsigned)s.h,
                   (unsigned long)enc_len, (unsigned long)(millis() - started_at), (unsigned)chunk);
 }
 
@@ -130,7 +131,7 @@ static void pump(void) {
             continue;
         }
         if (sent >= enc_len) {
-            Serial.printf("shot: sent %lu bytes in %lu ms\n", (unsigned long)enc_len,
+            device_console().printf("shot: sent %lu bytes in %lu ms\n", (unsigned long)enc_len,
                           (unsigned long)(millis() - started_at));
             stop(nullptr);
             return;

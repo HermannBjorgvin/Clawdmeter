@@ -98,10 +98,10 @@ saves it; the window edits it in place, keeping comments and unknown keys.
 
 | Behaviour | Old daemons | Rust | Notes |
 |---|---|---|---|
-| Hook command | `daemon/attention-hook.sh alert\|clear\|event` (needs `jq`) | `clawdmeter hook alert\|clear\|event [event]` (`clawdmeter-app/src/hooks/mod.rs`) | Same files byte for byte; no bash or jq, so it runs on Windows. One deliberate difference: an empty stdin or a session id containing `/`, `\` or `..` writes nothing (the script wrote an empty `attention`, or touched a file outside the state dir). |
+| Hook command | `daemon/attention-hook.sh alert\|clear\|event` (needs `jq`) | `clawdmeter hook alert\|clear\|event [event]` (`clawdmeter-app/src/hooks/mod.rs`) | Same files byte for byte; no bash or jq, so it runs on Windows. Two deliberate differences: an empty stdin or a session id containing `/`, `\` or `..` writes nothing (the script wrote an empty `attention`, or touched a file outside the state dir), and a notification that needs nothing from the user writes no `attention`. |
 | Hook installation | Hand-edited `settings.json` (README) | Hooks: per-account preview, `.bak`, updates `attention-hook.sh` entries (`clawdmeter-app/src/hooks/install.rs`) | |
 | Alert file (`attention`, `{"m","s","k"}`; `k` is the alert kind) | L, M; W: — | `clawdmeter-core/src/attention.rs` | Older than 60 s when first seen: dropped. Bare `touch`: alert without a message. |
-| Repeat alert from the waiting session | L, M: ignored | Ignored | AskUserQuestion notifies twice. |
+| Repeat alert from the waiting session | L, M: ignored | Ignored, unless it replaces an `other` alert with a named kind | AskUserQuestion notifies twice. |
 | `clear-<sid>` | Ends the alert only for the alerting session and only when newer (ns mtimes) | Same | |
 | Message to ASCII, 120 chars | L, M | Same (`to_ascii`) | The device gets a fixed line per alert kind instead (`AlertKind::device_text`); only the test alert sends its own text. |
 | Alert write | L: inside an aged replay · M: inside a fresh poll | Inside a replay (`rp:1`), or the poll if one is due | |
@@ -148,7 +148,7 @@ saves it; the window edits it in place, keeping comments and unknown keys.
 | Daemon thread crash | W: supervised, restarted with backoff | Release builds abort on panic; the LaunchAgent and `clawdmeter.service` restart it, the XDG entry and Run value don't | |
 | Log file | L: journal · M: `~/Library/Logs/claude-usage-daemon.{out,err}.log` · W: `%LOCALAPPDATA%\Clawdmeter\daemon.log`, 512 KB × 3 | Tray: `~/.config/clawdmeter/daemon.log` (previous run kept as `.log.1`) · `--daemon`: stderr (journal) · LaunchAgent: `~/Library/Logs/clawdmeter.log` | No size cap within one run. |
 | Token never logged | W: tested | The app does not read tokens directly | |
-| Flashing | `flash.sh` / `flash-mac.sh`: `pio run -t upload` by env name | Flash page: release image per board, chip and flash-size detection (`clawdmeter-flash`); `pio run -t upload` for source builds | |
+| Flashing | `flash.sh` / `flash-mac.sh`: `pio run -t upload` by env name | Flash page: shared application and board preset with chip and flash-size detection (`clawdmeter-flash`) | |
 
 ## Tests that moved
 

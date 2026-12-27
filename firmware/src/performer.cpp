@@ -6,6 +6,7 @@
 #include "splash_geometry.h"
 #include "hal/board_caps.h"
 #include <Arduino.h>
+#include "hal/console.h"
 #include <string.h>
 #include <esp_heap_caps.h>
 #include "display_geometry.h"
@@ -264,7 +265,7 @@ static ClawdGait gait_of(const ClawdAnim* a) {
 
 static void scene_start(const ClawdAnim* a, uint32_t hold) {
     if (!a) { stand(); return; }
-    Serial.printf("[%lu] performer: scene %s\n", (unsigned long)millis(), a->name);
+    device_console().printf("[%lu] performer: scene %s\n", (unsigned long)millis(), a->name);
     dx = 0;
     facing = +1;
     speed = 100;
@@ -330,7 +331,7 @@ void performer_init(lv_obj_t* parent, int feet_y) {
     if (!buf || !stage_cells || !drawn_cells) {
         heap_caps_free(buf); heap_caps_free(stage_cells); heap_caps_free(drawn_cells);
         buf = stage_cells = drawn_cells = NULL;
-        Serial.println("performer: no PSRAM, corner acts only");
+        device_console().println("performer: no PSRAM, corner acts only");
         return;
     }
     memset(buf, 0, bytes);

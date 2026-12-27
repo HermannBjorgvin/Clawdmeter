@@ -5,6 +5,8 @@
 #include <math.h>
 #include <Preferences.h>
 
+namespace CLAWD_BOARD {
+
 // No PMU and no GPIO-wired PWR button — KEY/PWR is EN/RST (hardware reset).
 // Hold-to-pair is unavailable; re-pair from the host OS.
 //
@@ -252,3 +254,5 @@ bool power_hal_is_charging(void) {
 bool power_hal_pwr_pressed(void) { return false; }
 bool power_hal_pwr_long_pressed(void) { return false; }
 bool power_hal_pwr_released(void) { return false; }
+
+}  // namespace CLAWD_BOARD

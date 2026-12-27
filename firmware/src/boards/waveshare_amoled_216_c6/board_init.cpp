@@ -1,7 +1,10 @@
+#include "../../hal/driver_instance.h"
 #include "board.h"
 #include <Arduino.h>
 #include <Wire.h>
 #include <XPowersLib.h>
+
+namespace CLAWD_BOARD {
 
 // On this C6 board the SH8601 LCD + CST9217 touch are powered from the
 // AXP2101's ALDO rails, not directly from 3V3. The display init must run
@@ -13,26 +16,25 @@
 //   DC1 = 3.3V (system rail)
 //   ALDO1..4 = 3.3V, all enabled (LCD, touch, sensors)
 
-XPowersPMU board_pmu;   // shared instance — power.cpp uses extern reference
-
-extern "C" void board_init(void) {
+void board_init(void) {
+    auto& pmu = driver_instance<XPowersPMU>();
     Wire.begin(IIC_SDA, IIC_SCL);
 
-    if (!board_pmu.begin(Wire, AXP2101_ADDR, IIC_SDA, IIC_SCL)) {
+    if (!pmu.begin(Wire, AXP2101_ADDR, IIC_SDA, IIC_SCL)) {
         Serial.println("AXP2101 init failed (board_init)");
         return;
     }
 
     // Set all four ALDOs to 3.3V.
-    board_pmu.setALDO1Voltage(3300);
-    board_pmu.setALDO2Voltage(3300);
-    board_pmu.setALDO3Voltage(3300);
-    board_pmu.setALDO4Voltage(3300);
+    pmu.setALDO1Voltage(3300);
+    pmu.setALDO2Voltage(3300);
+    pmu.setALDO3Voltage(3300);
+    pmu.setALDO4Voltage(3300);
 
     // ALDO1, 2, 4 just need to be enabled.
-    board_pmu.enableALDO1();
-    board_pmu.enableALDO2();
-    board_pmu.enableALDO4();
+    pmu.enableALDO1();
+    pmu.enableALDO2();
+    pmu.enableALDO4();
 
     // ALDO3 doubles as the LCD reset line on this board (the SH8601's RST
     // pin isn't wired to a MCU GPIO). The Waveshare BSP pulses it
@@ -40,12 +42,14 @@ extern "C" void board_init(void) {
     // the panel sees its first SPI command. Without this pulse the SH8601
     // stays in an indeterminate state and the screen is black even though
     // QSPI init and brightness writes succeed.
-    board_pmu.enableALDO3();
+    pmu.enableALDO3();
     delay(100);
-    board_pmu.disableALDO3();
+    pmu.disableALDO3();
     delay(100);
-    board_pmu.enableALDO3();
+    pmu.enableALDO3();
     delay(100);
 
     Serial.println("AXP2101 rails up (ALDO1-4 @ 3.3V, LCD reset pulsed)");
 }
+
+}  // namespace CLAWD_BOARD

@@ -9,12 +9,12 @@ description: Captures a Clawdmeter board's screen as a PNG over USB serial or Bl
 python3 ${CLAUDE_SKILL_DIR}/scripts/screenshot.py /path/out.png
 ```
 
-Then Read the PNG. It's sized to the panel (480×480 on the AMOLED-2.16) and
-takes about 2 s. Write it outside the repo unless it belongs in the PR.
+Inspect the PNG at panel size. Write it outside the repo unless it belongs
+in the PR.
 
-- **Port**: the only `/dev/ttyACM*` or `/dev/cu.usbmodem*` attached; pass
-  `--port` when there are several. Close any `pio device monitor` first, it
-  holds the port. Opening the port doesn't reset the board.
+- **Port**. Auto-selection checks `/dev/ttyACM*` and `/dev/cu.usbmodem*`.
+  Pass `--port` for USB bridges, Windows COM ports or multiple devices.
+  Close any `pio device monitor` first so the port is available.
 - **pyserial missing**: run it with `~/.platformio/penv/bin/python`.
 - **Bluetooth**: with no board on USB (or `--ble`) the script runs
   `clawdmeter screenshot <out>`, and the running Clawdmeter app fetches the
@@ -22,10 +22,10 @@ takes about 2 s. Write it outside the repo unless it belongs in the PR.
   screenshots over Bluetooth (INFO's `shot`); until a release has them, run
   this branch's app (`--app desktop/target/debug/clawdmeter`, with that build
   running as the tray). `clawdmeter --daemon` takes no commands.
-- **C6 boards and the Sunton CYDs can't be captured**: no PSRAM for the
-  snapshot, so the script stops with a message either way. Eyeball those on
-  the panel, or check the same UI in the simulator (`verifying-firmware-ui`
-  skill).
+- **Snapshots need PSRAM.** C6, both Sunton CYDs and other boards without
+  usable PSRAM return `SCREENSHOT_UNSUPPORTED` over USB and refuse over
+  Bluetooth. Check the physical panel
+  and use `verifying-firmware-ui` for a simulated capture at its resolution.
 - **A specific state**: force it over serial first (`clawd show`, `clawd
   attention`, … via the `flashing-and-probing-boards` skill), then capture.
 

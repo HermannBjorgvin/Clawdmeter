@@ -4,6 +4,8 @@
 #include <Arduino.h>
 #include <Wire.h>
 
+namespace CLAWD_BOARD {
+
 // Minimal CST816T reader — same FocalTech-style register layout as the
 // AMOLED-1.8 port's inline reader (regs 0x02..0x06), vendored to keep the
 // dependency tree copyleft-free:
@@ -97,3 +99,5 @@ void touch_hal_read(uint16_t* x, uint16_t* y, bool* pressed) {
     *y = touch_y;
     *pressed = touch_pressed;
 }
+
+}  // namespace CLAWD_BOARD

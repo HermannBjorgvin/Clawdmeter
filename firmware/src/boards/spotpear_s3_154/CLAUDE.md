@@ -2,7 +2,7 @@
 
 Hardware notes for this board. Shared firmware rules are in `firmware/CLAUDE.md`.
 
-SpotPear ESP32-S3-LCD-1.54 "MUMA" (ST7789 240×240 over 4-wire SPI, CST816 touch @ 0x15, ESP32-S3 N16R8: 16 MB flash + 8 MB octal PSRAM). Build env: `spotpear_s3_154`.
+SpotPear ESP32-S3-LCD-1.54 "MUMA" (ST7789 240×240 over 4-wire SPI, CST816 touch @ 0x15, ESP32-S3 N16R8: 16 MB flash + 8 MB octal PSRAM). Preset `spotpear_s3_154`.
 
 - **Not the Waveshare LCD-1.54 pin map**, despite SpotPear's wiki linking to it. Pins come from the xiaozhi-esp32 `sp-esp32-s3-1.54-muma` config; touch SDA=11 / SCL=7 were confirmed with an I2C scan.
 - Backlight is LEDC PWM on GPIO 42 and **active LOW** (`LCD_BL_INVERT`); the panel has no brightness command.

@@ -9,7 +9,7 @@
 // the owner over an encrypted link (ble.cpp OtaCallbacks):
 //   SHOT  0x10                take a screenshot and send it
 // The replies go out on TX to that connection alone. Their first byte is
-// 0x90 or above, apart from the update replies (0x81-0x86):
+// 0x90 or above, apart from the update replies (0x81-0x87):
 //   INFO  0x90 | u16 width | u16 height | u32 encoded bytes | u32 CRC-32 of them
 //   DATA  0x91 | u32 offset | encoded bytes
 //   ERROR 0x92 | u8 code

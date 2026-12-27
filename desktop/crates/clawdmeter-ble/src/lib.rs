@@ -106,6 +106,8 @@ pub enum LinkError {
     Timeout(&'static str),
     /// The device lacks the data service's RX characteristic.
     MissingCharacteristic,
+    /// A post-update reconnect cannot verify or confirm the new boot yet.
+    UpdateUnavailable,
 }
 
 impl std::fmt::Display for LinkError {
@@ -116,6 +118,7 @@ impl std::fmt::Display for LinkError {
             LinkError::Ble(e) => write!(f, "BLE error: {e}"),
             LinkError::Timeout(what) => write!(f, "timed out during {what}"),
             LinkError::MissingCharacteristic => write!(f, "device has no Clawdmeter RX characteristic"),
+            LinkError::UpdateUnavailable => write!(f, "firmware INFO, OTA or TX notifications unavailable"),
         }
     }
 }
@@ -199,6 +202,8 @@ pub fn peripheral_key(p: &Peripheral) -> String {
 /// Connect / discovery knobs.
 #[derive(Debug, Clone)]
 pub struct LinkOptions {
+    /// During a firmware restart, reconnect only to the original peripheral.
+    pub required_key: Option<String>,
     /// Bound on `connect()`; CoreBluetooth can otherwise wedge forever on a
     /// half-open HID link.
     pub connect_timeout: Duration,
@@ -216,6 +221,7 @@ pub struct LinkOptions {
 impl Default for LinkOptions {
     fn default() -> Self {
         LinkOptions {
+            required_key: None,
             connect_timeout: Duration::from_secs(20),
             discover_timeout: Duration::from_secs(15),
             subscribe_timeout: Duration::from_secs(10),
@@ -454,7 +460,10 @@ pub struct DeviceLink {
     /// Where it sends screenshot replies while a screenshot is on its way.
     shots: ShotTap,
     /// Dropping it stops the notification forwarder.
-    _forwarder: Option<oneshot::Sender<()>>,
+    forwarder: Option<oneshot::Sender<()>>,
+    /// The reconnect after an update must stay able to receive ACCEPTED.
+    require_ota: bool,
+    tx_subscribed: bool,
 }
 
 /// The running update's reply channel, if any.
@@ -491,8 +500,10 @@ impl DeviceLink {
         }
         // CLAWDMETER_BLE_ADDRESS pins the device to try first (the bash
         // daemon's DEVICE_MAC, the Windows daemon's override); else the cache.
-        let cached = pinned_address().or_else(|| cache.load());
+        let cached = opts.required_key.clone().or_else(pinned_address).or_else(|| cache.load());
         let mut cands = known_devices(adapter).await;
+        let wanted = |c: &Candidate| opts.required_key.as_ref().is_none_or(|k| k.eq_ignore_ascii_case(&c.key));
+        cands.retain(wanted);
         // Bonded but not connected to the OS: a connect that times out means
         // the device is away, not that the cache is wrong.
         // (macOS only: on Windows a timed-out cached MAC must still be
@@ -507,7 +518,16 @@ impl DeviceLink {
         }
         let mut last_err = LinkError::NotFound;
         for cand in connect_order(&cands, cached.as_deref()) {
+            if !wanted(cand) {
+                continue;
+            }
             match Self::connect(cand.clone(), opts).await {
+                Ok((link, _)) if opts.required_key.is_some() && link.updater().is_none() => {
+                    // INFO and subscriptions are established once per link.
+                    // Retry discovery before any write that commits a boot.
+                    link.close().await;
+                    last_err = LinkError::UpdateUnavailable;
+                }
                 Ok(ok) => {
                     if cached.as_deref() != Some(cand.key.as_str()) {
                         let _ = cache.save(&cand.key);
@@ -588,15 +608,17 @@ impl DeviceLink {
         if !notifying.is_empty() {
             // Listen before subscribing: the device fires its REQ notify
             // inside the subscribe (it asks only when it has no data yet).
-            match p.notifications().await {
-                Ok(stream) => forwarder = Some(spawn_event_forwarder(stream, tx, replies.clone(), shots.clone())),
-                Err(e) => log::warn!("no notification stream: {e}"),
+            match tokio::time::timeout(opts.subscribe_timeout, p.notifications()).await {
+                Ok(Ok(stream)) => forwarder = Some(spawn_event_forwarder(stream, tx, replies.clone(), shots.clone())),
+                Ok(Err(e)) => log::warn!("no notification stream: {e}"),
+                Err(_) => log::warn!("opening notification stream timed out"),
             }
         }
+        let mut tx_subscribed = false;
         for c in &notifying {
             let what = if c.uuid == REQ_UUID { "refresh" } else { "device event" };
             match tokio::time::timeout(opts.subscribe_timeout, p.subscribe(c)).await {
-                Ok(Ok(())) => {}
+                Ok(Ok(())) => tx_subscribed |= c.uuid == TX_UUID,
                 Ok(Err(e)) => log::warn!("{what} subscription unavailable: {e}"),
                 Err(_) => log::warn!("{what} subscription timed out; carrying on without it"),
             }
@@ -636,7 +658,9 @@ impl DeviceLink {
             ota,
             replies,
             shots,
-            _forwarder: forwarder,
+            forwarder,
+            tx_subscribed,
+            require_ota: opts.required_key.is_some(),
         };
         Ok((link, events))
     }
@@ -670,7 +694,7 @@ impl DeviceLink {
     /// dropping the link, or the next attempt finds it "connected" and skips
     /// the connect.
     pub fn is_zombie(&self) -> bool {
-        self.health.is_zombie()
+        self.health.is_zombie() || (self.require_ota && !reply_path_live(self.tx_subscribed, self.forwarder.as_ref()))
     }
 
     /// Disconnect (bounded; errors are ignored). On BlueZ this is
@@ -706,6 +730,9 @@ impl DeviceLink {
     /// takes one ([`DeviceInfo::can_update`]). It shares the connection, so
     /// it works only while this link is up.
     pub fn updater(&self) -> Option<Updater> {
+        if !reply_path_live(self.tx_subscribed, self.forwarder.as_ref()) {
+            return None;
+        }
         let ota = self.ota.clone()?;
         let info = self.info.clone().filter(DeviceInfo::can_update)?;
         Some(Updater {
@@ -736,6 +763,12 @@ impl DeviceLink {
             _ => Err("The board's firmware predates screenshots over Bluetooth: update it, or use USB."),
         }
     }
+}
+
+/// A successful REQ subscription says nothing about TX. The forwarder
+/// also exits when its notification stream closes on a live GATT link.
+fn reply_path_live(tx_subscribed: bool, forwarder: Option<&oneshot::Sender<()>>) -> bool {
+    tx_subscribed && forwarder.is_some_and(|stop| !stop.is_closed())
 }
 
 /// How far a firmware update has got.
@@ -843,8 +876,27 @@ impl Updater {
         self
     }
 
-    /// Send `image` (an application image, not a merged one: see
-    /// `clawdmeter_flash::device::app_image`) built for `env`. Returns once
+    fn listen(&self) -> Result<(TapGuard, mpsc::UnboundedReceiver<ota::Reply>), UpdateError> {
+        let (tx, rx) = mpsc::unbounded_channel();
+        *self.replies.lock().map_err(|_| UpdateError::Link("reply channel poisoned".into()))? = Some(tx);
+        Ok((TapGuard(self.replies.clone()), rx))
+    }
+
+    /// One idempotent post-restart exchange. The caller checks the expected
+    /// peripheral, preset and version on this link before accepting the boot.
+    pub async fn accept_boot(&self) -> Result<(), UpdateError> {
+        let (_guard, mut rx) = self.listen()?;
+        self.write(&ota::accept_frame(&self.info.env), WriteType::WithResponse).await?;
+        loop {
+            match self.reply(&mut rx, Duration::from_secs(3), "confirming the new firmware", None).await? {
+                ota::Reply::Accepted => return Ok(()),
+                ota::Reply::Error(code) => return Err(UpdateError::Board(code)),
+                _ => {}
+            }
+        }
+    }
+
+    /// Send the application image for `env`. Returns once
     /// the board has checked it and is restarting into it. `cancel` stops it
     /// before the board starts checking the image, and tells the board to
     /// drop it. Any other failure with the link still up drops it too, so the
@@ -878,12 +930,13 @@ impl Updater {
             return Err(UpdateError::BadImage("The firmware image is empty."));
         }
         let size = u32::try_from(image.len()).map_err(|_| UpdateError::BadImage("The firmware image is too large."))?;
+        if env != self.info.env || size > self.info.ota_slot {
+            return Err(UpdateError::BadImage("The firmware does not match the board or fit its update slot."));
+        }
         if env.is_empty() || env.len() > ota::ENV_MAX {
             return Err(UpdateError::BadImage("The firmware names no board."));
         }
-        let (tx, mut rx) = mpsc::unbounded_channel();
-        *self.replies.lock().map_err(|_| UpdateError::Link("reply channel poisoned".into()))? = Some(tx);
-        let _guard = TapGuard(self.replies.clone());
+        let (_guard, mut rx) = self.listen()?;
         progress(UpdateProgress::Starting);
         if cancel.load(Ordering::Relaxed) {
             return Err(UpdateError::Cancelled);
@@ -1518,6 +1571,16 @@ mod bluez {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn accepting_a_boot_needs_a_live_notification_stream_and_tx_subscription() {
+        let (stop, listener) = oneshot::channel();
+        assert!(!reply_path_live(true, None));
+        assert!(!reply_path_live(false, Some(&stop)));
+        assert!(reply_path_live(true, Some(&stop)));
+        drop(listener);
+        assert!(!reply_path_live(true, Some(&stop)));
+    }
 
     #[test]
     fn device_events() {

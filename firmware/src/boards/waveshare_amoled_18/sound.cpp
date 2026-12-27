@@ -4,6 +4,8 @@
 #include <Arduino.h>
 #include "../../chime.h"
 
+namespace CLAWD_BOARD {
+
 // AMOLED-1.8: ES8311 codec + speaker. Codec/I2S/playback live in the shared
 // chime engine (../../chime.cpp); this file supplies the board's pins and the
 // amp-enable hook. io_expander is already up (board_init() ran it).
@@ -31,3 +33,5 @@ void sound_hal_init(void) {
 void sound_hal_chime(void) { chime_play(); }
 void sound_hal_tune(float gain, int volume) { chime_tune(gain, volume); }
 void sound_hal_tick(void)       { chime_tick(); }
+
+}  // namespace CLAWD_BOARD

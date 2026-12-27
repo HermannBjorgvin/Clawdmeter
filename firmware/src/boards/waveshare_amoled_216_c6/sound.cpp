@@ -3,6 +3,8 @@
 
 #include "../../chime.h"
 
+namespace CLAWD_BOARD {
+
 // C6 AMOLED-2.16: ES8311 codec + speaker. Codec/I2S/playback live in the shared
 // chime engine (../../chime.cpp); this file only supplies the board's pins.
 // No amp-enable hook: the amp has no MCU-controlled enable on this board, so
@@ -25,3 +27,5 @@ void sound_hal_init(void) {
 void sound_hal_chime(void) { chime_play(); }
 void sound_hal_tune(float gain, int volume) { chime_tune(gain, volume); }
 void sound_hal_tick(void)       { chime_tick(); }
+
+}  // namespace CLAWD_BOARD

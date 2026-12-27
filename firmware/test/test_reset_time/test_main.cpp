@@ -152,6 +152,19 @@ static void test_fits_takes_padded_hours(void) {
     TEST_ASSERT_FALSE(reset_time_fits(RESET_TIME_BOTH, 24, true, wide_zero, nullptr, 299));
 }
 
+// What a label beside the line has to clear: the widest line of the mode
+// and form, the countdown's too (which always fits, so fits never measures
+// it). With a 7 twice as wide, "Resets in 7d 17h" a day or more out and
+// "Resets in 17h 17m" under a day; the other modes agree with fits.
+static void test_widest(void) {
+    TEST_ASSERT_EQUAL_INT(180, reset_time_widest(RESET_TIME_COUNTDOWN, 12, true, wide_seven, nullptr));
+    TEST_ASSERT_EQUAL_INT(190, reset_time_widest(RESET_TIME_COUNTDOWN, 24, false, wide_seven, nullptr));
+    TEST_ASSERT_EQUAL_INT(160, reset_time_widest(RESET_TIME_COUNTDOWN, 12, true, ten_each, nullptr));
+    TEST_ASSERT_EQUAL_INT(270, reset_time_widest(RESET_TIME_BOTH, 12, true, ten_each, nullptr));
+    TEST_ASSERT_EQUAL_INT(150, reset_time_widest(RESET_TIME_TIME, 24, false, ten_each, nullptr));
+    TEST_ASSERT_EQUAL_INT(290, reset_time_widest(RESET_TIME_BOTH, 24, true, wide_seven, nullptr));
+}
+
 // Due or past (a poll missed the reset): the clock would only echo the
 // current minute, so every mode counts down.
 static void test_due_is_the_countdown(void) {
@@ -174,5 +187,6 @@ int main(int, char**) {
     RUN_TEST(test_fits_takes_only_real_hours);
     RUN_TEST(test_fits_takes_padded_hours);
     RUN_TEST(test_due_is_the_countdown);
+    RUN_TEST(test_widest);
     return UNITY_END();
 }

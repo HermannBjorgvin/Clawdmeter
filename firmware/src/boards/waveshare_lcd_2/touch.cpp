@@ -1,13 +1,14 @@
+#include "../../hal/driver_instance.h"
 #include "../../hal/touch_hal.h"
 #include "board.h"
 #include <Arduino.h>
 #include <Wire.h>
 #include <TouchDrvCST.hpp>
 
+namespace CLAWD_BOARD {
+
 // CST816D via SensorLib's CST816 driver. It reports coordinates already
 // aligned with the ST7789 at rotation 0, so no axis swap or mirror is applied.
-
-static TouchDrvCST816 touch;
 
 static volatile bool     touch_data_ready = false;
 static volatile bool     touch_pressed = false;
@@ -19,6 +20,7 @@ static void IRAM_ATTR touch_isr(void) {
 }
 
 static void touch_poll(void) {
+    auto& touch = driver_instance<TouchDrvCST816>();
     const TouchPoints &pts = touch.getTouchPoints();
     if (pts.hasPoints()) {
         touch_pressed = true;
@@ -30,6 +32,7 @@ static void touch_poll(void) {
 }
 
 void touch_hal_init(void) {
+    auto& touch = driver_instance<TouchDrvCST816>();
     touch.setPins(TP_RST, TP_INT);
     // No pins: board_init() already started Wire, and SensorLib would
     // call Wire.setPins() on the running bus (an [E] log line).
@@ -58,3 +61,5 @@ void touch_hal_read(uint16_t* x, uint16_t* y, bool* pressed) {
     *y = touch_y;
     *pressed = touch_pressed;
 }
+
+}  // namespace CLAWD_BOARD

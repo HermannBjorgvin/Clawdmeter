@@ -3,6 +3,8 @@
 #include <Arduino.h>
 #include <Arduino_GFX_Library.h>
 
+namespace CLAWD_BOARD {
+
 // AMOLED-2.06 is fixed at 0° (watch enclosure). No CPU rotation, no rot_buf.
 // LCD_RESET is a direct GPIO; board_init() pulses it before this driver runs,
 // so we hand the GFX driver GFX_NOT_DEFINED.
@@ -49,3 +51,5 @@ void display_hal_round_area(int32_t* x1, int32_t* y1, int32_t* x2, int32_t* y2) 
     *x2 = *x2 | 1;
     *y2 = *y2 | 1;
 }
+
+}  // namespace CLAWD_BOARD

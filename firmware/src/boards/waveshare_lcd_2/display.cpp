@@ -3,6 +3,8 @@
 #include <Arduino.h>
 #include <Arduino_GFX_Library.h>
 
+namespace CLAWD_BOARD {
+
 // ST7789T3 over plain 4-wire SPI. The panel has no brightness command;
 // brightness is a LEDC PWM duty on the backlight GPIO, so the idle fade works
 // unchanged. Standard 240x320 window, no column/row offset.
@@ -41,3 +43,5 @@ void display_hal_tick(void) {
 void display_hal_round_area(int32_t* x1, int32_t* y1, int32_t* x2, int32_t* y2) {
     (void)x1; (void)y1; (void)x2; (void)y2;
 }
+
+}  // namespace CLAWD_BOARD

@@ -1,6 +1,8 @@
 #pragma once
 #include <stdint.h>
 
+namespace CLAWD_BOARD {
+
 // Minimal register access for M5Stack's M5PM1 PMIC (I2C 0x6E on the internal
 // bus). Register map from M5Unified's M5PM1_Class plus the M5GFX / M5Unified
 // StickS3 bring-up sequences (both hardware-tested upstream):
@@ -32,3 +34,5 @@ int  pm1_read8(uint8_t reg);      // -1 on I2C error
 int  pm1_read16(uint8_t reg_l);   // little-endian register pair, -1 on error
 bool pm1_bit_on(uint8_t reg, uint8_t mask);
 bool pm1_bit_off(uint8_t reg, uint8_t mask);
+
+}  // namespace CLAWD_BOARD

@@ -1,6 +1,8 @@
 #include "../../hal/board_caps.h"
 #include "board.h"
 
+namespace CLAWD_BOARD {
+
 static const BoardCaps caps = {
     .name = BOARD_NAME,
     .width = LCD_WIDTH,
@@ -15,6 +17,9 @@ static const BoardCaps caps = {
     .minimal_ui   = false,   // full animated UI; true for e-ink / slow panels
     .has_pwr_button = true,  // GPIO4, PWR role
     .has_touch = true,
+    .legacy_gap_no_ppcp = true,
 };
 
 const BoardCaps& board_caps(void) { return caps; }
+
+}  // namespace CLAWD_BOARD
