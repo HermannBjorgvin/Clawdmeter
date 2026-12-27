@@ -16,6 +16,7 @@ static BoardCaps caps = {
     .has_touch = true,
     .rgb_panel = true,       // USB updates only for now (board_caps.h)
     .legacy_gap_no_ppcp = true,
+    .voxel_world = VOXEL_UNTRIED,
 };
 
 // Battery telemetry exists only on the CH32V003 revision (its ADC); the older

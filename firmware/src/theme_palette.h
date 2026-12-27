@@ -45,6 +45,14 @@ bool theme_palette_set(const uint32_t p[TH_COUNT]);
 
 uint16_t theme_rgb565(uint32_t rgb);
 
+// k (0 to 1) of b in a.
+uint32_t theme_mix(uint32_t a, uint32_t b, float k);
+// The empty part of the rings of a round panel. They lie on the background
+// itself, where many a theme's card and track can hardly be seen: a card is
+// close to it, and a track is meant for the card (Solarized's is the background).
+// So a little of the second text colour, as much as gives Dark's TH_PANEL.
+uint32_t theme_ring_track(void);
+
 // The Fable overlay's colour (payload `fc`, fable.h): not a `th` token, so
 // the palette keeps the length older firmware accepts. `s` must be exactly
 // six hex digits; anything else returns false and leaves `out` untouched.

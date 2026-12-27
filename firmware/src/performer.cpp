@@ -98,7 +98,7 @@ static const uint8_t* compose(const ClawdAnim* a, uint16_t f, int ax, bool mirro
     memset(stage_cells, 0, (size_t)GRID * cols);
     if (!a) return stage_cells;
     const int ay = ANCHOR_Y + a->oy;
-    const uint8_t* src = clawd_frame(a, f);
+    uint8_t src[CLAWD_ART_W];
     for (int r = 0; r < a->h; r++) {
         const int dy = ay + r;
         if (dy < 0 || dy >= GRID) continue;
@@ -106,11 +106,12 @@ static const uint8_t* compose(const ClawdAnim* a, uint16_t f, int ax, bool mirro
         if (ax + c0 < 0)    c0 = -ax;
         if (ax + c1 > cols) c1 = cols - ax;
         if (c0 >= c1) continue;
+        clawd_frame_row(a, f, r, src);
         if (mirror) {
             for (int c = c0; c < c1; c++)
-                stage_cells[dy * cols + ax + c] = src[r * a->w + (a->w - 1 - c)];
+                stage_cells[dy * cols + ax + c] = src[a->w - 1 - c];
         } else {
-            memcpy(&stage_cells[dy * cols + ax + c0], &src[r * a->w + c0], c1 - c0);
+            memcpy(&stage_cells[dy * cols + ax + c0], &src[c0], c1 - c0);
         }
     }
     return stage_cells;
@@ -403,17 +404,22 @@ void performer_perform(int idx, uint32_t loop_ms) {
 static ClawdRng rng;
 static bool rng_seeded = false;
 
-void performer_perform_group(int group, uint32_t loop_ms, bool calm) {
-    if (!img) return;
+const char* performer_pick(int group, bool calm, bool (*fits)(const char*)) {
     if (!rng_seeded) { clawd_rng_seed(&rng, millis() ^ 0x57A6E); rng_seeded = true; }
     if (group < 0 || group >= GROUP_COUNT) group = 0;
-    const char* const* names = calm ? CALM_NAMES : GROUP_NAMES[group];
-    const int n = calm ? (int)(sizeof(CALM_NAMES) / sizeof(CALM_NAMES[0])) : GROUP_MAX;
+    const char* const* all = calm ? CALM_NAMES : GROUP_NAMES[group];
+    const char* names[GROUP_MAX];
+    int n = 0;
+    for (int i = 0; i < (calm ? (int)(sizeof(CALM_NAMES) / sizeof(CALM_NAMES[0])) : GROUP_MAX); i++)
+        if (!fits || fits(all[i])) names[n++] = all[i];
     const char*& last = calm ? last_calm : last_show;
     const int pick = clawd_pick_no_repeat(names, n, last, &rng);
-    const ClawdAnim* a = pick >= 0 ? clawd_anim(names[pick]) : NULL;
-    if (a) last = a->name;
-    scene_start(a, loop_ms);
+    if (pick >= 0 && clawd_anim(names[pick])) return last = names[pick];
+    return NULL;
+}
+
+void performer_perform_group(int group, uint32_t loop_ms, bool calm) {
+    if (img) scene_start(clawd_anim(performer_pick(group, calm)), loop_ms);
 }
 
 void performer_release(void) {

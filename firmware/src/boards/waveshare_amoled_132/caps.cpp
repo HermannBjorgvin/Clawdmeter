@@ -16,6 +16,7 @@ static const BoardCaps caps = {
     .minimal_ui   = false,
     .has_pwr_button = true,  // GPIO17, PWR role
     .has_touch = true,
+    .voxel_world = VOXEL_UNTRIED,
 };
 
 const BoardCaps& board_caps(void) { return caps; }

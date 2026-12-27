@@ -6,6 +6,9 @@
 // Plain data, no Arduino types, so payload parsing and the signal logic can be
 // unit-tested on the host (test/test_signals).
 
+// An alert's message (`m`) with its end. Whoever keeps one keeps all of it.
+#define ALERT_LEN 128
+
 struct UsageData {
     float session_pct;       // utilization 0-100 (5h window Pro/Max; spending % Enterprise)
     int session_reset_mins;  // minutes until reset
@@ -16,7 +19,7 @@ struct UsageData {
     char status[16];         // "allowed", "limited", etc.
     bool chime;              // play the session-reset chime; false unless the app opts in
     bool beep;               // Claude needs attention: play the chime once for this packet
-    char alert_msg[128];     // attention message for the status line; empty = no alert
+    char alert_msg[ALERT_LEN]; // attention message for the status line; empty = no alert
     bool alert_clear;        // the session moved on: end the alert
     bool enterprise;         // true = Enterprise spending-limit account
     bool weekly_only;        // true = no 5-hour limit (acct "week", verified Ultra):
@@ -42,7 +45,7 @@ struct UsageData {
     int period_days;         // total billing period length in days (Enterprise)
     char reset_date[12];     // formatted reset date e.g. "Jul 1" (Enterprise)
     long clock_epoch;        // local wall-clock epoch (s) from the app; 0 = not provided
-    long reset_epoch;        // `lt` the same for the reset lines alone, while the title clock is off; 0 = not provided
+    long reset_epoch;        // `lt` the same for the reset lines and Voxel World, while the title clock is off; 0 = not provided
     int16_t session_shift;   // `so` minutes the clock moves (daylight saving) before the session
                              //   reset, e.g. -60; 0 = none or not sent
     int16_t weekly_shift;    // `wo` the same before the weekly reset
@@ -59,9 +62,15 @@ struct UsageData {
     int16_t  sessions;       // `n`  sessions with a hook event in the last 5 min; -1 = absent
     bool     replay;         // `rp` 1 = the usage numbers repeat the last poll;
                              //      the rate math and reset detection skip it
+    bool     stale;          // `sl` 1 = the app couldn't read these numbers again
+                             //      for too long: shown as stale, and always a replay
     int8_t   liveliness;     // `lv` 1-5 (clamped); -1 = absent (keep the saved level)
     int16_t  attn_anim_s;    // `aa` attention animation, seconds 0-120 (0 = off); -1 = absent
     int8_t   pace_marker;    // `pm` 1 = pace marker on the usage bars, 0 = off; -1 = absent
+    int8_t   voxel_world;    // `vw` 1 = Voxel World, the block-world look, 0 = off; -1 = absent
+    int8_t   voxel_weather;  // `wx` the weather in Voxel World: 0 clear, 1 its own, 2 snow; -1 = absent
+    int16_t  town;           // `tn` the town in Voxel World, 0-5999: century * 1000 + how far it is built towards the next; -1 = absent (not known)
+    int8_t   wear;           // `wn` how much it has crumbled, 0-100; -1 = absent
     int8_t   reset_time;     // `rt` how the reset lines read: a ResetTimeMode; -1 = absent
     int16_t  screensaver;    // `ss` screensaver after this many quiet minutes, 0-60 (0 = never); -1 = absent
     int8_t   tap_face;       // `pk` 1 = a tap on the meters raises the face, 0 = it doesn't; -1 = absent

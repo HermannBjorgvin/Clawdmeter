@@ -30,6 +30,17 @@ struct PairHold {
     uint32_t down_at;
 };
 
+// What there is on the glass. The gesture applies only while the hint is what
+// you see: the meters keep it up behind whatever else has the panel.
+struct PairHintView {
+    bool hint;           // the meters have it up
+    bool meters;         // and are the room that is shown
+    bool asleep;         // the panel is dark
+    bool update;         // the update screen covers it
+    bool world;          // Voxel World has the panel
+};
+bool pair_hint_seen(const PairHintView& v);
+
 void pair_hold_clear(PairHold* h);
 
 // One step per loop. `enabled`: the gesture applies right now (no PWR

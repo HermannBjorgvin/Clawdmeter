@@ -1,4 +1,6 @@
 #include "../../hal/display_hal.h"
+#include "../../hal/panel_stream.h"
+#include "../common/lent_bus.h"
 #include "board.h"
 #include "board_rev.h"
 #include "io_expander.h"
@@ -19,11 +21,11 @@ namespace CLAWD_BOARD {
 
 #define CO5300_COL_OFFSET  16   // centers the 368-wide image (verified on panel)
 
-static Arduino_DataBus* bus = nullptr;
+static LentQspi* bus = nullptr;
 static Arduino_OLED*    gfx = nullptr;
 
 void display_hal_init(void) {
-    bus = new Arduino_ESP32QSPI(
+    bus = new LentQspi(
         LCD_CS, LCD_SCLK, LCD_SDIO0, LCD_SDIO1, LCD_SDIO2, LCD_SDIO3);
     if (board_rev() == REV_CO5300_CST816) {
         // CO5300: (bus, rst, rotation, w, h, col_off1, row_off1, col_off2, row_off2)
@@ -36,6 +38,16 @@ void display_hal_init(void) {
             bus, GFX_NOT_DEFINED /* reset via XCA9554 */, 0,
             LCD_WIDTH, LCD_HEIGHT);
     }
+}
+
+const PanelStream* display_hal_stream(void) {
+    const bool co5300 = board_rev() == REV_CO5300_CST816;
+    static const PanelStream panel = {.wire = PanelStream::QSPI,
+                                      // Vendor code only shows the SH8601 carrying on (0x3C) while its chip select stays low.
+                                      .carries_on = co5300,
+                                      .at = {{(int16_t)(co5300 ? CO5300_COL_OFFSET : 0), 0}},
+                                      .lend = [](void (*finish)(void)) { lend_bus(bus, gfx, finish); }, .cs = LCD_CS};
+    return &panel;
 }
 
 void display_hal_begin(void) {

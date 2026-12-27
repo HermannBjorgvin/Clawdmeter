@@ -32,6 +32,13 @@ bool quiet_hours_running(QuietHours q, uint32_t elapsed_min) {
     return next_in(q.ends_in_min, elapsed_min) < next_in(q.begins_in_min, elapsed_min);
 }
 
+bool quiet_hours_next(QuietHours q, uint32_t elapsed_min, int* begins_in_min, int* ends_in_min) {
+    if (!in_day(q.begins_in_min) || !in_day(q.ends_in_min)) return false;
+    *begins_in_min = next_in(q.begins_in_min, elapsed_min);
+    *ends_in_min = next_in(q.ends_in_min, elapsed_min);
+    return true;
+}
+
 bool display_sleep_wanted(const DisplaySleepInputs* in) {
     if (in->update_on_screen) return false;
     const bool peeking = in->input_idle_ms < SLEEP_PEEK_MS;

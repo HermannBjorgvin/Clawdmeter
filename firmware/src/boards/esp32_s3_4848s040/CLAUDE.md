@@ -10,3 +10,4 @@ Generic "Guition" ESP32-S3 4848S040 (ST7701S 480×480 RGB parallel, GT911 touch,
 - An IP5306 power-bank PMIC is fitted but unread: no battery indicator, and `power_hal_is_vbus_in()` returns true so the idle fade doesn't sleep the panel.
 - Use `device_console()` for diagnostics. This board uses UART0 over the CH340 bridge. Native S3 USB on GPIO 19/20 would conflict with the display and touch wiring.
 - No IMU, no audio.
+- Voxel World (`VOXEL_UNTRIED`, on with `voxel 1` over serial): `display_hal_stream()` hands it the frame buffer (`common/rgb_stream.h`). It has only run against an emulated panel (`tools/voxel/wires.py`).

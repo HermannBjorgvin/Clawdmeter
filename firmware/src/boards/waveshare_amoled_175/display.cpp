@@ -1,5 +1,7 @@
 #include "../../hal/display_hal.h"
+#include "../../hal/panel_stream.h"
 #include "../../rotation_transition.h"
+#include "../common/lent_bus.h"
 #include "board.h"
 #include <Arduino.h>
 #include <Arduino_GFX_Library.h>
@@ -13,16 +15,22 @@ namespace CLAWD_BOARD {
 #define ROT_BUF_LINES 40
 static uint16_t* rot_buf = nullptr;
 
-static Arduino_DataBus* bus = nullptr;
+static LentQspi* bus = nullptr;
 static Arduino_CO5300*  gfx = nullptr;
 
 void display_hal_init(void) {
-    bus = new Arduino_ESP32QSPI(
+    bus = new LentQspi(
         LCD_CS, LCD_SCLK, LCD_SDIO0, LCD_SDIO1, LCD_SDIO2, LCD_SDIO3);
     // CO5300 constructor: (bus, rst, rotation, w, h, col_offset1..2, row_offset1..2)
     gfx = new Arduino_CO5300(
         bus, LCD_RESET, 0 /* rotation handled in software */,
         LCD_WIDTH, LCD_HEIGHT, CO5300_COL_OFFSET, 0, 0, 0);
+}
+
+const PanelStream* display_hal_stream(void) {
+    static const PanelStream panel = {.wire = PanelStream::QSPI, .carries_on = true, .at = {{CO5300_COL_OFFSET, 0}},
+                                      .lend = [](void (*finish)(void)) { lend_bus(bus, gfx, finish); }, .cs = LCD_CS};
+    return &panel;
 }
 
 void display_hal_begin(void) {

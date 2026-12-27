@@ -38,6 +38,7 @@ ButtonBinding button_action_decode(int32_t v) {
         case BTN_ACT_ESCAPE:     return key(0x29, 0x00, false);
         case BTN_ACT_BRIGHTNESS: b.kind = BTN_KIND_BRIGHTNESS; return b;
         case BTN_ACT_NEXT_ACCOUNT: b.kind = BTN_KIND_NEXT_ACCOUNT; return b;
+        case BTN_ACT_WORLD_METERS: b.kind = BTN_KIND_WORLD_METERS; return b;
         default: break;
     }
     if (v & BTN_ACT_KEY_FLAG) {
@@ -48,6 +49,27 @@ ButtonBinding button_action_decode(int32_t v) {
     b.repeat = b.consumer == HID_CONSUMER_VOL_UP || b.consumer == HID_CONSUMER_VOL_DOWN;
     return b;
 }
+
+MainPressDo main_press(MainPress* m, bool on, const ButtonBinding& b, bool can_hold, uint32_t now_ms) {
+    // A button that swaps them with one press needs no second.
+    if (!on || b.kind == BTN_KIND_WORLD_METERS) { m->first = false; return MAIN_PRESS_RUN; }
+    if (m->first && now_ms - m->at <= BTN_DOUBLE_PRESS_MS) {
+        *m = MainPress{};
+        return MAIN_PRESS_SWAP;
+    }
+    m->first = true;
+    m->at = now_ms;
+    m->waiting = b.kind != BTN_KIND_NONE && !(b.hold && can_hold);
+    return m->waiting ? MAIN_PRESS_WAIT : MAIN_PRESS_RUN;
+}
+
+bool main_press_due(MainPress* m, uint32_t now_ms) {
+    if (!m->waiting || now_ms - m->at <= BTN_DOUBLE_PRESS_MS) return false;
+    *m = MainPress{};
+    return true;
+}
+
+void main_press_taken(MainPress* m) { m->first = false; }
 
 void keyboard_report(const KeyboardHeld* held, uint8_t extra_mods, uint8_t extra_key, uint8_t out[8]) {
     for (int i = 0; i < 8; i++) out[i] = 0;

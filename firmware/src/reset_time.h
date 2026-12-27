@@ -22,6 +22,13 @@ enum ResetTimeMode {
 // A mode from the payload or NVS; anything unknown is the countdown.
 ResetTimeMode reset_time_mode_clamp(int v);
 
+// The clock to go on with when the app says it is `told` while the board shows
+// `shown`. The app sends whole seconds, so every message puts the clock forward
+// or back by up to one; back over a full minute it would read 2:09, 2:08, 2:09.
+// So it waits for the app to catch up when it is a moment ahead, and takes
+// anything else (another time zone, a clock set by hand) at once.
+long clock_steady(long told, long shown);
+
 // The line for a reset `mins` minutes after `epoch` (local wall-clock
 // seconds; 0 = no clock), whose wall clock a daylight-saving change first
 // moves by `shift` minutes, on a `clock_fmt`-hour clock. A negative `mins`

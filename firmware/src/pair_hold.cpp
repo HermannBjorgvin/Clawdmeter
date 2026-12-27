@@ -1,5 +1,9 @@
 #include "pair_hold.h"
 
+bool pair_hint_seen(const PairHintView& v) {
+    return v.hint && v.meters && !v.asleep && !v.update && !v.world;
+}
+
 void pair_hold_clear(PairHold* h) {
     h->state = PAIR_HOLD_UP;
     h->hinted = false;

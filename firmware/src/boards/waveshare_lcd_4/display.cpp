@@ -1,4 +1,5 @@
 #include "../../hal/display_hal.h"
+#include "../../hal/panel_stream.h"
 #include "board.h"
 #include "io_expander.h"
 #include <Arduino.h>
@@ -6,6 +7,8 @@
 #include <esp_heap_caps.h>
 
 namespace CLAWD_BOARD {
+
+#include "../common/rgb_stream.h"
 
 // ST7701 over ESP32 RGB parallel. Arduino_GFX DMA-scans the PSRAM frame
 // buffer; bounce_buffer_size_px gives ESP-IDF two SRAM bounce buffers so
@@ -59,6 +62,8 @@ void display_hal_init(void) {
         spi, GFX_NOT_DEFINED /* RST */,
         st7701_type1_init_operations, sizeof(st7701_type1_init_operations));
 }
+
+const PanelStream* display_hal_stream(void) { return rgb_stream<&rgbpanel, &gfx, LCD_ROTATION>(); }
 
 void display_hal_begin(void) {
     if (!gfx) return;

@@ -140,7 +140,10 @@ static void fuzz(uint32_t seed, uint32_t total_ms, bool has_big) {
         case 6:          sig.session_reset = true; pct = 0; d.session_pct = pct; break;
         case 7:          director_alert("needs you"); continue;
         case 8:          director_alert_clear(); continue;
-        case 9: case 10: director_tap((int)fz_range(0, 479)); continue;
+        case 9: case 10:
+            if (fz_next() % 4) director_tap((int)fz_range(0, 479));
+            else               director_swap();
+            continue;
         case 11:         (void)director_button(true); continue;
         case 12:         world.meters_live = fz_next() % 4 != 0; continue;
         case 13: {
@@ -285,6 +288,162 @@ static void test_screensaver_off_keeps_the_face_away(void) {
     TEST_ASSERT_EQUAL_STRING("peek", director_beat_name());
     director_set_screensaver(CLAWD_SCREENSAVER_DEFAULT_MIN);
     assert_one_clawd();
+}
+
+// The button that goes to Voxel World, where there is none to go to: like a
+// tap it ends an alert or a show, but it never brings the face up.
+static void test_a_swap_is_a_tap_without_the_face(void) {
+    fresh_director();
+    director_swap();
+    TEST_ASSERT_FALSE_MESSAGE(face_during(5 * 1000), "a button raised the face");
+    TEST_ASSERT_EQUAL_STRING("home", director_beat_name());
+    director_alert("needs you");
+    run_for(1000);
+    director_swap();
+    TEST_ASSERT_TRUE_MESSAGE(director_take_dismissed(), "the app hears of it");
+    run_for(10 * 1000);
+    TEST_ASSERT_TRUE(director_debug("show"));
+    run_for(6000);
+    director_swap();
+    run_for(5 * 1000);
+    TEST_ASSERT_EQUAL_STRING("home", director_beat_name());
+    assert_one_clawd();
+}
+
+// With Voxel World on the button goes there as a tap does: from the meters at
+// rest, and out of a show in front of the numbers. An alert it only ends, and
+// from the screensaver's face it only shows the meters.
+static void test_a_swap_goes_to_the_voxel_world(void) {
+    fresh_director();
+    world.voxel_on = true;
+    world.voxel_taps = 0;
+    director_swap();
+    TEST_ASSERT_EQUAL_INT(1, world.voxel_taps);
+    TEST_ASSERT_FALSE_MESSAGE(face_during(5 * 1000), "the face came up as well");
+    director_alert("needs you");
+    run_for(1000);
+    director_swap();
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, world.voxel_taps, "it only ends the alert");
+    TEST_ASSERT_TRUE(director_take_dismissed());
+    run_for(10 * 1000);
+    TEST_ASSERT_TRUE(director_debug("show"));
+    run_for(6000);
+    director_swap();
+    TEST_ASSERT_EQUAL_INT_MESSAGE(2, world.voxel_taps, "one press is enough out of a show");
+    TEST_ASSERT_EQUAL_MESSAGE(LEAVE_SOON, director_may_leave(), "he runs off first");
+    run_for(1000);
+    TEST_ASSERT_EQUAL(LEAVE_NOW, director_may_leave());
+    TEST_ASSERT_FALSE_MESSAGE(face_during(5 * 1000), "the face came up as well");
+    director_debug("screensaver");
+    while (!face_visible() || face_moving()) run_for(TICK_MS);
+    director_swap();
+    TEST_ASSERT_EQUAL_INT_MESSAGE(2, world.voxel_taps, "it only shows the meters");
+    director_swap();
+    TEST_ASSERT_EQUAL_INT(3, world.voxel_taps);
+    assert_one_clawd();
+}
+
+// With Voxel World on a tap on the meters at rest goes there and to nothing
+// else; one that ends an alert, or brings the screensaver's face down, still
+// does only that.
+static void test_a_tap_goes_to_the_voxel_world(void) {
+    fresh_director();
+    world.voxel_on = true;
+    world.voxel_taps = 0;
+    director_tap(300);
+    TEST_ASSERT_EQUAL(1, world.voxel_taps);
+    TEST_ASSERT_FALSE_MESSAGE(face_during(5 * 1000), "the tap raised the face too");
+    director_alert("needs you");
+    run_for(3000);
+    director_tap(300);
+    TEST_ASSERT_EQUAL_MESSAGE(1, world.voxel_taps, "a tap that ends an alert went to the world");
+    TEST_ASSERT_TRUE(director_take_dismissed());
+    run_for(200);                                 // he is still on his way back to his seat
+    TEST_ASSERT_NOT_EQUAL(0, strcmp("home", director_beat_name()));
+    TEST_ASSERT_EQUAL(LEAVE_NOW, director_may_leave());
+    director_tap(300);
+    TEST_ASSERT_EQUAL_MESSAGE(2, world.voxel_taps, "a tap while he walks home was lost");
+    director_debug("home");
+    run_for(30 * 1000);
+    director_debug("screensaver");
+    while (!face_visible() || face_moving()) run_for(TICK_MS);
+    director_tap(300);                            // shows the meters
+    TEST_ASSERT_EQUAL(2, world.voxel_taps);
+    TEST_ASSERT_EQUAL(LEAVE_SOON, director_may_leave());
+    director_tap(300);                            // and this one goes on
+    TEST_ASSERT_EQUAL(3, world.voxel_taps);
+    world.voxel_on = false;
+    fresh_director();
+    director_tap(300);
+    run_for(3000);
+    TEST_ASSERT_EQUAL(3, world.voxel_taps);
+    TEST_ASSERT_EQUAL_STRING("peek", director_beat_name());
+    assert_one_clawd();
+}
+
+// The world waits until he is off the glass and back at the numbers. Together
+// with the change itself (2 s) that has to stay under 3 s, so it is 1 s at most,
+// whatever he was doing and however far he had got.
+static void test_a_tap_never_waits_long_for_him(void) {
+    world.voxel_on = true;
+    static const char* const BEATS[] = {"screensaver", "show", "attention", "home"};   // no peek: with the world on a tap never raises it
+    uint32_t longest = 0;
+    for (const char* beat : BEATS) {
+        for (uint32_t into = 0; into < 9000; into += 450) {
+            fresh_director();
+            director_debug(beat);
+            run_for(into);
+            director_tap(300);                    // the first may only show the meters
+            director_tap(300);
+            uint32_t wait = 0;
+            for (; director_may_leave() != LEAVE_NOW && wait < 20000; wait += TICK_MS) run_for(TICK_MS);
+            if (wait > longest) longest = wait;
+            char what[80];
+            snprintf(what, sizeof what, "%s, %u ms into it: %u ms", beat, (unsigned)into, (unsigned)wait);
+            TEST_ASSERT_TRUE_MESSAGE(wait <= 1000, what);
+        }
+    }
+    printf("the longest wait: %u ms\n", (unsigned)longest);
+    world.voxel_on = false;
+    fresh_director();
+}
+
+// A round panel keeps its numbers up while he performs on his line, so there a
+// tap in the middle of a show goes to Voxel World too, at once.
+static void test_a_tap_in_a_show_on_the_line_goes_to_the_voxel_world(void) {
+    fresh_director();
+    world.has_big = false;
+    world.on_line = true;
+    world.voxel_on = true;
+    world.voxel_taps = 0;
+    TEST_ASSERT_TRUE(director_debug("show"));
+    run_for(4000);
+    TEST_ASSERT_EQUAL_STRING("show", director_beat_name());
+    TEST_ASSERT_EQUAL(LEAVE_NOW, director_may_leave());
+    director_tap(300);
+    TEST_ASSERT_EQUAL_MESSAGE(1, world.voxel_taps, "a tap in the show was lost");
+    director_rest();                              // the world has the panel now
+    TEST_ASSERT_EQUAL_STRING("home", director_beat_name());
+    world.voxel_on = false;                       // without it, it ends the show as on any other panel
+    fresh_director();
+    TEST_ASSERT_TRUE(director_debug("show"));
+    run_for(4000);
+    director_tap(300);
+    TEST_ASSERT_EQUAL(1, world.voxel_taps);
+    TEST_ASSERT_NOT_EQUAL(0, strcmp("show", director_beat_name()));
+    world.on_line = false;
+    world.has_big = true;
+    fresh_director();
+    TEST_ASSERT_TRUE(director_debug("show"));     // on a square one the show has the screen
+    run_for(4000);
+    TEST_ASSERT_EQUAL(LEAVE_NO, director_may_leave());
+    world.voxel_on = true;
+    director_tap(300);                            // there he runs off first, and then it goes
+    TEST_ASSERT_EQUAL(2, world.voxel_taps);
+    TEST_ASSERT_EQUAL(LEAVE_SOON, director_may_leave());
+    run_for(1000);
+    TEST_ASSERT_EQUAL(LEAVE_NOW, director_may_leave());
+    world.voxel_on = false;
 }
 
 static void test_tap_face_off_absorbs_the_tap_but_keeps_the_screensaver(void) {
@@ -458,7 +617,12 @@ int main(int, char**) {
     RUN_TEST(test_short_attention_animation_without_full_size_sprite);
     RUN_TEST(test_fuzz_one_clawd_at_every_attention_animation);
     RUN_TEST(test_screensaver_off_keeps_the_face_away);
+    RUN_TEST(test_a_swap_is_a_tap_without_the_face);
+    RUN_TEST(test_a_swap_goes_to_the_voxel_world);
     RUN_TEST(test_tap_face_off_absorbs_the_tap_but_keeps_the_screensaver);
+    RUN_TEST(test_a_tap_goes_to_the_voxel_world);
+    RUN_TEST(test_a_tap_in_a_show_on_the_line_goes_to_the_voxel_world);
+    RUN_TEST(test_a_tap_never_waits_long_for_him);
     RUN_TEST(test_longer_screensaver_waits_longer);
     RUN_TEST(test_tap_face_off_mid_peek_hop);
     RUN_TEST(test_screensaver_off_during_attention_from_the_screensaver);

@@ -8,6 +8,7 @@ static const BoardCaps caps = {
     .width = LCD_WIDTH,
     .height = LCD_HEIGHT,
     .round_panel = false,
+    .corner_px = 23,         // 2.3 mm on Waveshare's dimension drawing
     .button_count = 0,
     .has_battery = false,
     .has_imu = false,

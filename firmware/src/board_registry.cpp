@@ -8,6 +8,7 @@
 #include "hal/power_hal.h"
 #include "hal/sound_hal.h"
 #include "hal/touch_hal.h"
+#include "hal/panel_stream.h"
 #include <sdkconfig.h>
 #include <esp_flash.h>
 #include <esp_heap_caps.h>
@@ -21,7 +22,7 @@
 
 // Use the public HAL signatures to declare each preset's implementation,
 // then bind them into a read-only table. Missing required hooks fail the link.
-// Each preset can override the same three optional hooks as the simulator.
+// Each preset can override the optional hooks.
 extern "C" void board_init(void);
 
 #define HAL_METHODS(M, b) \
@@ -55,7 +56,8 @@ extern "C" void board_init(void);
 #define OPTIONAL_METHODS(M, b) \
     M(b, board_hal_rev) \
     M(b, board_serial_command) \
-    M(b, imu_hal_fixed_quadrant)
+    M(b, imu_hal_fixed_quadrant) \
+    M(b, display_hal_stream)
 
 #define DECLARE(b, fn) decltype(::fn) fn;
 #define OPTIONAL(b, fn) decltype(::fn) fn __attribute__((weak));
@@ -134,6 +136,8 @@ void display_hal_draw_bitmap(int32_t x, int32_t y, int32_t w, int32_t h, const u
 void display_hal_round_area(int32_t* x1, int32_t* y1, int32_t* x2, int32_t* y2) {
     active->display_hal_round_area(x1, y1, x2, y2);
 }
+
+const PanelStream* display_hal_stream() { return active->display_hal_stream ? active->display_hal_stream() : nullptr; }
 
 void input_hal_init() { active->input_hal_init(); }
 bool input_hal_is_held(InputButton btn) { return active->input_hal_is_held(btn); }

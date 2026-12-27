@@ -162,8 +162,20 @@ static void test_an_update_screen_keeps_the_panel_lit(void) {
     TEST_ASSERT_TRUE(display_sleep_wanted(&in));
 }
 
+static void test_the_quiet_hours_next(void) {
+    int begins = 0, ends = 0;
+    TEST_ASSERT_TRUE(quiet_hours_next(NIGHT, 10, &begins, &ends));                // 22:10
+    TEST_ASSERT_EQUAL_INT(50, begins);
+    TEST_ASSERT_EQUAL_INT(530, ends);
+    TEST_ASSERT_TRUE(quiet_hours_next(NIGHT, 61 + QUIET_DAY_MIN, &begins, &ends)); // 23:01 a day later: tomorrow again
+    TEST_ASSERT_EQUAL_INT(QUIET_DAY_MIN - 1, begins);
+    TEST_ASSERT_EQUAL_INT(479, ends);
+    TEST_ASSERT_FALSE(quiet_hours_next(QuietHours{0, 0}, 0, &begins, &ends));
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
+    RUN_TEST(test_the_quiet_hours_next);
     RUN_TEST(test_mode_clamp);
     RUN_TEST(test_quiet_hours_count_down);
     RUN_TEST(test_quiet_hours_repeat_daily);

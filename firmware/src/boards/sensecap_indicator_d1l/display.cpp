@@ -1,10 +1,13 @@
 #include "../../hal/display_hal.h"
+#include "../../hal/panel_stream.h"
 #include "board.h"
 #include "io_expander.h"
 #include <Arduino.h>
 #include <Arduino_GFX_Library.h>
 
 namespace CLAWD_BOARD {
+
+#include "../common/rgb_stream.h"
 
 // ST7701S init sequence for SenseCap Indicator D1L.
 // Based on Arduino_GFX type9 with two corrections:
@@ -150,6 +153,8 @@ void display_hal_init(void) {
         spi_init_bus, GFX_NOT_DEFINED,
         st7701_init_ops, sizeof(st7701_init_ops));
 }
+
+const PanelStream* display_hal_stream(void) { return rgb_stream<&rgb_panel, &gfx, 2 /* as gfx turns it */>(); }
 
 void display_hal_begin(void) {
     // Assert LCD SPI CS (P04 LOW) so the ST7701S receives the init sequence.

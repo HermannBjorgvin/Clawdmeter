@@ -18,6 +18,11 @@ static const char* const PAIR_TEXT_HOLDING    = "keep holding...";
 static const char* const PILL_TEXT[5]       = { "Session", "Weekly", "Spending", "Period", "Codex" };
 static const char* const PILL_TEXT_SHORT[5] = { "5h", "7d", "Spend", "Period", "Codex" };
 
+// A round panel's columns (round_facts.cpp): the session, the week, a
+// spend-capped account's money and period, a Codex account's main meter and
+// its reset credits. "Week" travels whole into Voxel World's "Week 57%".
+static const char* const ROUND_TEXT[6] = { "Session", "Week", "Spend", "Period", "Codex", "Resets" };
+
 // Widest text a card's reset line shows: the weekly window's last day, the
 // spend-capped account's caption, and its period line (its widest pace word and date).
 static const char* const RESET_TEXT_WIDEST[] = { "Resets in 23h 59m", "Resets in 6d 23h", "of spending limit" };

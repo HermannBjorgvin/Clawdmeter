@@ -10,6 +10,7 @@
 #include "ota_ui.h"
 #include "hal/board_caps.h"
 #include "usage_rate.h"
+#include "voxel/voxel.h"
 #include <Arduino.h>
 #include "hal/console.h"
 #include <lvgl.h>
@@ -41,6 +42,7 @@ static uint8_t  step = 0;
 static uint32_t wait_until = 0;
 static bool     performing = false;   // he's out as the performer on the meters
 static bool     notice_wake = false;  // B_FACE_HOME: blink first (he noticed you)
+static bool     waited_for = false;   // B_RUN_HOME: Voxel World is waiting for him to be gone
 
 // Attention
 static bool     attention_on = false;
@@ -146,6 +148,7 @@ static void to_meters(bool noticed) {
         notice_wake = noticed;
         go(B_FACE_HOME);
     } else if (performing) {
+        waited_for = false;
         go(B_RUN_HOME);
     } else if (beat == B_SHOW || beat == B_SCREENSAVER || beat == B_PEEK) {
         // Still on the meters (pointing / walking off / the peek's hop): turn around.
@@ -204,7 +207,7 @@ void director_alert(const char* message) {
     // Attention never waits: interrupt whatever is on.
     if (face_visible() || performing) {
         face_set_resting(false);
-        notice_wake = false;
+        notice_wake = waited_for = false;
         if (face_visible()) go(B_FACE_HOME);
         else                go(B_RUN_HOME);
     } else {
@@ -248,14 +251,24 @@ static void tap_home(int x) {
                   r == TAP_PEEK_HOP ? "peek (hop)" : r == TAP_PEEK ? "peek (heads out)" : "absorbed");
 }
 
-void director_tap(int x) {
+// On a round panel's line he plays the show and the calm scenes with the
+// numbers up: nothing has to end before a tap can go to Voxel World.
+static bool on_the_line(void) {
+    return (beat == B_SHOW || beat == B_SCREENSAVER) && mascot_performs() && !face_visible() && !performing;
+}
+
+static void tap(int x, bool peek) {
     engage();
     if (attention_on) { end_attention(ATTN_END_TAP); return; }   // a dismissing tap does nothing else
     resume_screensaver = false;                   // "show me the meters" wins
     if (minimal) return;
+    // On his way back from an alert, the show or the screensaver a tap has
+    // nothing left to do here, but it still goes to Voxel World.
+    if ((beat == B_ATTENTION || beat == B_FACE_HOME || beat == B_RUN_HOME || on_the_line()) && !pairing_touch && voxel_tap()) return;
     if (beat == B_HOME || beat == B_CORNER) {
         if (pairing_touch) return;                // the hint is the control now
-        tap_home(x);
+        if (voxel_tap()) return;                  // Voxel World is on: that is where a tap goes
+        if (peek) tap_home(x);
         return;
     }
     if (beat == B_PEEK) {
@@ -268,8 +281,13 @@ void director_tap(int x) {
                       drop ? "peek over" : "absorbed");
         return;
     }
+    const bool numbers = performing && !face_visible();   // he is in front of them, not in place of them
     to_meters(false);
+    if (numbers && !pairing_touch && voxel_tap()) waited_for = true;
 }
+
+void director_tap(int x) { tap(x, true); }
+void director_swap(void) { tap(0, false); }
 
 void director_set_pairing_touch(bool on) { pairing_touch = on; }
 
@@ -312,14 +330,17 @@ void director_set_tap_face(bool on) {
     apply_tuning();
 }
 
-static void indev_cb(lv_event_t* e) {
-    (void)e;
+void director_press(int x) {
     // The firmware-update screen covers everything and takes every tap: one
     // that allows the update mustn't bring his face up over it or end an alert.
-    if (ota_ui_visible()) return;
+    if (!ota_ui_visible()) director_tap(x);
+}
+
+static void indev_cb(lv_event_t* e) {
+    (void)e;
     lv_point_t p = { 0, 0 };
     if (touch_indev) lv_indev_get_point(touch_indev, &p);
-    director_tap(p.x);
+    director_press(p.x);
 }
 
 void director_on_payload(const UsageData* d, const SignalsUpdate* sig) {
@@ -405,6 +426,17 @@ void director_relayout(void) {
     device_console().println("director: relayout");
 }
 
+DirectorLeave director_may_leave(void) {
+    if (pairing_touch) return LEAVE_NO;
+    if (beat == B_FACE_HOME || beat == B_RUN_HOME || ui_alert_moving()) return LEAVE_SOON;
+    const bool meters = beat == B_HOME || beat == B_CORNER || beat == B_ATTENTION || on_the_line();
+    return meters && !face_visible() && !performing ? LEAVE_NOW : LEAVE_NO;
+}
+void director_rest(void) {
+    reset_actors(minimal);
+    engage();
+}
+
 // ─── Init ────────────────────────────────────────────────────────────────────
 void director_init(void) {
     face_init();
@@ -426,7 +458,8 @@ const char* director_beat_name(void) { return BEAT_NAMES[beat]; }
 
 // ─── Beat scripts ────────────────────────────────────────────────────────────
 // Without the full-size performer (no PSRAM) the show is a corner act from
-// the show's group: he dances, or jumps for joy when usage really burns.
+// the show's group: he dances, or jumps for joy when usage really burns. On a
+// round panel's line he plays the scene itself, where he stands.
 static const char* corner_show_act(int group) { return group >= 3 ? "jumping happy" : "dancing"; }
 
 static void run_show(uint32_t now) {
@@ -435,6 +468,7 @@ static void run_show(uint32_t now) {
         // finish; if he's already up and about (a lurk trip), he heads
         // straight out instead.
         if (mascot_acting()) return;
+        if (mascot_performs() && !mascot_seated()) { mascot_hurry_home(); return; }     // on the line he comes back for it
         show_gate_mark_shown(&show_gate, now);
         if (mascot_seated())              { mascot_act("pointing", 1); next_step(); }
         else if (performer_available())   { mascot_leave(150); step = 2; wait_until = now; }
@@ -448,7 +482,10 @@ static void run_show(uint32_t now) {
     const int g = clawd_show_group(usage_rate_base_group());
     if (!performer_available()) {
         switch (step) {
-        case 1:  mascot_act(corner_show_act(g), 2); next_step(); break;
+        case 1:
+            if (!mascot_perform_group(g, t.show_scene_ms, false)) mascot_act(corner_show_act(g), 2);
+            next_step();
+            break;
         case 2:  mascot_act("waving", 1);           next_step(); break;
         default: go(B_HOME);                                     break;
         }
@@ -533,7 +570,7 @@ static void run_screensaver(uint32_t now) {
         break;
     case 6:  // a calm scene (corner-only: he just sits a while)
         if (performer_available()) { performer_perform_group(0, t.calm_scene_ms, true); next_step(); }
-        else                       next_step(t.calm_scene_ms);
+        else                       next_step(mascot_perform_group(0, t.calm_scene_ms, true) ? 0 : t.calm_scene_ms);
         break;
     case 7:
         if (performing) performer_walk_off(PERFORMER_LEFT, 100);
@@ -579,11 +616,11 @@ static void run_run_home(uint32_t now) {
     switch (step) {
     case 0:  // the scene releases to the idle pose, right now
         performer_release();
-        next_step(200);             // a beat: he registers it (anticipation)
+        next_step(waited_for ? 80 : 200);   // a beat: he registers it (anticipation)
         break;
     case 1:  // then gets going: 1.5x ramping to 3x
         if (!settled(now)) return;
-        performer_run_off(PERFORMER_LEFT, 150, 300, 400);
+        performer_run_off(PERFORMER_LEFT, waited_for ? 300 : 150, waited_for ? 500 : 300, waited_for ? 200 : 400);
         next_step();
         break;
     default:

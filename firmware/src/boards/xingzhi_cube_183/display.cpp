@@ -1,4 +1,6 @@
 #include "../../hal/display_hal.h"
+#include "../../hal/panel_stream.h"
+#include "../common/lent_bus.h"
 #include "board.h"
 #include <Arduino.h>
 #include <Arduino_GFX_Library.h>
@@ -52,11 +54,11 @@ static const uint8_t xingzhi_init_ops[] = {
     END_WRITE,
 };
 
-static Arduino_DataBus* bus = nullptr;
+static LentSpi*        bus = nullptr;
 static Arduino_ST7789*  gfx = nullptr;
 
 void display_hal_init(void) {
-    bus = new Arduino_ESP32SPI(LCD_DC, LCD_CS, LCD_SPI_CLK, LCD_SPI_MOSI);
+    bus = new LentSpi(LCD_DC, LCD_CS, LCD_SPI_CLK, LCD_SPI_MOSI);
     // Native 240x284 portrait window, rotation 3 (MADCTL MY|MV) = 284x240
     // landscape. For rotation 3 the library takes the x start from
     // row_offset2, so the panel's 36-column offset goes there.
@@ -66,6 +68,13 @@ void display_hal_init(void) {
                              0 /* col_offset1 */, 0 /* row_offset1 */,
                              0 /* col_offset2 */, 36 /* row_offset2 */,
                              xingzhi_init_ops, sizeof(xingzhi_init_ops));
+}
+
+const PanelStream* display_hal_stream(void) {
+    static const PanelStream panel = {.wire = PanelStream::SPI, .carries_on = false, .turns = false, .at = {{36, 0}},
+                                      .lend = [](void (*finish)(void)) { lend_bus(bus, gfx, finish); },
+                                      .cs = LCD_CS, .dc = LCD_DC, .mode = SPI_MODE3, .hz = SPI_DEFAULT_FREQ};
+    return &panel;
 }
 
 void display_hal_begin(void) {

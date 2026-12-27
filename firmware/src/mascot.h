@@ -37,6 +37,11 @@ void mascot_autonomy(bool on);       // idle acts + lurk trips while seated
 // ~330 ms) so a reaction to a tap shows on the next frame. speed_pct scales
 // the authored timing (a startle plays a little quick).
 bool mascot_act(const char* anim, uint8_t times, bool snappy = false, uint16_t speed_pct = 100);
+// On a round panel's line (mascot_line.cpp) he also does the performer's scenes
+// where he stands: one of a mood group (performer_pick), for loop_ms in its
+// loop. False: he isn't there, or somewhere else.
+bool mascot_performs(void);
+bool mascot_perform_group(int group, uint32_t loop_ms, bool calm);
 void mascot_leave(uint16_t speed_pct);                 // walk off the nearest edge (a lurk finishes, no slower, and he stays out)
 void mascot_return(int from_side, uint16_t speed_pct); // -1 left / +1 right edge → seat
 // Something to react to while he's out of his seat: cut a lurk trip short
@@ -47,6 +52,22 @@ bool mascot_hurry_home(void);
 bool mascot_lurk(void);              // QA: start a lurk trip now (seated, PSRAM only)
 void mascot_place_away(void);        // off screen now (a curtain is covering)
 void mascot_reset(void);             // seated now, nothing pending
+// Where he is on the meters, in px of the panel: his middle, his feet and his
+// cells, large as he is during an alert or small as in the corner.
+struct MascotPlace {
+    enum { OUT, SEAT, WALKS } here;
+    bool large, left;      // left: that is where he walks
+    int  x, feet, cell;
+    int  up;               // cells he is off the ground, in an act that jumps
+    int  home, home_feet, home_cell;   // his seat
+    const struct ClawdAnim* act;       // on a round panel: what he is playing where he stands, null: nothing;
+    uint16_t frame, ms;                // the drawing he is in, and for how long already
+};
+MascotPlace mascot_place(void);
+// The full-size picture of him while he looks in over the right edge, and where
+// it is; null while he doesn't. It stays as it is until he does so again.
+// Colours and then alpha (RGB565A8).
+const uint8_t* mascot_looks_in(int* x, int* y, int* w, int* h);
 
 // Attention: corner walks off left at 2x, the big Clawd walks on at 2x and
 // alternates waving and pointing until attention(false), then walks off and

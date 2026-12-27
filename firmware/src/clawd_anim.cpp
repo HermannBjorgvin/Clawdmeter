@@ -32,6 +32,7 @@ static void build(void) {
         a.loop_end = s.loop_end;
         a.palette = palettes[i];
         a.frames = s.frames;
+        a.rows = s.rows;
         a.holds = s.holds;
     }
     recolor();

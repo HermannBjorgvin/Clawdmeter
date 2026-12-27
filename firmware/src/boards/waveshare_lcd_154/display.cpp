@@ -1,5 +1,7 @@
 #include "../../hal/display_hal.h"
+#include "../../hal/panel_stream.h"
 #include "../../brightness.h"
+#include "../common/lent_bus.h"
 #include "board.h"
 #include "rotation.h"
 #include "../../rotation_transition.h"
@@ -14,14 +16,13 @@ namespace CLAWD_BOARD {
 // has no in-panel brightness command; brightness is a LEDC PWM duty on the
 // backlight GPIO instead, which keeps the idle fade working unchanged.
 
-static Arduino_DataBus* bus = nullptr;
+static LentSpi*        bus = nullptr;
 static Arduino_ST7789*  gfx = nullptr;
 
 uint8_t lcd_applied_rotation(void) { return rotation_transition_shown(); }
 
 void display_hal_init(void) {
-    bus = new Arduino_ESP32SPI(LCD_DC, LCD_CS, LCD_SCLK, LCD_MOSI,
-                               GFX_NOT_DEFINED /* no MISO */);
+    bus = new LentSpi(LCD_DC, LCD_CS, LCD_SCLK, LCD_MOSI);
     // 240x240 window of the 240x320 GRAM: rows 0-239 at rotation 0, so
     // offsets are 0,0 (the 80-row offset only matters for rotations 2/3;
     // Arduino_TFT::setRotation picks the right offset pair per rotation).
@@ -31,6 +32,14 @@ void display_hal_init(void) {
                              LCD_WIDTH, LCD_HEIGHT, 0, 0, 0, 80);
     // Touch maps through the shown rotation, also with LCD_AUTO_ROTATE=0.
     rotation_transition_begin(LCD_ROTATION & 3);
+}
+
+// The 80 rows its glass doesn't show lie elsewhere for each rotation, as Arduino_TFT::setRotation has them.
+const PanelStream* display_hal_stream(void) {
+    static const PanelStream panel = {.wire = PanelStream::SPI, .carries_on = false, .turns = true, .at = {{0, 0}, {0, 0}, {0, 80}, {80, 0}},
+                                      .lend = [](void (*finish)(void)) { lend_bus(bus, gfx, finish); },
+                                      .cs = LCD_CS, .dc = LCD_DC, .mode = SPI_MODE3, .hz = 80000000};
+    return &panel;
 }
 
 void display_hal_begin(void) {

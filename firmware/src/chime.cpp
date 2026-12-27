@@ -275,6 +275,12 @@ static bool setup_codec(void) {
 bool chime_init(const ChimeConfig& c) {
     cfg = c;
     if (cfg.amp_enable) cfg.amp_enable(false);   // amp off until we play
+#ifdef CLAWD_MUTE
+    // Development only (PLATFORMIO_BUILD_FLAGS=-DCLAWD_MUTE): never a sound,
+    // the one at boot included.
+    device_console().println("chime: muted build");
+    return false;
+#endif
 
     // codec_first: the codec is set up before I2S starts its MCLK. Rewriting
     // its clock tree while MCLK runs made it NACK about one boot in three on

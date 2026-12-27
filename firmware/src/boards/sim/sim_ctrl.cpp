@@ -11,6 +11,8 @@
 //   hello                    ok <w> <h> <round> <buttons> <pwr> <minimal>
 //   advance <ms>             ok <now_ms> <frame_version>
 //   frame                    frame <w> <h> <brightness> <version> <bytes>\n + RGB565 LE
+//   change <numbers>         frame, as above: the meters as the change to Voxel World draws them (ui_measure); err: no world on this panel
+//                            numbers, for the rings of a round panel: both used, both paces, both levels, Fable, none, stale (VgNow)
 //   payload <json>           ok      (delivered as the app's next BLE write)
 //   link <0|1>               ok      (BLE connected / disconnected)
 //   cmd <serial line>        ok      (typed into the serial console)
@@ -23,6 +25,11 @@
 #include "../../hal/board_caps.h"
 #include "../../hal/input_hal.h"
 #include "../../display_geometry.h"
+#include "../../fable.h"
+#include "../../theme_palette.h"
+#include "../../ui.h"
+#include "../../voxel/world.h"
+#include <lvgl.h>
 #include <Arduino.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -108,6 +115,43 @@ static void step_until(unsigned long target) {
     }
 }
 
+static void* zeroed(unsigned n, int) { return calloc(1, n); }
+// The first picture of the change, drawn from what is on the glass now.
+static bool change_picture(uint16_t* to, int w, int h, const char* numbers) {
+    static uint16_t* background;
+    free(background);
+    background = (uint16_t*)calloc((size_t)w * h, 2);
+    vg_alloc = zeroed;
+    vg_release = free;
+    if (!vg_glass(w, h, board_caps().round_panel ? VG_ROUND : board_caps().corner_px) || !vg_init(background)) return false;
+    static VgMeters m;
+    VgNow n = {};
+    lv_refr_now(NULL);
+    ui_measure(&m);
+    snprintf(n.clock, sizeof(n.clock), "%s%s%s", m.clock.s, m.half.s[0] ? " " : "", m.half.s);
+    int used[2] = {}, level[2] = {1, 1}, fable = -1, none = m.count < 2, stale = 0;
+    if (numbers) sscanf(numbers, "%d %d %f %f %d %d %d %d %d", &used[0], &used[1], &n.pace[0], &n.pace[1], &level[0], &level[1], &fable, &none, &stale);
+    for (int r = 0; r < 2; r++) { n.used[r] = used[r]; n.level[r] = level[r]; }
+    n.fable = fable;
+    n.none = none;
+    n.stale = stale;
+    const uint32_t c[6] = {board_caps().round_panel ? theme_ring_track() : theme_hex(TH_BAR_BG), theme_hex(TH_GREEN), theme_hex(TH_AMBER), theme_hex(TH_RED), theme_fable_hex(), theme_hex(TH_TEXT)};     // as in voxel.cpp
+    vg_colours(c);
+    n.hour = -1;
+    vg_now(&n);
+    if (!vg_change(&m, 0)) return false;
+    vg_step(0);
+    vg_blocks_share();
+    vg_prep();
+    vg_shapes(0);
+    vg_shapes(1);
+    for (int y = 0; y < h; y += 16) vg_rows(y, y + 16 < h ? y + 16 : h, to + y * w, 0, w);
+    for (int i = 0; i < w * h; i++) to[i] = (uint16_t)(to[i] << 8 | to[i] >> 8);      // as LVGL has it
+    vg_change_end();
+    vg_quit();
+    return true;
+}
+
 static void handle(char* req) {
     char* arg = strchr(req, ' ');
     if (arg) *arg++ = 0;
@@ -132,6 +176,15 @@ static void handle(char* req) {
         const size_t bytes = (size_t)g.width * g.height * 2;
         reply("frame %d %d %u %u %zu", g.width, g.height, b, (unsigned)v, bytes);
         write_all(px, bytes);
+    } else if (!strcmp(req, "change")) {
+        const DisplayGeometry g = display_geometry();
+        const size_t bytes = (size_t)g.width * g.height * 2;
+        uint16_t* const px = (uint16_t*)malloc(bytes);
+        if (change_picture(px, g.width, g.height, arg)) {
+            reply("frame %d %d 255 0 %zu", g.width, g.height, bytes);
+            write_all(px, bytes);
+        } else reply("err no world here");
+        free(px);
     } else if (!strcmp(req, "payload")) {
         sim_ble_push(arg);
         reply("ok");

@@ -1,4 +1,5 @@
 #include "../../hal/display_hal.h"
+#include "../../hal/panel_stream.h"
 #include "board.h"
 #include "io_expander.h"
 #ifdef BOARD_LCD28C
@@ -12,6 +13,8 @@
 #include <Arduino_GFX_Library.h>
 
 namespace CLAWD_BOARD {
+
+#include "../common/rgb_stream.h"
 
 // ST7701S over ESP32 RGB parallel, same scheme as the LCD-4 port: Arduino_GFX
 // DMA-scans the PSRAM frame buffer, bounce_buffer_size_px gives ESP-IDF SRAM
@@ -102,6 +105,8 @@ void display_hal_init(void) {
         LCD_WIDTH, LCD_HEIGHT, rgbpanel, 0 /* rotation */,
         true /* auto_flush */);
 }
+
+const PanelStream* display_hal_stream(void) { return rgb_stream<&rgbpanel, &gfx>(); }
 
 void display_hal_begin(void) {
     if (!gfx) return;

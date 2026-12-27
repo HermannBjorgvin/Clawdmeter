@@ -1,5 +1,6 @@
 #include "../../clawd_prefs.h"
 #include "../../hal/display_hal.h"
+#include "../../hal/panel_stream.h"
 #include "../../hal/imu_hal.h"
 #include "../../brightness.h"
 #include "../../rotation_transition.h"
@@ -21,11 +22,17 @@ static Arduino_CO5300*  gfx = nullptr;
 
 void display_hal_init(void) {
     bus = new Arduino_ESP32QSPI(
-        LCD_CS, LCD_SCLK, LCD_SDIO0, LCD_SDIO1, LCD_SDIO2, LCD_SDIO3);
+        LCD_CS, LCD_SCLK, LCD_SDIO0, LCD_SDIO1, LCD_SDIO2, LCD_SDIO3,
+        true /* shared: the voxel world streams on the same bus */);
     // CO5300 constructor: (bus, rst, rotation, w, h, col_offset1..2, row_offset1..2)
     gfx = new Arduino_CO5300(
         bus, LCD_RESET, 0 /* rotation handled in software */,
         LCD_WIDTH, LCD_HEIGHT, 0, 0, 0, 0);
+}
+
+const PanelStream* display_hal_stream(void) {
+    static const PanelStream panel = {.wire = PanelStream::QSPI, .carries_on = true, .cs = LCD_CS};
+    return &panel;
 }
 
 void display_hal_begin(void) {

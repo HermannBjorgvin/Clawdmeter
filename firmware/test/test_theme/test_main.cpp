@@ -70,6 +70,18 @@ static void test_new_clawd_recolours_only_his_body(void) {
     TEST_ASSERT_EQUAL_HEX16(0xFFFF, theme_clawd_art(CLAWD_ART_BODY, 0xffffff));
 }
 
+// The empty rings of a round panel are Dark's card there, and to be seen in every theme (the app's themes.rs).
+static void test_ring_track(void) {
+    TEST_ASSERT_EQUAL_HEX32(THEME_DEFAULTS[TH_PANEL], theme_ring_track());
+    uint32_t light[TH_COUNT];
+    memcpy(light, THEME_DEFAULTS, sizeof(light));
+    light[TH_BG] = 0xfaf9f5;
+    light[TH_DIM] = 0x5e5d59;
+    theme_palette_set(light);
+    TEST_ASSERT_EQUAL_HEX32(0xdeddd9, theme_ring_track());
+    theme_palette_set(THEME_DEFAULTS);
+}
+
 static void test_rgb565(void) {
     TEST_ASSERT_EQUAL_HEX16(0xF800, theme_rgb565(0xff0000));
     TEST_ASSERT_EQUAL_HEX16(0x07E0, theme_rgb565(0x00ff00));
@@ -118,6 +130,7 @@ int main(void) {
     RUN_TEST(test_default_clawd_keeps_the_official_colours);
     RUN_TEST(test_sprites_follow_the_palette);
     RUN_TEST(test_new_clawd_recolours_only_his_body);
+    RUN_TEST(test_ring_track);
     RUN_TEST(test_rgb565);
     RUN_TEST(test_mono_panel_prints_the_default_palette);
     RUN_TEST(test_fable_colour);

@@ -43,6 +43,8 @@ QuietHours quiet_hours_clamp(int begins_in_min, int ends_in_min);
 // Whether the quiet hours are running `elapsed_min` minutes after the app
 // sent `q`.
 bool quiet_hours_running(QuietHours q, uint32_t elapsed_min);
+// And how many minutes from then they next begin and end. False: never quiet.
+bool quiet_hours_next(QuietHours q, uint32_t elapsed_min, int* begins_in_min, int* ends_in_min);
 
 struct DisplaySleepInputs {
     DisplaySleepMode mode;

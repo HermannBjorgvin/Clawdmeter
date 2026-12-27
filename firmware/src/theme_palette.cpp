@@ -58,6 +58,16 @@ bool theme_palette_set(const uint32_t p[TH_COUNT]) {
     return true;
 }
 
+uint32_t theme_mix(uint32_t a, uint32_t b, float k) {
+    uint32_t c = 0;
+    for (int s = 0; s < 24; s += 8) {
+        const float x = a >> s & 255, y = b >> s & 255;
+        c |= (uint32_t)(x + (y - x) * k + .5f) << s;
+    }
+    return c;
+}
+uint32_t theme_ring_track(void) { return theme_mix(theme_hex(TH_BG), theme_hex(TH_DIM), .1789f); }
+
 static uint32_t fable = FABLE_COLOR_DEFAULT;
 
 bool theme_parse_rgb(const char* s, uint32_t* out) {

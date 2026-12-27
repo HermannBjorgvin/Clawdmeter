@@ -20,6 +20,26 @@ static inline void lv_indev_add_event_cb(lv_indev_t*, lv_event_cb_t, int, void*)
 static inline void lv_indev_get_point(lv_indev_t*, lv_point_t* p) { p->x = 0; p->y = 0; }
 static inline int32_t lv_display_get_horizontal_resolution(lv_display_t*) { return 480; }
 
+// Of an object that paints itself (mascot_line.cpp, test_line): the test calls
+// what was given to lv_obj_add_event_cb, and hears which parts have changed.
+typedef struct { int32_t x1, y1, x2, y2; } lv_area_t;
+typedef struct lv_image_dsc_t lv_image_dsc_t;
+typedef int lv_obj_flag_t;
+enum { LV_EVENT_DRAW_MAIN = 2, LV_OBJ_FLAG_CLICKABLE = 1, LV_OBJ_FLAG_SCROLLABLE = 2 };
+#define LV_MAX(a, b) ((a) > (b) ? (a) : (b))
+#define LV_MIN(a, b) ((a) < (b) ? (a) : (b))
+extern lv_event_cb_t fake_draw;
+void fake_changed(const lv_area_t* a);
+static inline lv_obj_t* lv_obj_create(lv_obj_t*) { return (lv_obj_t*)1; }
+static inline void lv_obj_del(lv_obj_t*) {}
+static inline void lv_obj_remove_style_all(lv_obj_t*) {}
+static inline void lv_obj_set_pos(lv_obj_t*, int32_t, int32_t) {}
+static inline void lv_obj_set_size(lv_obj_t*, int32_t, int32_t) {}
+static inline void lv_obj_clear_flag(lv_obj_t*, lv_obj_flag_t) {}
+static inline void lv_obj_add_event_cb(lv_obj_t*, lv_event_cb_t cb, int, void*) { fake_draw = cb; }
+static inline void lv_obj_invalidate_area(lv_obj_t*, const lv_area_t* a) { fake_changed(a); }
+static inline void lv_obj_invalidate(lv_obj_t*) { fake_changed((const lv_area_t*)0); }
+
 extern "C" {
 #endif
 

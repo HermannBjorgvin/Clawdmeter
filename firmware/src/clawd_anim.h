@@ -1,10 +1,11 @@
 #pragma once
 #include <stdint.h>
+#include <string.h>
 
 // Read-only view of the official Clawd animations (splash_animations.h).
 //
-// splash_animations.h defines ~400 KB of `static const` frame data, so it may
-// only be included by ONE translation unit (clawd_anim.cpp); every other
+// splash_animations.h defines its frame data (about 45 KB) `static const`, so it
+// may only be included by ONE translation unit (clawd_anim.cpp); every other
 // module (performer, corner mascot, director) reaches the art through this view.
 //
 // Geometry: every frame is a bounding-box crop of the shared 55x37 art stage,
@@ -15,6 +16,9 @@
 #define CLAWD_PALETTE_SIZE 16
 #define CLAWD_ART_W        55
 #define CLAWD_ART_H        37
+// His middle on the stage: walking and every other drawing of him alone has him
+// in the same 24 columns from 15 on.
+#define CLAWD_ART_MIDDLE   27
 
 struct ClawdAnim {
     const char*     name;
@@ -23,7 +27,8 @@ struct ClawdAnim {
     uint16_t        frame_count;
     uint16_t        loop_start, loop_end;
     const uint16_t* palette;           // RGB565, index 0 = background; Clawd in TH_CLAWD
-    const uint8_t*  frames;            // frame_count x (w*h) palette indices
+    const uint16_t* frames;            // frame_count x h: where in rows each row begins
+    const uint8_t*  rows;              // runs of cells, packed: clawd_frame_row reads them
     const uint16_t* holds;             // ms per frame
 };
 
@@ -36,8 +41,15 @@ int              clawd_anim_index(const char* name); // -1 when not found
 // performer_repaint).
 void             clawd_anim_recolor(void);
 
-static inline const uint8_t* clawd_frame(const ClawdAnim* a, uint16_t frame) {
-    return &a->frames[(uint32_t)frame * a->w * a->h];
+// Unpacks one row of a frame, top row first, into a->w palette indices. A run
+// is one byte: its length minus one in the high nibble, the index in the low.
+static inline void clawd_frame_row(const ClawdAnim* a, uint16_t frame, int row, uint8_t* cells) {
+    const uint8_t* run = &a->rows[a->frames[(uint32_t)frame * a->h + row]];
+    for (int x = 0; x < a->w; run++) {
+        const int n = (*run >> 4) + 1;
+        memset(cells + x, *run & 15, n);
+        x += n;
+    }
 }
 
 // ─── Walk gait ───────────────────────────────────────────────────────────────

@@ -1,6 +1,8 @@
 #include "payload.h"
 #include "button_action.h"
 #include "reset_time.h"
+#include "voxel/voxel.h"
+#include "voxel/world_town.h"
 #include <ArduinoJson.h>
 #include <string.h>
 
@@ -116,7 +118,8 @@ bool payload_parse(const char* json, UsageData* out, const char** err) {
         int v = n | 0;
         d.sessions = (int16_t)(v < 0 ? 0 : v > 999 ? 999 : v);
     }
-    d.replay = doc["rp"].as<bool>();
+    d.stale = doc["sl"].as<bool>();
+    d.replay = d.stale || doc["rp"].as<bool>();   // old numbers are never a new sample
     JsonVariant lv = doc["lv"];
     if (lv.isNull()) {
         d.liveliness = -1;
@@ -134,6 +137,14 @@ bool payload_parse(const char* json, UsageData* out, const char** err) {
 
     JsonVariant pm = doc["pm"];
     d.pace_marker = pm.isNull() ? -1 : (int8_t)((pm | 0) ? 1 : 0);
+    JsonVariant vw = doc["vw"];
+    d.voxel_world = vw.isNull() ? -1 : (int8_t)((vw | 0) ? 1 : 0);
+    JsonVariant wx = doc["wx"];
+    d.voxel_weather = wx.isNull() ? -1 : (int8_t)voxel_weather_clamp(wx | 0);
+    // Not a number is not a town: never a 0 the app didn't send.
+    JsonVariant tn = doc["tn"], wn = doc["wn"];
+    d.town = tn.is<int>() ? (int16_t)town_clamp(tn.as<int>()) : -1;
+    d.wear = wn.is<int>() ? (int8_t)wear_clamp(wn.as<int>()) : -1;
     JsonVariant rt = doc["rt"];
     d.reset_time = rt.isNull() ? -1 : (int8_t)reset_time_mode_clamp(rt | 0);
     JsonVariant ss = doc["ss"];

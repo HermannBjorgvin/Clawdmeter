@@ -32,6 +32,7 @@ static uint32_t now(void) { return fake_now_ms; }
 static bool done(uint32_t until) { return (int32_t)(now() - until) >= 0; }
 static uint32_t scaled(uint32_t ms, uint16_t pct) { return ms * 100 / (pct ? pct : 100); }
 
+#ifndef ON_THE_LINE                    // test_line has the real one of a round panel
 // ─── Corner + full-size sprite (mascot.h) ───────────────────────────────────
 enum MMode { M_SEATED, M_ACT, M_WALK, M_AWAY, M_LURK, M_BIG_IN, M_BIG_ACT, M_BIG_OUT, M_HELD, M_SEAT_ATTN };
 enum MAfter { A_SEAT, A_AWAY, A_LURK, A_BIG };
@@ -62,6 +63,13 @@ bool mascot_acting(void)  { return m_mode == M_ACT; }
 bool mascot_free(void)    { return !m_minimal && (m_mode == M_SEATED || (m_mode == M_ACT && m_act_auto)); }
 bool mascot_out(void) {
     return !m_minimal && (m_mode == M_LURK || m_mode == M_AWAY || (m_mode == M_WALK && m_after != A_BIG));
+}
+bool mascot_performs(void) { return world.on_line; }
+bool mascot_act(const char*, uint8_t, bool, uint16_t);
+bool mascot_perform_group(int, uint32_t ms, bool) {
+    if (!world.on_line || !mascot_act("", 1, false, 100)) return false;
+    m_until = now() + ms;
+    return true;
 }
 bool mascot_in_attention(void) {
     return m_attn || m_mode == M_BIG_IN || m_mode == M_BIG_ACT || m_mode == M_BIG_OUT ||
@@ -180,6 +188,14 @@ void mascot_tick(void) {
     }
 }
 
+static void corner_on_screen(OnScreen* s) {
+    s->corner = (m_mode == M_SEATED || m_mode == M_ACT || m_mode == M_WALK || m_mode == M_HELD ||
+                 m_mode == M_SEAT_ATTN);
+    s->big = (m_mode == M_LURK || m_mode == M_BIG_IN || m_mode == M_BIG_ACT || m_mode == M_BIG_OUT);
+}
+bool fake_corner_seated_still(void) { return m_mode == M_SEATED; }
+bool fake_corner_autonomy(void) { return m_autonomy; }
+#endif
 
 // ─── Performer (performer.h) ─────────────────────────────────────────────────
 enum PState { P_OFF, P_STAND, P_WALK_IN, P_WALK_OUT, P_SCENE };
@@ -233,6 +249,8 @@ void face_look_at_x(int, uint32_t hold_ms) { f_busy_until = now() + hold_ms + 30
 // ─── The situation ───────────────────────────────────────────────────────────
 bool ui_meters_live(void) { return world.meters_live; }
 void ui_set_alert_text(const char*) {}
+bool ui_alert_moving(void) { return false; }
+bool voxel_tap(void) { world.voxel_taps += world.voxel_on; return world.voxel_on; }
 bool idle_is_asleep(void) { return world.asleep; }
 bool ota_ui_visible(void) { return false; }
 bool minimal_mode(void) { return false; }
@@ -245,18 +263,15 @@ void fake_actors_tick(void) {
     mascot_tick();
 }
 
+static void corner_on_screen(OnScreen* s);
 OnScreen fake_on_screen(void) {
     OnScreen s;
-    s.corner = (m_mode == M_SEATED || m_mode == M_ACT || m_mode == M_WALK || m_mode == M_HELD ||
-                m_mode == M_SEAT_ATTN);
-    s.big = (m_mode == M_LURK || m_mode == M_BIG_IN || m_mode == M_BIG_ACT || m_mode == M_BIG_OUT);
+    corner_on_screen(&s);
     s.performer = performer_visible();
     s.face = face_visible();
     return s;
 }
 
-bool fake_corner_seated_still(void) { return m_mode == M_SEATED; }
-bool fake_corner_autonomy(void) { return m_autonomy; }
 bool fake_attention_animating(void) { return mascot_in_attention(); }
 
 int fake_clawds(const OnScreen& s) {

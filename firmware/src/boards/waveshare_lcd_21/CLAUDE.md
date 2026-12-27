@@ -10,6 +10,8 @@ initialization sequences. Both use USB for firmware updates.
 
 Waveshare ESP32-S3-Touch-LCD-2.1 (ST7701S RGB parallel, 480×480 **round**, CST820 touch). The 2.1B is the same board with 2.5D curved cover glass; one preset serves both. Preset `waveshare_lcd_21`. **RGB-panel port** on the LCD-4 scheme: Arduino_ESP32RGBPanel + bounce buffers, PSRAM frame buffer. Module is ESP32-S3R8 (8 MB OPI PSRAM) with 16 MB flash. Pins are from Waveshare's schematic and ESP-IDF demo; they agree.
 
+Both draw the round panels' meters: two rings with Clawd on a line (`ui_round.cpp`, "Round panels" in `docs/clawd-director.md`).
+
 ## Hardware (critical pins)
 
 - Display: **ST7701S** 480×480 RGB parallel (DE=40, VSYNC=39, HSYNC=38, PCLK=41, R0-4=46/3/8/18/17, G0-5=14/13/12/11/10/9, B0-4=5/45/48/47/21). The schematic numbers R and B from 1 (R0/B0 NC). Porches hsync front/pulse/back 50/8/10, vsync 8/3/8 (demo values). PCLK is the library default 12 MHz (LCD-4's), not the demo's 18 MHz: the frame buffer streams from PSRAM and flash writes (NVS prefs, BLE bonds) stall the cache, so a faster scan risks bounce-buffer underruns.
@@ -43,3 +45,5 @@ What the flag changes:
 - Battery: `BAT_VOLT_DIVIDER` is 3 / 0.980952, as the demo's `BAT_Driver` computes it (`mV * 3 / Measurement_offset`): the calibration raises the reading by about 2 %. The charger is unnamed on the wiki; the other key is the battery power control.
 
 Hardware status, one ESP32-S3-Touch-LCD-2.8C (built as its own folder before it became this variant; same code): boot in 683 ms, GT911 at 0x5D, BLE pairing with the app and live usage, meters and pairing hint inside the circle (framebuffer screenshot), touch at centre and all four edges (centre ≈ (240, 260), top (314, 25), right (416, 242), left (45, 257)), no phantom touches over 25 s, hold-to-pair. With no cell fitted BAT reads about 4.2 V (also in Waveshare's factory firmware). Battery not tested with a cell fitted. Built as the `waveshare_lcd_28c` variant: answers `info` as `waveshare_lcd_28c` after an app-path flash; its EXIO8 buzzer is the same on/off type as the 2.1's (one beep at boot, three for `buzz` and an app alert).
+
+- Voxel World (`VOXEL_UNTRIED`, on with `voxel 1` over serial): `display_hal_stream()` hands it the frame buffer (`common/rgb_stream.h`). On both boards it has only run against an emulated panel (`tools/voxel/wires.py`).

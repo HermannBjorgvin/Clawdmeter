@@ -8,6 +8,7 @@ static const BoardCaps caps = {
     .width = LCD_WIDTH,
     .height = LCD_HEIGHT,
     .round_panel = false,    // true for a round panel; the layout keeps inside the circle
+    .corner_px = 0,          // radius of the lit area's rounded corners in pixels, off the maker's dimension drawing
     // Use zero with no primary/secondary input. PWR is counted separately.
     .button_count = (uint8_t)(1 + BOARD_HAS_SECONDARY_BUTTON),
     // A board that turns its picture sets these from board.h
@@ -22,6 +23,7 @@ static const BoardCaps caps = {
     .has_touch = true,
     .mono_panel = false,     // true for a 1-bit panel (e-paper): docs/porting/capability-flags.md
     .rgb_panel = false,      // true for an RGB parallel panel (bounce buffers): USB updates only
+    .voxel_world = VOXEL_NONE, // VOXEL_UNTRIED on an S3 with PSRAM; VOXEL_SEEN once somebody has seen it run
 };
 
 const BoardCaps& board_caps(void) { return caps; }

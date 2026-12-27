@@ -80,6 +80,28 @@ static void test_hint_disappearing_midway_cancels(void) {
     TEST_ASSERT_EQUAL(0, fires);
 }
 
+// Each thing that can lie over the hint. Under Voxel World it is up for five
+// minutes after the computer has gone, and nobody sees it warn: a finger held on
+// an alert there must not clear the pairing.
+static void test_only_a_hint_that_is_seen_counts(void) {
+    const PairHintView seen = {true, true, false, false, false};
+    TEST_ASSERT_TRUE(pair_hint_seen(seen));
+    PairHintView v = seen;
+    v.hint = false;
+    TEST_ASSERT_FALSE(pair_hint_seen(v));
+    v = seen; v.meters = false;
+    TEST_ASSERT_FALSE(pair_hint_seen(v));
+    v = seen; v.asleep = true;
+    TEST_ASSERT_FALSE(pair_hint_seen(v));
+    v = seen; v.update = true;
+    TEST_ASSERT_FALSE(pair_hint_seen(v));
+    v = seen; v.world = true;
+    TEST_ASSERT_FALSE(pair_hint_seen(v));
+    reset_counts();
+    hold(pair_hint_seen(v), 0, 6000);
+    TEST_ASSERT_EQUAL(0, fires + hints);
+}
+
 static void test_survives_millis_wrap(void) {
     reset_counts();
     const uint32_t t0 = 0xFFFFF000UL;
@@ -97,6 +119,7 @@ int main(int, char**) {
     RUN_TEST(test_never_counts_while_disabled);
     RUN_TEST(test_a_press_that_began_disabled_never_counts);
     RUN_TEST(test_hint_disappearing_midway_cancels);
+    RUN_TEST(test_only_a_hint_that_is_seen_counts);
     RUN_TEST(test_survives_millis_wrap);
     return UNITY_END();
 }

@@ -12,6 +12,9 @@ struct FakeWorld {
     bool asleep;
     bool has_big;          // PSRAM boards: the performer, lurk trips, the attention walk-on
     bool has_touch;        // BoardCaps.has_touch
+    bool on_line;          // a round panel: he performs where he stands (with has_big false)
+    bool voxel_on;         // Voxel World: a tap on the meters goes there
+    int  voxel_taps;
 };
 extern FakeWorld world;
 
