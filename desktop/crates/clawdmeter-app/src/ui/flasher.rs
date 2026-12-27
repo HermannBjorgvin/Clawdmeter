@@ -743,10 +743,8 @@ impl FlasherView {
                         }
                         v.chip = chip;
                         if let Some(i) = &info {
-                            let _ = ipc::save_firmware_record(
-                                &v.paths,
-                                &FirmwareRecord { env: i.env.clone(), ver: i.ver.clone() },
-                            );
+                            let rec = FirmwareRecord::over_usb(&v.paths, i.env.clone(), i.ver.clone());
+                            let _ = ipc::save_firmware_record(&v.paths, &rec);
                         }
                         v.info = info;
                         // Without a chosen controller this may be a stock board
@@ -936,7 +934,8 @@ impl FlasherView {
                             v.progress = 1.;
                             v.log.push("Firmware installed".into());
                             let ver = version.trim_start_matches('v').to_owned();
-                            let _ = ipc::save_firmware_record(&v.paths, &FirmwareRecord { env, ver });
+                            let rec = FirmwareRecord::over_usb(&v.paths, env, ver);
+                            let _ = ipc::save_firmware_record(&v.paths, &rec);
                             command(&v.paths, AppCommand::Reconnect);
                             v.step = Step::Done;
                             cx.emit(FlashEvent::Flashed);

@@ -7,6 +7,7 @@ static const BoardCaps caps = {
     .name = BOARD_NAME,
     .width = LCD_WIDTH,
     .height = LCD_HEIGHT,
+    .corner_px = 72,         // the same panel as the S3 board's
     // BOOT (primary) + KEY (secondary) GPIO buttons. PWR is on the AXP
     // PKEY and handled separately (not counted here).
     .button_count = (uint8_t)(1 + BOARD_HAS_SECONDARY_BUTTON),

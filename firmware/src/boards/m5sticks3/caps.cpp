@@ -16,6 +16,7 @@ static const BoardCaps caps = {
     .minimal_ui   = false,   // full animated UI; true for e-ink / slow panels
     .has_pwr_button = true,  // BtnB (GPIO12), PWR role
     .has_touch = false,
+    .voxel_world = VOXEL_UNTRIED,
 };
 
 const BoardCaps& board_caps(void) { return caps; }

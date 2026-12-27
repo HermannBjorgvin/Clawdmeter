@@ -4,7 +4,9 @@
 #include <esp_heap_caps.h>
 
 #include "display_geometry.h"
+#include "hal/board_caps.h"
 #include "ota_ui.h"
+#include "voxel/voxel.h"
 
 bool screenshot_supported(void) {
 #if !LV_USE_SNAPSHOT
@@ -30,8 +32,12 @@ Screenshot screenshot_take(void) {
     }
     lv_draw_buf_t draw_buf;
     lv_draw_buf_init(&draw_buf, g.width, g.height, LV_COLOR_FORMAT_RGB565, row_bytes, buf, size);
+    // LVGL doesn't know what the voxel world drew.
+    bool drawn = voxel_shown() && (uint32_t)g.width * g.height == (uint32_t)board_caps().width * board_caps().height &&
+                 voxel_screenshot((uint16_t*)buf);
     lv_obj_t* shown = ota_ui_visible() ? lv_layer_top() : lv_screen_active();
-    if (lv_snapshot_take_to_draw_buf(shown, LV_COLOR_FORMAT_RGB565, &draw_buf) != LV_RESULT_OK) {
+    if (!drawn) drawn = lv_snapshot_take_to_draw_buf(shown, LV_COLOR_FORMAT_RGB565, &draw_buf) == LV_RESULT_OK;
+    if (!drawn) {
         heap_caps_free(buf);
         return s;
     }

@@ -31,11 +31,17 @@ for row in rows:
         raise ValueError(f"Duplicate or missing HAL folder: {folder}")
     boards[folder] = board
 
+# The voxel world itself needs an S3 (voxel/voxel.h). The meters of a round panel
+# use its painters on every chip, and the linker leaves out the rest.
 env.Replace(SRC_FILTER=["+<*>", "-<boards/>"] + [f"+<boards/{b}/>" for b in boards])
 
 
 def board_options(env, node):
     path = Path(node.srcnode().get_abspath())
+    if path.parent == src / "voxel" and path.name != "voxel.cpp":
+        # It draws every pixel itself, thirty times a second and more: for
+        # speed, not for size like the rest.
+        return env.Object(node, CCFLAGS=list(env["CCFLAGS"]) + ["-O2", "-ffast-math"])
     if path.parent.parent != src / "boards":
         return node
     board = boards[path.parent.name]

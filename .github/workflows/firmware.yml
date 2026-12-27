@@ -6,6 +6,8 @@ on:
       - "firmware/**"
       - "tools/ci/**"
       - "tools/packaging/**"
+      - "tools/voxel/**"
+      - "desktop/crates/clawdmeter-app/src/ui/voxel_world/art.txt"
       - ".github/workflows/firmware.yml"
       - ".github/workflows/release.yml"
       - ".github/actions/setup-pio/**"
@@ -15,6 +17,8 @@ on:
       - "firmware/**"
       - "tools/ci/**"
       - "tools/packaging/**"
+      - "tools/voxel/**"
+      - "desktop/crates/clawdmeter-app/src/ui/voxel_world/art.txt"
       - ".github/workflows/firmware.yml"
       - ".github/workflows/release.yml"
       - ".github/actions/setup-pio/**"
@@ -135,6 +139,14 @@ jobs:
             pio test -d firmware -e "$env"
             echo "::endgroup::"
           done
+      # The renderer compiled for this machine, on a round, a square and a narrow
+      # panel and one with large corners. All of them, with the long checks:
+      # tools/voxel/README.md.
+      - name: Voxel World (the app's drawings, four panels)
+        run: |
+          python -m pip install --disable-pip-version-check pillow==13.0.0
+          python tools/voxel/switch_art.py --check
+          python tools/voxel/matrix.py --quick 466x466-round 480x480-r72 135x240 410x502-r114
 
   ci-tools:
     name: Release tooling tests

@@ -1,4 +1,5 @@
 #include "ble.h"
+#include "voxel/voxel.h"
 #include <Arduino.h>
 #include "hal/console.h"
 #include <NimBLEDevice.h>
@@ -614,11 +615,15 @@ void ble_init(void) {
     // `otav` the update protocol (ota_proto.h) and `shot` the screenshot one
     // (shot_proto.h; 0: no screenshots, no PSRAM for one).
     info_char = svc->createCharacteristic(INFO_CHAR_UUID, NIMBLE_PROPERTY::READ);
-    char info[160];
-    snprintf(info, sizeof(info),
-             "{\"env\":\"%s\",\"ver\":\"%s\",\"rev\":\"%s\",\"ota\":%lu,\"otav\":%d,\"shot\":%d}", CLAWD_ENV,
-             CLAWD_VERSION, board_hal_rev(), (unsigned long)ota_slot_size(), OTA_PROTO_VERSION,
-             screenshot_supported() ? SHOT_PROTO_VERSION : 0);
+    // `vw` only on boards Voxel World is meant for: 1 where somebody has seen
+    // it run, and the app offers its setting (and sends `vw`) nowhere else; 2
+    // where nobody has yet, which tells a build to try from others.
+    char vw[12] = "";
+    if (voxel_support() != VOXEL_NONE) snprintf(vw, sizeof(vw), ",\"vw\":%d", (int)voxel_support());
+    char info[192];
+    snprintf(info, sizeof(info), "{\"env\":\"%s\",\"ver\":\"%s\",\"rev\":\"%s\",\"ota\":%lu,\"otav\":%d,\"shot\":%d%s}",
+             CLAWD_ENV, CLAWD_VERSION, board_hal_rev(), (unsigned long)ota_slot_size(), OTA_PROTO_VERSION,
+             screenshot_supported() ? SHOT_PROTO_VERSION : 0, vw);
     info_char->setValue((const uint8_t*)info, strlen(info));
 
     // Encrypted writes only: on a link not yet encrypted the stack refuses

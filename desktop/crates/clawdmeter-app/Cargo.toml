@@ -28,6 +28,8 @@ futures.workspace = true
 gpui = { version = "=0.2.2", default-features = false, features = ["font-kit", "wayland", "x11"] }
 # The desktop chime: a synthesized ding through the default output (ALSA on
 # Linux). Playback only, no decoders.
+# Already in the tree through gpui, which takes a drawn picture as its Frame.
+image = { version = "0.25", default-features = false }
 rodio = { version = "0.23", default-features = false, features = ["playback"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]

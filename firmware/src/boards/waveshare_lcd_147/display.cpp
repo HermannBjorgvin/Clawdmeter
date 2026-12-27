@@ -1,4 +1,6 @@
 #include "../../hal/display_hal.h"
+#include "../../hal/panel_stream.h"
+#include "../common/lent_bus.h"
 #include "board.h"
 #include <Arduino.h>
 #include "../common/jd9853.h"
@@ -19,12 +21,11 @@ namespace CLAWD_BOARD {
 // The panel has no brightness command, so brightness is an LEDC PWM duty on
 // the backlight GPIO — same approach as the LCD-1.54 port.
 
-static Arduino_DataBus* bus = nullptr;
+static LentSpi*        bus = nullptr;
 static Arduino_ST7789*  gfx = nullptr;
 
 void display_hal_init(void) {
-    bus = new Arduino_ESP32SPI(LCD_DC, LCD_CS, LCD_SCLK, LCD_MOSI,
-                               GFX_NOT_DEFINED /* no MISO */);
+    bus = new LentSpi(LCD_DC, LCD_CS, LCD_SCLK, LCD_MOSI);
     // Constructed in the panel's native portrait geometry with the GRAM
     // column offset; setRotation() below swaps the axes (and maps the offset
     // onto the right one) to give the UI a 320x172 landscape canvas.
@@ -35,6 +36,14 @@ void display_hal_init(void) {
     gfx = new Arduino_ST7789(bus, LCD_RST, 0 /* rotation */, false /* ips */,
                              LCD_PANEL_W, LCD_PANEL_H,
                              LCD_COL_OFFSET, 0, LCD_COL_OFFSET, 0);
+}
+
+// Lying (LCD_ROTATION): the offset of the columns is one of the rows.
+const PanelStream* display_hal_stream(void) {
+    static const PanelStream panel = {.wire = PanelStream::SPI, .carries_on = false, .turns = false, .at = {{0, LCD_COL_OFFSET}},
+                                      .lend = [](void (*finish)(void)) { lend_bus(bus, gfx, finish); },
+                                      .cs = LCD_CS, .dc = LCD_DC, .mode = SPI_MODE3, .hz = 40000000};
+    return &panel;
 }
 
 void display_hal_begin(void) {

@@ -1,4 +1,6 @@
 #include "../../hal/display_hal.h"
+#include "../../hal/panel_stream.h"
+#include "../common/lent_bus.h"
 #include "board.h"
 #include <Arduino.h>
 #include <Arduino_GFX_Library.h>
@@ -9,21 +11,28 @@ namespace CLAWD_BOARD {
 // AMOLED brightness command, no CPU rotation. Backlight is a GPIO driven by
 // LEDC PWM and is ACTIVE-LOW (LCD_BL_INVERT), so brightness duty is inverted.
 
-static Arduino_DataBus* bus = nullptr;
+static LentSpi*        bus = nullptr;
 static Arduino_ST7789*  gfx = nullptr;
 
 static const int      BL_PWM_FREQ = 5000;   // Hz
 static const uint8_t  BL_PWM_BITS = 8;      // 0..255 duty
 
 void display_hal_init(void) {
-    // Arduino_ESP32SPI(dc, cs, sck, mosi, miso) — explicit SPI GPIOs.
-    bus = new Arduino_ESP32SPI(LCD_DC, LCD_CS, LCD_SCK, LCD_MOSI, GFX_NOT_DEFINED);
+    // LentSpi(dc, cs, sck, mosi) — explicit SPI GPIOs.
+    bus = new LentSpi(LCD_DC, LCD_CS, LCD_SCK, LCD_MOSI);
     // Arduino_ST7789(bus, rst, rotation, ips, w, h, col1, row1, col2, row2).
     // ips=true sends INVON — matches the board's invert_color=true.
     gfx = new Arduino_ST7789(
         bus, LCD_RST, 0 /* rotation */, true /* IPS */,
         LCD_WIDTH, LCD_HEIGHT,
         LCD_COL_OFFSET, LCD_ROW_OFFSET, LCD_COL_OFFSET, LCD_ROW_OFFSET);
+}
+
+const PanelStream* display_hal_stream(void) {
+    static const PanelStream panel = {.wire = PanelStream::SPI, .carries_on = false, .turns = false, .at = {{LCD_COL_OFFSET, LCD_ROW_OFFSET}},
+                                      .lend = [](void (*finish)(void)) { lend_bus(bus, gfx, finish); },
+                                      .cs = LCD_CS, .dc = LCD_DC, .mode = SPI_MODE3, .hz = LCD_SPI_HZ};
+    return &panel;
 }
 
 void display_hal_begin(void) {

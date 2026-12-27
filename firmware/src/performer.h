@@ -44,6 +44,9 @@ void performer_perform(int anim_index, uint32_t loop_ms);
 // Idle-group scenes (magnifier, walking). Never the same scene twice running
 // (tracked separately for shows and calm dips).
 void performer_perform_group(int group, uint32_t loop_ms, bool calm);
+// Only its name, for the Clawd on a round panel's line: one that `fits` there.
+// Null: none does.
+const char* performer_pick(int group, bool calm, bool (*fits)(const char* scene) = nullptr);
 void performer_release(void);   // stop now, snap to the idle pose where he is
 bool performer_busy(void);      // walking or performing
 bool performer_visible(void);   // any of him is on screen right now

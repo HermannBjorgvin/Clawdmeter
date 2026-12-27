@@ -172,8 +172,19 @@ static void test_due_is_the_countdown(void) {
     TEST_ASSERT_EQUAL_STRING("Resets in 0m", line(RESET_TIME_BOTH, 0, 24));
 }
 
+// 2:10:00 on the board and 2:09:59 from the app: the clock doesn't go back.
+static void test_the_clock_waits_for_the_app(void) {
+    TEST_ASSERT_EQUAL(SAT_0804, clock_steady(SAT_0804 - 1, SAT_0804));
+    TEST_ASSERT_EQUAL(SAT_0804, clock_steady(SAT_0804 - 3, SAT_0804));
+    TEST_ASSERT_EQUAL(SAT_0804, clock_steady(SAT_0804, SAT_0804));
+    TEST_ASSERT_EQUAL(SAT_0804 + 1, clock_steady(SAT_0804 + 1, SAT_0804));
+    TEST_ASSERT_EQUAL(SAT_0804 - 4, clock_steady(SAT_0804 - 4, SAT_0804));
+    TEST_ASSERT_EQUAL(SAT_0804 - 3600, clock_steady(SAT_0804 - 3600, SAT_0804));
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
+    RUN_TEST(test_the_clock_waits_for_the_app);
     RUN_TEST(test_mode_clamp);
     RUN_TEST(test_countdown);
     RUN_TEST(test_clock);

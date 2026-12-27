@@ -1,0 +1,8 @@
+# Made by a tool, or data nobody reads line by line: GitHub folds it in a diff.
+# Nothing written by hand belongs here.
+firmware/src/font_*.c linguist-generated
+firmware/art/clawd/*.txt linguist-generated
+desktop/crates/clawdmeter-app/src/ui/voxel_world/art.txt linguist-generated
+tools/voxel/gaps.json linguist-generated
+tools/voxel/clock.txt linguist-generated
+tools/voxel/painter.txt linguist-generated

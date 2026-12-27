@@ -102,6 +102,32 @@ nothing) is decided in its own `sound.cpp`, and shared code only calls the HAL.
 | `imu_hal_rotation_quadrant`  | Current rotation, 0..3 (quarter turns CW). The "auto" source behind `display_rotation_quadrant()`, which display and touch read instead. Boards without rotation always return 0. |
 | `imu_hal_fixed_quadrant`     | Optional. The quadrant showing the picture `n` quarter turns clockwise from upright, for a fixed `ro`. Default: `n`; override where quadrant 0 isn't upright or the quadrants count the other way (AMOLED 2.16 C6, LCD 1.54). |
 
+## `panel_stream.h` (optional)
+
+| Function         | Responsibility |
+|------------------|----------------|
+| `display_hal_stream` | How Voxel World gets its strips to the panel, past the GFX driver: a `struct PanelStream`, whose fields the header explains. Without it (`nullptr`) the board has no Voxel World. Take every number from what the board's own driver is built with. |
+
+There is a `voxel/voxel_wire.cpp` implementation for four kinds of bus:
+
+| `wire` | GFX bus | How the world sends | The board's `bus` |
+|--------|---------|---------------------|-------------------|
+| `QSPI` | `Arduino_ESP32QSPI` | a second device on the same bus | `LentQspi` |
+| `SPI` | `Arduino_ESP32SPI` | SPI3, connected to the display's clock and data pins | `LentSpi` |
+| `I80` | `Arduino_ESP32LCD8` | the GFX driver's own `esp_lcd` device | as it is |
+| `RGB` | `Arduino_ESP32RGBPanel` | copies into the frame buffer the panel is refreshed from, behind the reading | as it is |
+
+`LentQspi` and `LentSpi` (`boards/common/lent_bus.h`) do on the wire just
+what the GFX class does until the world comes. For an RGB panel `rgb_stream()`
+(`boards/common/rgb_stream.h`) fills in the whole struct. It needs bounce buffers of ten lines,
+low byte first, and `mounted` if the board turns every picture itself (LCD 4, SenseCAP; a quarter turn costs two more strips of internal memory). What
+such a panel leaves of the PSRAM: [`tools/voxel/README.md`](../../tools/voxel/README.md#rgb-panels).
+
+Add the board to `RUNS` in `tools/voxel/wires.py` and run it: it plays the
+board's `display.cpp` and the world against an emulated controller and compares
+the picture, pixel for pixel. Then it needs somebody with the board
+([`docs/voxel-testing.md`](../voxel-testing.md)).
+
 ## `board_info_hal.h` (optional)
 
 The registry supplies defaults for optional hooks. Provide an override
@@ -127,6 +153,8 @@ in `main.cpp` for commands at 115200 baud, newline-terminated.
 | `ble`                     | `BLE status:` lines: state, bond count, owner, then each connected peer's address, identity address, encryption and bond flags. |
 | `disconnect`              | drops every BLE connection (no reply); the board re-advertises. |
 | `perf`                    | prints the redraw cost (refreshes, time, pixels sent, longest gap) of the last face rise, settle, drop and performance. |
+| `slow`                    | with PSRAM: the last 16 rounds of `loop()` that took longer than 80 ms, one JSON line each: when, how long, how much of it went into drawing, touch, BLE, power, IMU, sound and the display, and what was on the glass. `slow clear` forgets them. |
+| `voxel`                   | with `display_hal_stream()`: how Voxel World runs since the last `voxel`, one JSON line: pictures a second, the milliseconds of each step, free memory. `voxel 1` and `voxel 0` switch it on and off; the rest is in [Trying Voxel World](../voxel-testing.md#what-to-type) and under "Voxel World" in `docs/clawd-director.md`. |
 | `info`                    | one JSON line: `{"env":"waveshare_amoled_18","ver":"v1.9.0","rev":"co5300_cst816","link":"ble"}`. `env` comes from `CLAWD_ENV` (the public board ID selected in `board_registry.cpp` by the [hardware profile](adding-a-board.md#hardware-profiles)), `ver` from `-DCLAWD_VERSION` (defaults to `dev`; CI sets `PLATFORMIO_BUILD_FLAGS='-DCLAWD_VERSION=\"vX.Y.Z\"'`), `rev` from `board_hal_rev()`. |
 | `clawd <beat>`            | starts a Clawd beat now, for `screenshot` QA without waiting for the situation: `show`, `screensaver`, `attention`, `joy`, `lurk` (a lurk trip, PSRAM boards), `peek [x]` (curious face), `home` (return home). Replies `{"clawd":"show","ok":true}`. See `docs/clawd-director.md`. |
 

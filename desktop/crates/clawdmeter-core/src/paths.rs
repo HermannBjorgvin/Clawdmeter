@@ -70,6 +70,11 @@ impl Paths {
         self.state_dir.join("usage-blocks.json")
     }
 
+    /// How far the town of Voxel World has grown ([`crate::town`]).
+    pub fn town_file(&self) -> PathBuf {
+        self.state_dir.join("town.json")
+    }
+
     /// Downloaded firmware images.
     pub fn firmware_cache(&self) -> PathBuf {
         self.cache_dir.join("firmware")

@@ -16,6 +16,8 @@
 //! * [`payload`]: the JSON the firmware parses; [`buttons`]: what its buttons do.
 //! * [`themes`]: the device's colour presets.
 //! * [`rate`]: the slow-clock mood.
+//! * [`town`]: how far the town of Voxel World has grown; [`history`]: when
+//!   Claude Code was prompted, for the days before the app counted.
 //! * [`engine`]: all of the above as one I/O-free state machine.
 //! * [`autostart`], [`launch`], [`platform`]: start-at-login, the path to
 //!   launch the app by, and host queries.
@@ -33,6 +35,7 @@ pub mod codex;
 pub mod config;
 pub mod engine;
 pub mod events;
+pub mod history;
 pub mod keep_awake;
 pub mod launch;
 pub mod oauth;
@@ -43,6 +46,7 @@ pub mod probe;
 pub mod rate;
 pub mod selector;
 pub mod themes;
+pub mod town;
 pub mod usage;
 
 pub use config::{ConfigFile, Settings};

@@ -1,4 +1,6 @@
 #include "../../hal/display_hal.h"
+#include "../../hal/panel_stream.h"
+#include "../common/lent_bus.h"
 #include "board.h"
 #include <Arduino.h>
 #include <Arduino_GFX_Library.h>
@@ -9,14 +11,20 @@ namespace CLAWD_BOARD {
 // brightness is a LEDC PWM duty on the backlight GPIO, so the idle fade works
 // unchanged. Standard 240x320 window, no column/row offset.
 
-static Arduino_DataBus* bus = nullptr;
+static LentSpi*        bus = nullptr;
 static Arduino_ST7789*  gfx = nullptr;
 
 void display_hal_init(void) {
-    bus = new Arduino_ESP32SPI(LCD_DC, LCD_CS, LCD_SCLK, LCD_MOSI,
-                               GFX_NOT_DEFINED /* no MISO */);
+    bus = new LentSpi(LCD_DC, LCD_CS, LCD_SCLK, LCD_MOSI);
     gfx = new Arduino_ST7789(bus, LCD_RST, 0 /* rotation */, true /* ips */,
                              LCD_WIDTH, LCD_HEIGHT, 0, 0, 0, 0);
+}
+
+const PanelStream* display_hal_stream(void) {
+    static const PanelStream panel = {.wire = PanelStream::SPI, .carries_on = false, .turns = false,
+                                      .lend = [](void (*finish)(void)) { lend_bus(bus, gfx, finish); },
+                                      .cs = LCD_CS, .dc = LCD_DC, .mode = SPI_MODE3, .hz = SPI_DEFAULT_FREQ};
+    return &panel;
 }
 
 void display_hal_begin(void) {

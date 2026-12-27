@@ -173,6 +173,15 @@ int main(int argc, char** argv) {
                          !strcmp(expected, "waveshare_lcd_28c") || !strcmp(expected, "waveshare_lcd_4");
     assert(caps.legacy_gap_no_ppcp == no_ppcp);
     assert(caps.ble_power_save == !strcmp(expected, "waveshare_epaper_154_c6"));
+    // Voxel World: offered where somebody has seen it, tried where it should
+    // run, and never on a chip, a panel or wiring that can't.
+    const bool seen = !strcmp(expected, "waveshare_amoled_175c") || !strcmp(expected, "waveshare_amoled_216");
+    assert((caps.voxel_world == VOXEL_SEEN) == seen);
+#if CONFIG_IDF_TARGET_ESP32S3
+    assert((caps.voxel_world != VOXEL_NONE) == (!caps.minimal_ui && strncmp(expected, "diy_", 4)));
+#else
+    assert(caps.voxel_world == VOXEL_NONE);
+#endif
     assert(board_serial_command("profile") == !strncmp(expected, "diy_", 4));
     assert(imu_hal_fixed_quadrant(0) == (!strcmp(expected, "waveshare_lcd_154") ? 3 : 0));
     assert(!strcmp(board_hal_rev(), !strcmp(expected, "waveshare_amoled_18") ? "test" : ""));

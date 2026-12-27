@@ -31,12 +31,76 @@ pins and hardware gotchas, which loads when you work in that folder.
   `clawd_policy.cpp` holds the pure rules and every timing (`ClawdTuning`,
   `clawd_tuning_fast()` under `SIM_FAST`). There is no separate stage:
   `performer.cpp` plays the full-size scenes on the meters, in front of the
-  panels (PSRAM boards; C6 plays corner acts instead). Liveliness (`lv`,
-  1 No-nonsense … 5 All-nonsense, kept in NVS by `clawd_prefs.cpp`) acts
-  only through `clawd_tuning_scaled()`; add new behaviour to the tuning
+  panels (PSRAM boards; C6 plays corner acts instead). On a round panel
+  `mascot_line.cpp` is all of him: one size, where he stands, on every chip.
+  Liveliness (`lv`, 1 No-nonsense … 5 All-nonsense, kept in NVS by
+  `clawd_prefs.cpp`) acts only through `clawd_tuning_scaled()`; add new behaviour to the tuning
   rather than checking the level elsewhere. The module map, every beat, the
   tunables and the C6 differences are in `docs/clawd-director.md`: read it
   before changing what Clawd does, and update it with the change.
+- **Voxel World** (`src/voxel/`, the `vw` setting, off by default; S3 boards
+  with `BoardCaps::voxel_world`, `VOXEL_SEEN` only where somebody has watched
+  it run, else `VOXEL_UNTRIED`: INFO's `vw` 1 and 2): `voxel.cpp` decides when
+  the world has the panel and feeds it the numbers, `voxel_panel.cpp` paints
+  its strips, `voxel_wire.cpp` gets them to the panel over whatever bus the
+  board's `display_hal_stream()` names (after a change to either, or to a
+  board's `display.cpp`: `tools/voxel/wires.py`), and LVGL and the director stand still meanwhile. On a
+  `VOXEL_UNTRIED` board `voxel_trial.cpp` (pure) switches the setting off at a
+  start that finds the last one ended before the world had been shown for 10 s,
+  so that a hang there isn't one for ever. A tap
+  goes between it and the meters (`world_change*.c`, drawn from the widgets as
+  `ui_measure()` finds them); so do button action 8 and, without touch, a
+  double press of the main button (`voxel_swap()`, `main_press()`). The
+  panel is only sent the strips it doesn't have yet (`world_sent.c`): whatever
+  else draws on it while the world has it must call
+  `voxel_panel_background()`, or a stripe of it stays for up to two seconds.
+  With the setting off nothing may differ from a board without it. What Clawd does there
+  is in `docs/clawd-director.md`. The renderer, `world*.c`, is plain C behind
+  `world.h` and draws every pixel itself; `world_internal.h` is its map: one
+  picture, step by step, and which file does what. What goes where on each size
+  of glass is one table, `world_layouts.c` (the camera, the lines, how high the
+  glow of the sky goes); the corners are `BoardCaps::corner_px`. The world writes
+  no percentage: how much is used say the bars and rings, an empty track is 0 %
+  and a use nobody knows has no track. Its clock is that of
+  the meters, same font and place, so it doesn't move on a tap, and there is
+  nothing under it. The sun and the moon each keep to a
+  lane, and what is over each place (the sky of the hour, a hall's faint light,
+  or nothing) is in its row of `PLACES` in `world_places.c`, with everything else
+  there is to know of a place. Each place has a file (`world_home.c`,
+  `world_city.c` …); how to add one, or a movement, a thing or a rule, is in
+  `tools/voxel/README.md`. Every place leaves by one rule, said once above
+  `stage_over()` in `world_internal.h` (what stands goes first, the furthest
+  first, and only then the sky): no place has one of its own, and
+  `tools/voxel/leaving.c` holds all of them to it. `world_scenes.c` has what happens at home on some laps: the concert,
+  the ducks that follow him and the bug. One scene at a time, everybody walks in
+  and out, and an alert ends it at once. `world_weather.c` has the snow (`wx`),
+  `world_winter.c` what it makes of everything that stands there.
+  `world_town.h` is the town his home grows into (`tn`, `wn`: `vg_town`,
+  `vg_wear`) and the one place that says what is on its sign (`town_sign()`);
+  the app counts, and `voxel_town.h` (pure) keeps the last in NVS, at most once
+  an hour unless a century changes or good order does.
+  `world_body.c` gives a Clawd his body, him (`world_clawd.c`) and the guests of
+  the jazz club: it reads his side, his arms and his legs out of the official
+  drawing, so an animation `gen.py` adds has its body without anybody drawing one.
+  `world_sea.c` is the sea and what his ship does to it (the hull is never out of
+  it), `world_clouds.c` the land and the heaps of cloud he flies over.
+  The change between the two is one movement: `world_change.c` is what every
+  such change has (the clock, Clawd, the land), `world_change_cards.c` how
+  cards and bars go, `world_change_rings.c` how a round panel's columns do.
+  Each thing is on one spring from the tap on: what is on both screens flies to
+  its place there, what is on one only grows or shrinks where it stands. The
+  numbers, which the world doesn't have, sink into the end of the fill they
+  stand for (`sinks()` in `world_change_words.c`), on a round panel out to
+  their ring and along it (`to_its_ring()`).
+  Everything else waits for its end. An alert
+  (`world_call.c`) has a clock of its own: the clock shrinks out of its way
+  and grows back (on a round glass it stays), nothing in the world fades. After any change to what is drawn
+  run `tools/voxel/matrix.py`, every panel in every state, and look at its
+  pictures. What both cores touch for every pixel or block is `IRAM_ATTR`, and
+  its large buffers come from `vg_alloc`, none are static. Its data
+  (`world_data`, `world_town_data`) is made by the build out of the readable
+  sources in [`tools/voxel/`](../tools/voxel/README.md), which also previews it
+  and proves that a clean-up draws the same pixels.
 - **Panel sleep**: `idle.cpp` owns the panel's brightness and fades it; when
   it is dark is decided by the pure rules in `display_sleep.cpp` (the idle
   timeout on battery, plus the app's `ds`: quiet hours counted down from
@@ -47,6 +111,18 @@ pins and hardware gotchas, which loads when you work in that folder.
   fits, then shape rules (narrow, tall, short, round). Strings it sizes for
   are in `ui_text.h`. Never branch on a board or exact size; add a shape rule
   and a `test_layout` panel (`docs/porting/adding-a-board.md`).
+- **Round meters** (S3 and simulator: `ROUND_SCREEN`, `ui_round.h`): a round
+  panel from 466 px on has no cards. `ui_round.cpp`
+  draws its two rings with the clock between their ends, two columns, battery, floor and word, `round_facts.cpp`
+  (pure, `test_round_facts`) says what they show, and `ui.cpp` calls them where
+  it would fill the cards. The places are `vg_dial()` in `voxel/world_dial.h`,
+  the ones Voxel World uses, and the rings, the clock, the floor (`world_floor.c`) and the word are painted
+  by the world's own code on every chip, so a tap between the two moves no
+  pixel. After a change to either run `tools/voxel/round_meters.py`: 0 pixels
+  may differ. Clawd may hide no text there: `round_room.cpp` moves the columns
+  aside for his tall scenes and leaves out those that don't fit. Nothing is kept
+  as a picture; invalidate only what changed, and
+  no more than 32 places at once or LVGL draws the whole panel.
 - **Codex (a trial)**: a `pv:"codex"` payload draws the Codex screen in
   `ui.cpp` (white bars, "Codex" pill); the Resets card is all in
   `draw_resets_card()`, its grid sized by `layout.cpp` `fit_resets()`. `signals` treats its numbers as a replay, so Clawd
@@ -90,9 +166,18 @@ pins and hardware gotchas, which loads when you work in that folder.
   update question and at boot; `chime.cpp` streams it through the ES8311, or
   straight to a plain I2S amp on a board with no codec (`es8311_addr` 0, the
   Core2), which can also pick the softer `DING_SOFT` envelope.
-- **Generated, never hand-edited**: `splash_animations.h` (only
-  `clawd_anim.cpp` includes it), `font_*.c`. Regenerate with the
-  `regenerating-firmware-assets` skill.
+- **Clawd's frames** are text, one file per animation in `art/clawd/` (format
+  in its README). `pack_clawd.py`, a pre-build script of every environment,
+  packs them into `splash_animations.h` in the build folder; only
+  `clawd_anim.cpp` includes it. They are the official frames: never draw or
+  retouch one. Voxel World alone also has new movements, in `tools/voxel/moves/`,
+  made from official drawings, with a new pose only where no official one exists,
+  in the official proportions and colours; they never go into `art/clawd/` or
+  onto the meters.
+- **Generated, never hand-edited**: `font_*.c`. Regenerate with the
+  `regenerating-firmware-assets` skill. The Voxel
+  World's tables aren't in the repository: `pack_voxel.py`, also a pre-build
+  script, has `tools/voxel/gen.py` make them in the build folder.
 - **Tests**: `firmware/test/test_*`, native, run with
   `pio test -d firmware -e native`. Keep pure logic (parsing, signals,
   policy, geometry, synthesis) out of LVGL/Arduino code so it stays testable
@@ -112,12 +197,16 @@ once from one script; the sim's controller mode behind it is
 
 1. **No `#ifdef BOARD_*` in shared code.** Add a `BoardCaps` field, a HAL
    function or a per-board file instead (`docs/porting/capability-flags.md`).
-2. **One Clawd on screen, ever.** Corner sprite, full-size sprite, performer
-   and face are never visible together; beats wait for `mascot_away()` /
-   `performer_visible()` / the face's drop before the next appears.
-   `test/test_director` fuzzes the real director against fake actors and
-   fails on any tick with two. Don't add a second creature (stale data dims
-   the meters instead).
+2. **One Clawd on screen, ever.** Corner sprite, full-size sprite, performer,
+   the round panels' Clawd on the line and the face are never visible
+   together; beats wait for `mascot_away()` / `performer_visible()` / the
+   face's drop before the next appears. `test/test_director` fuzzes the real
+   director against fake actors and fails on any tick with two
+   (`test/test_line`: with the real one of the round panels). Don't add a
+   second creature (stale data dims the meters instead). In Voxel World there is
+   still one *him* (`world_clawd.c`); the other Clawds there are extras: the band
+   and the dancers of the jazz club, and the small ones who build the town, play
+   ball with him in the first ages and fill the stands.
 3. **"No data" is not a 0 % sample.** `signals` feeds only `ok && !rp`
    payloads to the rate ring and the reset detector; anything else makes the
    reset chime fire falsely.
@@ -152,6 +241,7 @@ once from one script; the sim's controller mode behind it is
     `Arduino_RGB_Display` DMA-scans PSRAM, so pass
     `bounce_buffer_size_px = LCD_WIDTH * 10`, and never call
     `getFrameBuffer()` after `gfx->begin()` (it builds a second panel and
-    crashes). Set `rgb_panel` in its `caps.cpp`: the bounce-buffer refills
+    crashes). Voxel World writes into the frame buffer behind the panel's
+    reading and counts on ten lines and one buffer (`Rgb` in `voxel_wire.cpp`). Set `rgb_panel` in its `caps.cpp`: the bounce-buffer refills
     stop while flash is written, so such boards take updates over USB only
     until a Bluetooth update has been tested on one.

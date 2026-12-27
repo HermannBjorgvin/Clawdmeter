@@ -1,4 +1,6 @@
 #include "../../hal/display_hal.h"
+#include "../../hal/panel_stream.h"
+#include "../common/lent_bus.h"
 #include "board.h"
 #include "board_rev.h"
 #include <Arduino.h>
@@ -16,7 +18,9 @@ namespace CLAWD_BOARD {
 // panel black. The QSPI bus is write-only so we can't read display ID 0xDA to
 // auto-detect; we drive CO5300 unconditionally. Flip DISPLAY_IS_SH8601 to 1
 // only if you have a genuine early SH8601 panel.
+#ifndef DISPLAY_IS_SH8601
 #define DISPLAY_IS_SH8601  0
+#endif
 //
 // ORIENTATION: the panel mounts 180° rotated, so the image comes up
 // upside-down. We deliberately do NOT correct this in software — the device is
@@ -33,11 +37,11 @@ namespace CLAWD_BOARD {
 // used 16).
 #define CO5300_COL_OFFSET  0
 
-static Arduino_DataBus* bus = nullptr;
+static LentQspi* bus = nullptr;
 static Arduino_OLED*    gfx = nullptr;
 
 void display_hal_init(void) {
-    bus = new Arduino_ESP32QSPI(
+    bus = new LentQspi(
         LCD_CS, LCD_SCLK, LCD_SDIO0, LCD_SDIO1, LCD_SDIO2, LCD_SDIO3);
 
 #if DISPLAY_IS_SH8601
@@ -53,6 +57,12 @@ void display_hal_init(void) {
         bus, LCD_RESET, 0,
         LCD_WIDTH, LCD_HEIGHT, CO5300_COL_OFFSET, 0, 0, 0);
 #endif
+}
+
+const PanelStream* display_hal_stream(void) {
+    static const PanelStream panel = {.wire = PanelStream::QSPI, .carries_on = !DISPLAY_IS_SH8601, .at = {{CO5300_COL_OFFSET, 0}},
+                                      .lend = [](void (*finish)(void)) { lend_bus(bus, gfx, finish); }, .cs = LCD_CS};
+    return &panel;
 }
 
 void display_hal_begin(void) {

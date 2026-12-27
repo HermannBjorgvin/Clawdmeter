@@ -65,6 +65,23 @@ portable archives, and Nix setup.
   <img alt="Swamped — pull request triage for open source maintainers" src="https://raw.githubusercontent.com/HermannBjorgvin/swamped/main/assets/banner.svg" width="100%">
 </a>
 
+## Voxel World
+
+Clawd can also live in a small 3D block world on the board's screen, with your
+usage around it: the clock in his sky, and the session and weekly bars under
+his land, or as rings around it on a round screen. He walks his garden, goes on
+trips while Claude works, and comes up to the glass when a session needs you.
+Around him a town grows the more you use Claude. Tap the screen to switch
+between the world and the meters.
+
+It is off by default. Turn it on with **Voxel World** on the app's Device page,
+which offers it for the boards it has been seen running on: the Waveshare
+ESP32-S3-Touch-AMOLED-2.16 and 1.75C. Most other ESP32-S3 boards with 8 MB of
+PSRAM should run it too, but nobody has tried them yet. If you have one,
+[ten minutes of yours](docs/voxel-testing.md) decide whether the app offers it
+there. ESP32-C6 and classic ESP32 boards can't draw it. More in the
+[user guide](docs/user-guide.md).
+
 ## Other supported boards
 
 ### Stable

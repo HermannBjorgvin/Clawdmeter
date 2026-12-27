@@ -137,3 +137,5 @@ ResetTimeMode reset_time_shown(ResetTimeMode mode, int clock_fmt, bool day, Rese
         return RESET_TIME_TIME;
     return RESET_TIME_COUNTDOWN;
 }
+
+long clock_steady(long told, long shown) { return shown > told && shown - told <= 3 ? shown : told; }

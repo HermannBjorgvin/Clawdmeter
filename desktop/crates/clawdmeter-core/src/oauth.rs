@@ -279,9 +279,17 @@ pub fn fetch_usage(token: &Token, now: DateTime<Utc>) -> Result<UsageReading, Us
         .call()
         .map_err(|e| UsageError::Offline(e.to_string()))?;
     let status = resp.status().as_u16();
-    let retry_after = resp.headers().get("retry-after").and_then(|v| v.to_str().ok()).map(str::to_owned);
+    let header = |name| resp.headers().get(name).and_then(|v| v.to_str().ok()).map(str::to_owned);
+    let (retry_after, date) = (header("retry-after"), header("date"));
     let body = resp.body_mut().read_to_string().unwrap_or_default();
-    interpret(status, retry_after.as_deref(), &body, now)
+    let reading = interpret(status, retry_after.as_deref(), &body, now)?;
+    Ok(UsageReading { clock_right: same_day(date.as_deref(), now), ..reading })
+}
+
+/// Whether an answer's `Date` is within a day of `now`.
+fn same_day(date: Option<&str>, now: DateTime<Utc>) -> bool {
+    let date = date.and_then(|d| DateTime::parse_from_rfc2822(d).ok());
+    date.is_some_and(|d| (d.timestamp() - now.timestamp()).abs() <= 86_400)
 }
 
 /// Read one account from the endpoint. `Ok(None)` when it has no readable
@@ -328,6 +336,22 @@ mod tests {
         assert_eq!(want.len(), "Claude Code-credentials-".len() + 8);
         assert_eq!(decode_keychain("7b2261223a317d"), r#"{"a":1}"#);
         assert_eq!(decode_keychain(r#" {"a":1} "#), r#"{"a":1}"#);
+    }
+
+    #[test]
+    fn the_date_of_an_answer_checks_the_clock() {
+        let date = Some("Wed, 14 Oct 2026 01:20:00 GMT");
+        for (now, right) in [
+            ("2026-10-14T01:20:03Z", true),
+            ("2026-10-13T03:00:00Z", true),
+            ("2026-10-17T01:20:00Z", false),
+            ("2026-10-11T01:20:00Z", false),
+            ("1970-01-01T00:00:00Z", false),
+        ] {
+            assert_eq!(same_day(date, at(now)), right, "{now}");
+        }
+        assert!(!same_day(None, at("2026-10-14T01:20:00Z")), "not told is not right");
+        assert!(!same_day(Some("today"), at("2026-10-14T01:20:00Z")));
     }
 
     #[test]

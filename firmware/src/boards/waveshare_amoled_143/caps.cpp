@@ -14,6 +14,7 @@ static const BoardCaps caps = {
     .minimal_ui   = false,   // full animated UI
     .has_pwr_button = false, // only BOOT (PTT) and a hardware RST: pair via the 5 s touch hold
     .has_touch = true,
+    .voxel_world = VOXEL_UNTRIED,
 };
 
 const BoardCaps& board_caps(void) { return caps; }

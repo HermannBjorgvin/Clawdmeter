@@ -63,4 +63,5 @@ New animation:
 - [ ] Shown in the simulator at 480×480 and 240×240 (verifying-firmware-ui skill)
 ```
 
-Only official art goes on the device; never draw or retouch Clawd frames.
+Only official art goes on the device; never draw or retouch Clawd frames. (Voxel
+World's own movements are the one exception: "Hard rules" in `CLAUDE.md`.)

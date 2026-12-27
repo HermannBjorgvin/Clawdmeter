@@ -2,6 +2,7 @@
 // are optional and clamped.
 //   pio test -d firmware -e native -f test_payload
 #include <unity.h>
+#include <initializer_list>
 #include <string.h>
 #include <stdio.h>
 #include "payload.h"
@@ -95,6 +96,10 @@ static void test_fast_clock_fields(void) {
     TEST_ASSERT_EQUAL_UINT32(4000000000UL, d.event_seq);
     TEST_ASSERT_EQUAL_INT(3, d.sessions);
     TEST_ASSERT_TRUE(d.replay);
+    TEST_ASSERT_FALSE(d.stale);
+    TEST_ASSERT_TRUE(payload_parse("{\"s\":40,\"sl\":1,\"ok\":true}", &d, nullptr));
+    TEST_ASSERT_TRUE(d.stale);
+    TEST_ASSERT_TRUE(d.replay);
 }
 
 static void test_fast_clock_clamps(void) {
@@ -163,6 +168,58 @@ static void test_pace_marker(void) {
     TEST_ASSERT_EQUAL_INT(1, d.pace_marker);
 }
 
+static void test_voxel_world(void) {
+    UsageData d;
+    TEST_ASSERT_TRUE(payload_parse("{\"ok\":true}", &d, nullptr));
+    TEST_ASSERT_EQUAL_INT(-1, d.voxel_world);      // absent: keep the saved setting
+    TEST_ASSERT_TRUE(payload_parse("{\"vw\":1}", &d, nullptr));
+    TEST_ASSERT_EQUAL_INT(1, d.voxel_world);
+    TEST_ASSERT_TRUE(payload_parse("{\"vw\":0}", &d, nullptr));
+    TEST_ASSERT_EQUAL_INT(0, d.voxel_world);
+    TEST_ASSERT_TRUE(payload_parse("{\"vw\":7}", &d, nullptr));
+    TEST_ASSERT_EQUAL_INT(1, d.voxel_world);
+}
+
+static void test_voxel_weather(void) {
+    UsageData d;
+    TEST_ASSERT_TRUE(payload_parse("{\"vw\":1}", &d, nullptr));
+    TEST_ASSERT_EQUAL_INT(-1, d.voxel_weather);    // absent: keep the saved setting
+    TEST_ASSERT_TRUE(payload_parse("{\"wx\":0}", &d, nullptr));
+    TEST_ASSERT_EQUAL_INT(0, d.voxel_weather);
+    TEST_ASSERT_TRUE(payload_parse("{\"wx\":1}", &d, nullptr));
+    TEST_ASSERT_EQUAL_INT(1, d.voxel_weather);
+    TEST_ASSERT_TRUE(payload_parse("{\"wx\":2}", &d, nullptr));
+    TEST_ASSERT_EQUAL_INT(2, d.voxel_weather);
+    TEST_ASSERT_TRUE(payload_parse("{\"wx\":3}", &d, nullptr));
+    TEST_ASSERT_EQUAL_INT(0, d.voxel_weather);     // rain, one day: clear until then
+    TEST_ASSERT_TRUE(payload_parse("{\"wx\":-1}", &d, nullptr));
+    TEST_ASSERT_EQUAL_INT(0, d.voxel_weather);
+}
+
+static void test_town(void) {
+    UsageData d;
+    TEST_ASSERT_TRUE(payload_parse("{\"vw\":1}", &d, nullptr));
+    TEST_ASSERT_EQUAL_INT(-1, d.town);             // absent: not known, never the 17th century
+    TEST_ASSERT_EQUAL_INT(-1, d.wear);
+    TEST_ASSERT_TRUE(payload_parse("{\"tn\":0,\"wn\":0}", &d, nullptr));
+    TEST_ASSERT_EQUAL_INT(0, d.town);
+    TEST_ASSERT_EQUAL_INT(0, d.wear);
+    TEST_ASSERT_TRUE(payload_parse("{\"tn\":2500,\"wn\":60}", &d, nullptr));
+    TEST_ASSERT_EQUAL_INT(2500, d.town);
+    TEST_ASSERT_EQUAL_INT(60, d.wear);
+    TEST_ASSERT_TRUE(payload_parse("{\"tn\":70000,\"wn\":300}", &d, nullptr));
+    TEST_ASSERT_EQUAL_INT(5999, d.town);
+    TEST_ASSERT_EQUAL_INT(100, d.wear);
+    TEST_ASSERT_TRUE(payload_parse("{\"tn\":-4,\"wn\":-4}", &d, nullptr));
+    TEST_ASSERT_EQUAL_INT(0, d.town);
+    TEST_ASSERT_EQUAL_INT(0, d.wear);
+    for (const char* bad : {"{\"tn\":null,\"wn\":null}", "{\"tn\":\"x\",\"wn\":\"9\"}", "{\"tn\":[1],\"wn\":{}}", "{\"tn\":true,\"wn\":true}"}) {
+        TEST_ASSERT_TRUE(payload_parse(bad, &d, nullptr));
+        TEST_ASSERT_EQUAL_INT(-1, d.town);
+        TEST_ASSERT_EQUAL_INT(-1, d.wear);
+    }
+}
+
 static void test_screensaver(void) {
     UsageData d;
     TEST_ASSERT_TRUE(payload_parse("{\"ok\":true}", &d, nullptr));
@@ -194,7 +251,7 @@ static void test_reset_time(void) {
     TEST_ASSERT_EQUAL_INT(RESET_TIME_COUNTDOWN, d.reset_time);   // a mode this firmware doesn't know
 }
 
-// `lt`: the time for the reset lines alone, while the title clock is off;
+// `lt`: the time for the reset lines and Voxel World, while the title clock is off;
 // `so`/`wo`: a daylight-saving change before each reset.
 static void test_reset_time_keys(void) {
     UsageData d;
@@ -245,6 +302,9 @@ static void test_button_actions(void) {
     TEST_ASSERT_EQUAL_INT(4, d.btn_primary);
     TEST_ASSERT_EQUAL_INT(0, d.btn_secondary);
     TEST_ASSERT_EQUAL_INT(1, d.btn_pwr);
+    TEST_ASSERT_TRUE(payload_parse("{\"k1\":8,\"k3\":9}", &d, nullptr));
+    TEST_ASSERT_EQUAL_INT(8, d.btn_primary);       // World / meters, the last preset
+    TEST_ASSERT_EQUAL_INT(-1, d.btn_pwr);
     // A Ctrl+Shift+M chord, a held Ctrl+Space, play/pause.
     TEST_ASSERT_TRUE(payload_parse("{\"k1\":66320,\"k2\":69932,\"k3\":131277}", &d, nullptr));
     TEST_ASSERT_EQUAL_INT(0x10310, d.btn_primary);
@@ -465,6 +525,9 @@ int main(void) {
     RUN_TEST(test_liveliness);
     RUN_TEST(test_attention_animation);
     RUN_TEST(test_pace_marker);
+    RUN_TEST(test_voxel_world);
+    RUN_TEST(test_voxel_weather);
+    RUN_TEST(test_town);
     RUN_TEST(test_screensaver);
     RUN_TEST(test_reset_time);
     RUN_TEST(test_reset_time_keys);

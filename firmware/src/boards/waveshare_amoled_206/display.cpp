@@ -1,4 +1,6 @@
 #include "../../hal/display_hal.h"
+#include "../../hal/panel_stream.h"
+#include "../common/lent_bus.h"
 #include "board.h"
 #include <Arduino.h>
 #include <Arduino_GFX_Library.h>
@@ -9,11 +11,13 @@ namespace CLAWD_BOARD {
 // LCD_RESET is a direct GPIO; board_init() pulses it before this driver runs,
 // so we hand the GFX driver GFX_NOT_DEFINED.
 
-static Arduino_DataBus* bus = nullptr;
+#define CO5300_COL_OFFSET  23   // see display_hal_init()
+
+static LentQspi* bus = nullptr;
 static Arduino_CO5300*  gfx = nullptr;
 
 void display_hal_init(void) {
-    bus = new Arduino_ESP32QSPI(
+    bus = new LentQspi(
         LCD_CS, LCD_SCLK, LCD_SDIO0, LCD_SDIO1, LCD_SDIO2, LCD_SDIO3);
     // CO5300 constructor: (bus, rst, rotation, w, h, col_off1, row_off1, col_off2, row_off2)
     // col_offset1 = 22: the 2.06" panel exposes its 410-wide viewport at a 22-pixel
@@ -22,7 +26,13 @@ void display_hal_init(void) {
     // through on the right. Value matches Waveshare's reference Mylibrary.
     gfx = new Arduino_CO5300(
         bus, GFX_NOT_DEFINED /* reset pulsed in board_init */, 0,
-        LCD_WIDTH, LCD_HEIGHT, 23, 0, 0, 0);
+        LCD_WIDTH, LCD_HEIGHT, CO5300_COL_OFFSET, 0, 0, 0);
+}
+
+const PanelStream* display_hal_stream(void) {
+    static const PanelStream panel = {.wire = PanelStream::QSPI, .carries_on = true, .at = {{CO5300_COL_OFFSET, 0}},
+                                      .lend = [](void (*finish)(void)) { lend_bus(bus, gfx, finish); }, .cs = LCD_CS};
+    return &panel;
 }
 
 void display_hal_begin(void) {

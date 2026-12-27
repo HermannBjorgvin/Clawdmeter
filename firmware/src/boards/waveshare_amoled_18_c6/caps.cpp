@@ -7,6 +7,7 @@ static const BoardCaps caps = {
     .name = BOARD_NAME,
     .width = LCD_WIDTH,
     .height = LCD_HEIGHT,
+    .corner_px = 58,         // measured on Waveshare's size picture, +-3
     .button_count = 1,
     .has_battery = true,
     .has_imu = true,

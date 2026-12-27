@@ -1,4 +1,6 @@
 #include "../../hal/display_hal.h"
+#include "../../hal/panel_stream.h"
+#include "../common/lent_bus.h"
 #include "board.h"
 #include <Arduino.h>
 #include <Arduino_GFX_Library.h>
@@ -10,17 +12,23 @@ namespace CLAWD_BOARD {
 // LEDC PWM on the backlight GPIO; the panel rail itself is PM1-gated in
 // board_init(), which runs first.
 
-static Arduino_DataBus* bus = nullptr;
+static LentSpi*        bus = nullptr;
 static Arduino_ST7789*  gfx = nullptr;
 
 void display_hal_init(void) {
-    bus = new Arduino_ESP32SPI(LCD_DC, LCD_CS, LCD_SCLK, LCD_MOSI,
-                               GFX_NOT_DEFINED /* no MISO */);
+    bus = new LentSpi(LCD_DC, LCD_CS, LCD_SCLK, LCD_MOSI);
     // 135x240 window of the 240x320 GRAM: column offset 52 (53 on the far
     // edge), row offset 40 — the classic ST7789 135x240 mapping, matching
     // M5GFX's offset_x=52 / offset_y=40 for this board. IPS → inversion on.
     gfx = new Arduino_ST7789(bus, LCD_RST, 0 /* rotation */, true /* ips */,
                              LCD_WIDTH, LCD_HEIGHT, 52, 40, 53, 40);
+}
+
+const PanelStream* display_hal_stream(void) {
+    static const PanelStream panel = {.wire = PanelStream::SPI, .carries_on = false, .turns = false, .at = {{52, 40}},
+                                      .lend = [](void (*finish)(void)) { lend_bus(bus, gfx, finish); },
+                                      .cs = LCD_CS, .dc = LCD_DC, .mode = SPI_MODE3, .hz = 40000000};
+    return &panel;
 }
 
 void display_hal_begin(void) {

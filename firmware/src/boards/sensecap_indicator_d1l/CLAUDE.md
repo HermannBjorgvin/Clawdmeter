@@ -10,3 +10,4 @@ Seeed Studio SenseCap Indicator D1L (ST7701S 480×480 RGB parallel, FT6x36 touch
 - **The only button is the GPIO 38 user key**, wired as the PWR role (short → brightness, hold ~3 s and release → pair). There is no BOOT/primary button, so `input_hal_is_held()` is always false and there is no push to talk.
 - No PMU, battery, IMU or audio path.
 - Use `device_console()` for diagnostics. The USB port's CH340 is on UART0 (GPIO 43/44). Native S3 USB on GPIO 19/20 goes to the RP2040, so a computer never sees it.
+- Voxel World (`VOXEL_UNTRIED`, on with `voxel 1` over serial): `display_hal_stream()` hands it the frame buffer (`common/rgb_stream.h`), `mounted` 2: the panel is upside down. It has only run against an emulated panel (`tools/voxel/wires.py`).

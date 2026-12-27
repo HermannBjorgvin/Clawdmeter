@@ -29,14 +29,26 @@ static uint32_t   quiet_hours_set_ms = 0;
 static bool       computer_linked = false;
 static uint32_t   computer_gone_since_ms = 0;
 
-static uint8_t panel_level = DISPLAY_DEFAULT_BRIGHTNESS;   // what idle last set
+static uint8_t panel_level = DISPLAY_DEFAULT_BRIGHTNESS;   // what idle last set, before idle_dim
+static float   dimmed = 1;
+
+uint8_t idle_panel_brightness(void) {
+    const uint8_t level = (uint8_t)(panel_level * dimmed + 0.5f);
+    return panel_level && !level ? 1 : level;   // dimmed is never dark
+}
 
 static void apply_brightness(uint8_t b) {
     panel_level = b;
-    display_hal_set_brightness(b);
+    display_hal_set_brightness(idle_panel_brightness());
 }
 
-uint8_t idle_panel_brightness(void) { return panel_level; }
+void idle_dim(float part) {
+    const uint8_t was = idle_panel_brightness();
+    dimmed = part;
+    if (idle_panel_brightness() != was) display_hal_set_brightness(idle_panel_brightness());
+}
+
+uint32_t idle_input_ago_ms(void) { return millis() - last_input_ms; }
 
 static void begin_fade(uint8_t to, uint32_t now) {
     fade_from = (to == 0) ? awake_brightness : 0;
@@ -63,6 +75,11 @@ void idle_set_quiet_hours(QuietHours q) {
 void idle_set_computer_linked(bool linked) {
     if (computer_linked && !linked) computer_gone_since_ms = millis();
     computer_linked = linked;
+}
+
+bool idle_quiet_hours_next(int* begins_in_min, int* ends_in_min) {
+    return sleep_mode == DISPLAY_SLEEP_QUIET_HOURS &&
+           quiet_hours_next(quiet_hours, (millis() - quiet_hours_set_ms) / 60000UL, begins_in_min, ends_in_min);
 }
 
 bool idle_in_quiet_hours(void) {

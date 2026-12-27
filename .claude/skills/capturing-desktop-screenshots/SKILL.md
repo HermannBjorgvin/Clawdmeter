@@ -49,6 +49,7 @@ frames.
 | `--week PCT` | The weekly meter at PCT % (default 62) |
 | `--hooks-preview`, `--shop`, `--advanced` | Hooks file preview, board shop links, advanced settings |
 | `--buttons custom`, `--edit primary\|secondary\|pwr`, `--record` | A held shortcut on the secondary button and a media key on PWR; a button's editor open; it listening for a shortcut |
+| `--voxel off\|on\|snow` | The connected board can draw Voxel World, so the Device page offers its switch, off or on, or on with Snow as its weather |
 | `--firmware-skipped` | The fake firmware release skipped, as the Overview's "Skip this update" does: no Overview nudge or Flash badge, the Device page still offers it |
 | `--width PX`, `--height PX` | A wider or narrower window (default 880, at least 720), or a taller one (default 640) so a long page fits one capture |
 

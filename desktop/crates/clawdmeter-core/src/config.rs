@@ -385,6 +385,51 @@ impl ResetTime {
     }
 }
 
+/// `voxel_weather`: the weather over Clawd's home in Voxel World.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum VoxelWeather {
+    /// Always clear.
+    Off,
+    /// The device makes its own from the local date and hour (default).
+    #[default]
+    Random,
+    /// It snows and stays white.
+    Snow,
+}
+
+impl VoxelWeather {
+    /// Every option, in the order the Device page shows them.
+    pub const ALL: [VoxelWeather; 3] = [VoxelWeather::Off, VoxelWeather::Random, VoxelWeather::Snow];
+
+    /// Parse a config value; anything unknown is `Random`.
+    pub fn parse(v: &str) -> Self {
+        match v.trim().to_ascii_lowercase().as_str() {
+            "off" => VoxelWeather::Off,
+            "snow" => VoxelWeather::Snow,
+            _ => VoxelWeather::Random,
+        }
+    }
+
+    /// The config-file spelling.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            VoxelWeather::Off => "off",
+            VoxelWeather::Random => "random",
+            VoxelWeather::Snow => "snow",
+        }
+    }
+
+    /// The payload's `wx` (`firmware/src/voxel/voxel.h`), where 3 and 4 are
+    /// kept for rain and mist.
+    pub fn code(self) -> u8 {
+        match self {
+            VoxelWeather::Off => 0,
+            VoxelWeather::Random => 1,
+            VoxelWeather::Snow => 2,
+        }
+    }
+}
+
 /// A time of day to the minute, 24-hour, spelled `23:00` in the config.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TimeOfDay(u16);
@@ -780,6 +825,12 @@ pub struct Settings {
     pub attention_anim: AttentionAnim,
     /// Pace marker on the device's usage bars (`pm`, default off).
     pub pace_marker: bool,
+    /// The device's block-world look (`voxel_world`, sent as `vw` to a board
+    /// that can draw it, default off).
+    pub voxel_world: bool,
+    /// The weather in Voxel World (`voxel_weather`, sent as `wx` to the same
+    /// boards, default random).
+    pub voxel_weather: VoxelWeather,
     /// How the device's meters say when a window resets (`rt`, default
     /// the countdown).
     pub reset_time: ResetTime,
@@ -918,6 +969,12 @@ fn on_off(v: Option<&str>, default: bool) -> bool {
     }
 }
 
+/// `voxel_world` is written `true` or `false`; `on` counts too, as the other
+/// switches are written.
+fn parse_true(v: &str) -> bool {
+    matches!(v.trim().to_ascii_lowercase().as_str(), "true" | "on")
+}
+
 impl Settings {
     /// Every account: the Claude Code folders, then the Codex ones (`true`).
     pub fn accounts(&self) -> impl Iterator<Item = (&PathBuf, bool)> {
@@ -999,6 +1056,8 @@ impl Settings {
             liveliness: cfg.get("liveliness").map(parse_liveliness).unwrap_or(DEFAULT_LIVELINESS),
             attention_anim: cfg.get("attention_anim").map(AttentionAnim::parse).unwrap_or_default(),
             pace_marker: on_off(cfg.get("pace_marker"), false),
+            voxel_world: cfg.get("voxel_world").is_some_and(parse_true),
+            voxel_weather: cfg.get("voxel_weather").map(VoxelWeather::parse).unwrap_or_default(),
             reset_time: cfg.get("reset_time").map(ResetTime::parse).unwrap_or_default(),
             screensaver: cfg.get("screensaver").map(ScreensaverAfter::parse).unwrap_or_default(),
             tap_face: on_off(cfg.get("tap_face"), true),
@@ -1175,6 +1234,12 @@ impl Settings {
         }
         if current.liveliness != self.liveliness {
             cfg.set("liveliness", &self.liveliness.to_string());
+        }
+        if current.voxel_world != self.voxel_world {
+            cfg.set("voxel_world", if self.voxel_world { "true" } else { "false" });
+        }
+        if current.voxel_weather != self.voxel_weather {
+            cfg.set("voxel_weather", self.voxel_weather.as_str());
         }
         if current.attention_anim != self.attention_anim {
             cfg.set("attention_anim", self.attention_anim.as_str());
@@ -1723,6 +1788,47 @@ mod tests {
         s.pace_marker = true;
         s.apply_to(&mut cfg, &paths());
         assert_eq!(cfg.get("pace_marker"), Some("on"));
+    }
+
+    #[test]
+    fn voxel_world() {
+        assert!(!settings("").voxel_world, "off by default");
+        assert!(settings("voxel_world = true\n").voxel_world);
+        assert!(settings("voxel_world = on\n").voxel_world, "written like the other switches");
+        assert!(!settings("voxel_world = false\n").voxel_world);
+
+        let mut cfg = ConfigFile::parse("");
+        let mut s = Settings::from_config(&cfg, &paths(), None);
+        s.apply_to(&mut cfg, &paths());
+        assert!(cfg.get("voxel_world").is_none(), "the default stays out of the file");
+        for (on, text) in [(true, "true"), (false, "false")] {
+            s.voxel_world = on;
+            s.apply_to(&mut cfg, &paths());
+            assert_eq!(cfg.get("voxel_world"), Some(text));
+        }
+    }
+
+    #[test]
+    fn voxel_weather() {
+        assert_eq!(settings("").voxel_weather, VoxelWeather::Random);
+        assert_eq!(settings("voxel_weather = Off\n").voxel_weather, VoxelWeather::Off);
+        assert_eq!(settings("voxel_weather = snow\n").voxel_weather, VoxelWeather::Snow);
+        assert_eq!(settings("voxel_weather = rain\n").voxel_weather, VoxelWeather::Random);
+        let codes: Vec<u8> = VoxelWeather::ALL.iter().map(|w| w.code()).collect();
+        assert_eq!(codes, [0, 1, 2]);
+        for w in VoxelWeather::ALL {
+            assert_eq!(VoxelWeather::parse(w.as_str()), w, "round trip");
+        }
+
+        let mut cfg = ConfigFile::parse("");
+        let mut s = Settings::from_config(&cfg, &paths(), None);
+        s.apply_to(&mut cfg, &paths());
+        assert!(cfg.get("voxel_weather").is_none(), "the default stays out of the file");
+        for w in [VoxelWeather::Snow, VoxelWeather::Off, VoxelWeather::Random] {
+            s.voxel_weather = w;
+            s.apply_to(&mut cfg, &paths());
+            assert_eq!(cfg.get("voxel_weather"), Some(w.as_str()));
+        }
     }
 
     #[test]

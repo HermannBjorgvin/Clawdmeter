@@ -1,4 +1,7 @@
 #include "mascot.h"
+#include "mascot_line.h"
+#include "ui_round.h"
+#include "performer.h"
 #include "clawd_anim.h"
 #include "clawd_policy.h"
 #include "splash_geometry.h"
@@ -92,10 +95,11 @@ static void render(const ClawdAnim* a, uint16_t f, bool mirror, lv_image_dsc_t* 
     const int w = a->w * c, h = a->h * c;
     uint16_t* color = (uint16_t*)b;
     uint8_t*  alpha = b + (size_t)w * h * 2;
-    const uint8_t* src = clawd_frame(a, f);
+    uint8_t src[CLAWD_ART_W];
     for (int gy = 0; gy < a->h; gy++) {
+        clawd_frame_row(a, f, gy, src);
         for (int gx = 0; gx < a->w; gx++) {
-            uint8_t code = src[gy * a->w + (mirror ? a->w - 1 - gx : gx)];
+            uint8_t code = src[mirror ? a->w - 1 - gx : gx];
             uint16_t col = (code && code < CLAWD_PALETTE_SIZE) ? a->palette[code] : 0;
             uint8_t  al  = code ? 255 : 0;
             for (int dy = 0; dy < c; dy++) {
@@ -142,6 +146,7 @@ static void draw_lurk(void) {
 }
 
 void mascot_repaint(void) {
+    if (line_on()) return line_repaint();
     switch (mode) {
     case M_AWAY:                                      return;
     case M_LURK:                                      draw_lurk(); return;
@@ -227,7 +232,9 @@ static void lurk_start(void) {
 }
 
 // ─── API ─────────────────────────────────────────────────────────────────────
+// On a round panel he lives on the line instead (mascot_line.cpp).
 lv_obj_t* mascot_create(lv_obj_t* parent, int sx, int feet, int c) {
+    if (round_on()) return line_create(parent, round_middle(), feet, c);
     cell = c; slot_x = sx; feet_y = feet;
     const BoardCaps& caps = board_caps();
     const DisplayGeometry g = display_geometry();
@@ -294,6 +301,7 @@ lv_obj_t* mascot_create(lv_obj_t* parent, int sx, int feet, int c) {
 }
 
 void mascot_destroy(void) {
+    if (line_on()) line_destroy();
     if (big_img) lv_obj_delete(big_img);
     if (img) lv_obj_delete(img);
     img = big_img = NULL;
@@ -306,30 +314,42 @@ void mascot_destroy(void) {
     act_left = 0;
 }
 
-bool mascot_seated(void)  { return img && mode == M_SEATED; }
+bool mascot_seated(void)  { return line_on() ? line_seated() : img && mode == M_SEATED; }
 // Without a corner sprite (allocation failed, static logo instead) he counts
 // as away, so the director's beats never wait on him.
-bool mascot_away(void)    { return !img || mode == M_AWAY; }
-bool mascot_busy(void)    { return img && mode != M_SEATED && mode != M_AWAY && mode != M_HELD; }
-bool mascot_acting(void)  { return img && mode == M_ACT; }
+bool mascot_away(void)    { return line_on() ? line_away() : !img || mode == M_AWAY; }
+bool mascot_busy(void)    { return line_on() ? line_busy() : img && mode != M_SEATED && mode != M_AWAY && mode != M_HELD; }
+bool mascot_acting(void)  { return line_on() ? line_acting() : img && mode == M_ACT; }
 bool mascot_free(void) {
+    if (line_on()) return line_free();
     return img && !minimal && (mode == M_SEATED || (mode == M_ACT && act_auto));
 }
+bool mascot_performs(void) { return line_on(); }
+bool mascot_perform_group(int group, uint32_t loop_ms, bool calm) {
+    if (!line_on()) return false;
+    const char* name = performer_pick(group, calm, line_fits);
+    while (!name && !calm && --group >= 0) name = performer_pick(group, false, line_fits);           // none of these fits between the texts: something lower
+    return name && line_perform(name, loop_ms);
+}
 bool mascot_out(void) {
+    if (line_on()) return line_out();
     return img && !minimal &&
            (mode == M_LURK || mode == M_AWAY || (mode == M_WALK && after != AFTER_BIG));
 }
 bool mascot_in_attention(void) {
+    if (line_on()) return line_in_attention();
     return attn || mode == M_BIG_IN || mode == M_BIG_ACT || mode == M_BIG_OUT ||
            mode == M_HELD || mode == M_SEAT_ATTN || (mode == M_WALK && after == AFTER_BIG);
 }
 
 void mascot_autonomy(bool on) {
+    if (line_on()) return line_autonomy(on);
     autonomy = on;
     if (on && mode == M_SEATED) seated_since = millis();
 }
 
 bool mascot_act(const char* name, uint8_t times, bool snappy, uint16_t speed_pct) {
+    if (line_on()) return line_act(name, times, snappy, speed_pct);
     if (!img || minimal) return false;
     if (!(mode == M_SEATED || (mode == M_ACT && act_auto))) return false;
     const ClawdAnim* a = clawd_anim(name);
@@ -350,6 +370,7 @@ bool mascot_act(const char* name, uint8_t times, bool snappy, uint16_t speed_pct
 }
 
 void mascot_leave(uint16_t spd) {
+    if (line_on()) return line_leave(spd);
     if (!img || minimal) return;
     if (mode == M_AWAY) return;
     if (mode == M_LURK) {            // finish the peek (no slower than asked), then stay out
@@ -368,6 +389,7 @@ void mascot_leave(uint16_t spd) {
 }
 
 void mascot_return(int from_side, uint16_t spd) {
+    if (line_on()) return line_return(spd);
     if (!img) return;
     if (mode == M_WALK && after != AFTER_SEAT) {   // still leaving: turn around
         walk_to(slot_x, spd, AFTER_SEAT);
@@ -380,6 +402,7 @@ void mascot_return(int from_side, uint16_t spd) {
 }
 
 bool mascot_lurk(void) {
+    if (line_on()) return line_stroll();
     if (!img || minimal || !big_img || mode != M_SEATED) return false;
     last_act = "lurking";
     walk_to(off_left_x(), 100, AFTER_LURK);
@@ -387,6 +410,7 @@ bool mascot_lurk(void) {
 }
 
 bool mascot_hurry_home(void) {
+    if (line_on()) return line_hurry_home();
     if (!img || minimal) return false;
     switch (mode) {
     case M_SEATED:
@@ -414,6 +438,7 @@ bool mascot_hurry_home(void) {
 }
 
 void mascot_place_away(void) {
+    if (line_on()) return line_place_away();
     if (!img) return;
     stay_away = false;
     hurry = false;
@@ -424,6 +449,7 @@ void mascot_place_away(void) {
 }
 
 void mascot_reset(void) {
+    if (line_on()) return line_reset();
     if (!img) return;
     attn = false;
     stay_away = false;
@@ -432,12 +458,59 @@ void mascot_reset(void) {
     seat();
 }
 
+MascotPlace mascot_place(void) {
+    if (line_on()) return line_place();
+    MascotPlace p = {};
+    p.home = slot_x + (walk_anim ? walk_anim->w * cell / 2 : 0);
+    p.home_feet = p.feet = feet_y;
+    p.home_cell = p.cell = cell;
+    p.x = p.home;
+    if (!img || !anim) return p;
+    switch (mode) {
+    case M_SEATED: case M_ACT: case M_HELD: case M_SEAT_ATTN: p.here = MascotPlace::SEAT; break;
+    case M_WALK:                                              p.here = MascotPlace::WALKS; break;
+    case M_BIG_IN: case M_BIG_ACT: case M_BIG_OUT:
+        p.here = MascotPlace::WALKS;
+        p.large = true;
+        break;
+    case M_AWAY: case M_LURK: return p;
+    }
+    p.left = p.large ? mode == M_BIG_OUT : facing < 0;
+    if (p.large) {
+        p.cell = big_cell;
+        p.feet = big_feet_y;
+        p.x = big_x0 + big_dx + anim->ox * big_cell + anim->w * big_cell / 2;
+    } else p.x = x + anim->w * cell / 2;
+    if (mode == M_ACT) {
+        int empty = 0;                 // rows from the lowest up
+        for (bool any = false; empty < anim->h; empty++) {
+            uint8_t cells[CLAWD_ART_W];
+            clawd_frame_row(anim, frame, anim->h - 1 - empty, cells);
+            for (int c = 0; c < anim->w; c++) any |= cells[c] != 0;
+            if (any) break;
+        }
+        p.up = empty < anim->h ? empty : 0;
+    }
+    return p;
+}
+
+const uint8_t* mascot_looks_in(int* px, int* py, int* w, int* h) {
+    if (!img || !big_img || mode != M_LURK) return NULL;
+    *px = right_edge(lurk_feet_y) - anim->w * lurk_cell;
+    *py = lurk_feet_y - anim->h * lurk_cell;
+    *w = big_dsc.header.w;
+    *h = big_dsc.header.h;
+    return big_dsc.data;
+}
+
 void mascot_set_minimal(bool on) {
+    if (line_on()) return line_set_minimal(on);
     minimal = on;
     mascot_reset();
 }
 
 void mascot_attention(bool on, bool to_seat) {
+    if (line_on()) return line_attention(on, to_seat);
     if (!img || on == attn) return;
     attn = on;
     attn_to_seat = on || to_seat;
@@ -510,6 +583,7 @@ static void seated_tick(uint32_t now) {
 }
 
 void mascot_tick(void) {
+    if (line_on()) return line_tick();
     if (!img || !anim) return;
     const uint32_t now = millis();
     if (mode == M_SEATED) {

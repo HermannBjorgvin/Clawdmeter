@@ -17,6 +17,8 @@ writes them to the device over BLE.
 - `tools/`: asset converters, `ci/` (release and manifest scripts, with
   unittests), `packaging/`. `research/clawd-official/`: the official Clawd
   animation archive.
+- `tools/voxel/`: Voxel World's renderer on a laptop: previews, checks and
+  the generator of its data.
 - `docs/simulator.md`: simulator manual; `docs/sim-grid.md`: every panel at
   once (`tools/simgrid/`).
 
@@ -104,7 +106,7 @@ The app writes one complete JSON object per write to RX
 500. Every write is a full update. Fields and UUIDs: `docs/protocol.md`.
 
 - Usage: `s sr w wr wf st acct tp pd rd t tf lt so wo c ok` (`lt`: the time
-  for the reset lines alone, sent instead of `t` while the clock is off;
+  for the reset lines and Voxel World, sent instead of `t` while the clock is off;
   `so`/`wo`: minutes the clock moves before each reset, daylight saving). `sr`/`wr` = -1 means not
   started or unknown. `wf` is Fable's weekly % of its own limit, drawn
   inside the weekly bar at half its width (`FABLE_WEEKLY_SHARE_PCT` on both
@@ -132,12 +134,22 @@ The app writes one complete JSON object per write to RX
 - Fast clock: `a` (activity 0–3), `e` + `es` (event `p`/`s`/`b` and its
   sequence), `n` (active sessions). `rp:1` marks the usage numbers as a replay
   (heartbeats and writes between polls): the rate math and reset detector skip
-  them, but a new `es` in the same write still fires.
+  them, but a new `es` in the same write still fires. `sl:1` marks them as stale
+  (the app missed its last polls): the device dims them, however recent the
+  write, and treats them as a replay with or without `rp`.
 - Device settings, on every data payload: `k1`/`k2`/`k3` (what the
-  primary, secondary and PWR buttons do: presets 0–7, keyboard shortcuts
+  primary, secondary and PWR buttons do: presets 0–8, keyboard shortcuts
   and media keys as bit fields, `button_action.h`), `lv` (liveliness 1–5), `aa`
   (attention animation seconds: 120, 30, 10, 0 = off; only his animation,
-  not the alert), `pm` (pace marker on the usage bars, `pace.h`), `rt`
+  not the alert), `pm` (pace marker on the usage bars, `pace.h`), `vw` (Voxel
+  World, the block-world look, 1 or 0: sent only to a board whose INFO has `vw:1`;
+  a tap, button preset 8 or, without touch, a double press goes between it and
+  the meters), `wx` (the weather there, sent with `vw`: 0 clear, 1 random from
+  the date and hour, 2 snow; `world_weather.c`), `tn` and `wn` (the town there, 0–5999, century *
+  1000 + how far it is built towards the next, and how much it has crumbled,
+  0–100: counted by the app from the work done with Claude, only shown by the
+  device, which keeps the last; absent = not known, never 0;
+  `world_town.h`), `rt`
   (the reset lines: countdown, time or both, `reset_time.h`), `ss`
   (screensaver quiet minutes, 0 = never), `pk` (face on tap), `ds` (display
   sleep: 0 never, 1 through the quiet hours, 2 with the computer; with 1,
@@ -152,7 +164,8 @@ The app writes one complete JSON object per write to RX
   colour, 6 hex digits, `fable.h`). The device keeps them in NVS
   (`clawd_prefs.cpp`) so they apply from boot.
 - Firmware updates over Bluetooth: INFO (`…-0005`, read: JSON `env ver rev
-  ota otav shot`, `ota` the update slot's bytes, 0 = USB only) and OTA (`…-0006`,
+  ota otav shot`, `ota` the update slot's bytes, 0 = USB only; `vw:1` on a board that
+  can draw Voxel World, `2` on one that should but where nobody has seen it, absent on others) and OTA (`…-0006`,
   binary frames, the owner only); replies go on TX with a first byte ≥ 0x80.
   `docs/protocol.md` "Firmware updates", `firmware/src/ota*.cpp`,
   `clawdmeter-ble`'s `ota.rs`. Nothing is written until someone taps the
@@ -169,7 +182,9 @@ The app writes one complete JSON object per write to RX
   `clawdmeter-ble`'s `shot.rs`. `clawdmeter screenshot out.png` asks the
   running app; the `capturing-device-screenshots` skill falls back to it
   with no board on USB. Boards without PSRAM can't take one either way.
-- Device → app: `0x01` on REQ (`…-0004`) when it has no data yet;
+- Device → app: `0x01` on REQ (`…-0004`) when it has no data yet; on TX, after
+  each write, `{"ack":true}`, or `{"err":true}` when it couldn't parse it (the
+  app then sends everything again, at most three times in a row);
   `{"dismiss":true}` on TX (`…-0003`) when a tap or the 2-minute timeout ends
   an alert; `{"next":true}` on TX when a Next account button (preset 7) is
   pressed, and the app saves the next `device_account`. The app clears its own alert and doesn't echo a clear back. Alerts
@@ -184,7 +199,11 @@ Adding or renaming a key means changing both sides: `clawdmeter-core`'s
 
 - **No `#ifdef BOARD_*` in shared firmware code.** Use `BoardCaps`, the HAL
   or a per-board file.
-- **One Clawd on screen, ever** (`firmware/CLAUDE.md` gotcha 2).
+- **One Clawd on screen, ever** (`firmware/CLAUDE.md` gotcha 2). In Voxel World
+  there is still one *him*; the other Clawds there are extras: the band and the
+  dancers of the jazz club, and the small ones who build the town, play ball
+  with him in the first ages and fill the stands of the track, the pitch and the
+  court.
 - **No data is never a zero.** The firmware feeds only `ok && !rp` payloads to
   the rate math and reset detector; in the app a failed poll is never a 0 %
   reading.
@@ -196,7 +215,13 @@ Adding or renaming a key means changing both sides: `clawdmeter-core`'s
   attack/strike/ring) in code, docs, commits and PRs. Never name or hint at
   what inspired it, and add no credit line for it.
 - **Clawd sprite art comes only from the official animations** in
-  `research/clawd-official/`; never draw or retouch sprite frames. The
+  `research/clawd-official/`; never draw or retouch sprite frames.
+  One exception, for Voxel World only: new movements in `tools/voxel/moves/`, made
+  from official drawings, with a new pose only where no official one exists, in
+  the official proportions and colours. They never go into `firmware/art/clawd/`
+  or onto the meters. The extras there are official drawings too, the small ones
+  the Micro Painter (`painter()` in `town_kit.py`), who may wear a hat and hold a
+  tool but is never changed himself. The
   palette's Clawd colour swaps his body orange at draw time
   (`theme_clawd_art`) and leaves the frames as published. The large
   screensaver face is the exception: it's built from LVGL shapes and may be
@@ -241,7 +266,8 @@ Workflows in `.github/workflows/`:
 
 - `firmware.yml` builds one app per family, packages the USB layouts and
   presets, and verifies the `shared-catalog` artifact. It runs native,
-  registry and packaging tests and captures a headless simulator screenshot.
+  registry and packaging tests, the quick checks of Voxel World on four panels
+  (`tools/voxel/`), and captures a headless simulator screenshot.
 - `desktop.yml`: fmt, clippy and workspace tests on Linux; core tests on
   macOS and Windows, plus workspace clippy on macOS.
 - `release.yml`: runs on `v*` tags; see the `cutting-a-release` skill.
@@ -256,5 +282,5 @@ Project skills in `.claude/skills/`:
 - `flashing-and-probing-boards`: flash a board and run serial commands (bundled `serial_cmd.py`).
 - `capturing-desktop-screenshots`: demo window screenshots under X11 (bundled `capture.sh`).
 - `cutting-a-release`: tags, what the release builds, pre-tag and packaging checks.
-- `regenerating-firmware-assets`: fonts, RGB565A8 icons, the Clawd animation header.
+- `regenerating-firmware-assets`: fonts, RGB565A8 icons, the Clawd animations.
 - `hunting-clawd-animations`: find and archive new official Clawd animations.

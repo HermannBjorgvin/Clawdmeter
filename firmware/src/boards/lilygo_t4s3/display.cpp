@@ -1,4 +1,6 @@
 #include "../../hal/display_hal.h"
+#include "../../hal/panel_stream.h"
+#include "../common/lent_bus.h"
 #include "board.h"
 #include <Arduino.h>
 #include <Arduino_GFX_Library.h>
@@ -7,11 +9,11 @@ namespace CLAWD_BOARD {
 
 // RM690B0 native portrait — no rotation buffer needed.
 
-static Arduino_DataBus*  bus = nullptr;
+static LentQspi*  bus = nullptr;
 static Arduino_RM690B0*  gfx = nullptr;
 
 void display_hal_init(void) {
-    bus = new Arduino_ESP32QSPI(
+    bus = new LentQspi(
         LCD_CS, LCD_SCLK, LCD_SDIO0, LCD_SDIO1, LCD_SDIO2, LCD_SDIO3);
     // The visible viewport is the middle 450 columns of a 482-wide controller
     // RAM, so every transfer needs col_offset = LCD_COL_OFFSET on both
@@ -20,6 +22,13 @@ void display_hal_init(void) {
         bus, LCD_RESET, 0 /* rotation */,
         LCD_WIDTH, LCD_HEIGHT,
         LCD_COL_OFFSET, 0, LCD_COL_OFFSET, 0);
+}
+
+// Vendor code only shows the RM690B0 carrying on (0x3C) while its chip select stays low.
+const PanelStream* display_hal_stream(void) {
+    static const PanelStream panel = {.wire = PanelStream::QSPI, .carries_on = false, .at = {{LCD_COL_OFFSET, 0}},
+                                      .lend = [](void (*finish)(void)) { lend_bus(bus, gfx, finish); }, .cs = LCD_CS};
+    return &panel;
 }
 
 void display_hal_begin(void) {

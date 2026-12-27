@@ -18,6 +18,7 @@ static const BoardCaps caps = {
     .has_pwr_button = true,  // GPIO4, PWR role
     .has_touch = true,
     .legacy_gap_no_ppcp = true,
+    .voxel_world = VOXEL_UNTRIED,
 };
 
 const BoardCaps& board_caps(void) { return caps; }

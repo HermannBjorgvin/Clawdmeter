@@ -13,11 +13,11 @@ node tools/convert_official_clawd.js --verify /tmp/verify   # + per-animation PN
 
 Converts the official Anthropic Clawd animations archived in
 `research/clawd-official/` (GIFs decoded via ImageMagick, the Laptop and
-Soccer Lottie exports read directly) into a single
-`firmware/src/splash_animations.h`:
+Soccer Lottie exports read directly) into readable text, one file per
+animation in `firmware/art/clawd/` (its README has the format):
 
-- frames as bounding-box crops on the shared 55×37 art stage, one byte per
-  cell into a per-animation ≤16-color RGB565 palette (index 0 = background)
+- frames as bounding-box crops on the shared 55×37 art stage, one letter per
+  cell into a per-animation palette of up to 15 colors (`.` = background)
 - per-frame hold in ms, with consecutive duplicate frames collapsed
 - a detected loop region per animation (gait cycles, scene middles) that the
   engine can hold or release for walk-to-target and timed scenes
@@ -27,7 +27,7 @@ Soccer Lottie exports read directly) into a single
 
 See `research/clawd-official/CLAUDE.md` for asset provenance and the format
 details, and `--in` / `--out` to override paths. Rebuild firmware after
-running.
+running; the build packs the frames itself (`firmware/pack_clawd.py`).
 
 ## Icons
 
@@ -38,6 +38,17 @@ node tools/png_to_lvgl.js input.png symbol_name [W_MACRO] [H_MACRO] [--tint=RRGG
 Converts an alpha PNG to an LVGL RGB565A8 C array. Default tint is white —
 Lucide PNGs ship black-on-transparent and would render invisible without it.
 Paste the output into `firmware/src/icons.h`.
+
+## Voxel World
+
+```bash
+python3 tools/voxel/preview.py sheet out.png 1000 20000 40000   # pictures
+python3 tools/voxel/matrix.py                                   # every panel in every state, with checks
+python3 tools/voxel/gen.py                                      # how much there is; the builds make the data themselves
+```
+
+The firmware's own renderer compiled for the laptop, its checks and its data.
+Needs gcc and Pillow. See [voxel/README.md](voxel/README.md).
 
 ## Simulator grid
 

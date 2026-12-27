@@ -1,9 +1,12 @@
 #include "../../hal/display_hal.h"
+#include "../../hal/panel_stream.h"
 #include "board.h"
 #include <Arduino.h>
 #include <Arduino_GFX_Library.h>
 
 namespace CLAWD_BOARD {
+
+#include "../common/rgb_stream.h"
 
 // ST7701S uses 3-wire SPI (CS/SCLK/MOSI) for the register init sequence and
 // a 16-bit RGB parallel interface (DE/HSYNC/VSYNC/PCLK + R[4:0]/G[5:0]/B[4:0])
@@ -166,6 +169,8 @@ void display_hal_init(void) {
         spi_bus, GFX_NOT_DEFINED /* RST */,
         st7701_init_ops, sizeof(st7701_init_ops));
 }
+
+const PanelStream* display_hal_stream(void) { return rgb_stream<&panel, &gfx>(); }
 
 void display_hal_begin(void) {
     gfx->begin(GFX_NOT_DEFINED);    // speed ignored for RGB panel

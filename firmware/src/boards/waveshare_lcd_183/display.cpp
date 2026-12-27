@@ -1,4 +1,6 @@
 #include "../../hal/display_hal.h"
+#include "../../hal/panel_stream.h"
+#include "../common/lent_bus.h"
 #include "board.h"
 #include <Arduino.h>
 #include <Arduino_GFX_Library.h>
@@ -14,15 +16,22 @@ namespace CLAWD_BOARD {
 #define BL_PWM_FREQ   5000
 #define BL_PWM_BITS   8
 
-static Arduino_DataBus* bus = nullptr;
-static Arduino_GFX*     gfx = nullptr;
+static LentSpi*        bus = nullptr;
+static Arduino_ST7789* gfx = nullptr;
 
 void display_hal_init(void) {
-    bus = new Arduino_ESP32SPI(LCD_DC, LCD_CS, LCD_SCK, LCD_MOSI);
+    bus = new LentSpi(LCD_DC, LCD_CS, LCD_SCK, LCD_MOSI);
     // (bus, rst, rotation, IPS, w, h, col_off1, row_off1, col_off2, row_off2)
     gfx = new Arduino_ST7789(
         bus, LCD_RST, 0 /*rotation*/, true /*IPS*/,
         LCD_WIDTH, LCD_HEIGHT, 0, LCD_ROW_OFFSET, 0, 0);
+}
+
+const PanelStream* display_hal_stream(void) {
+    static const PanelStream panel = {.wire = PanelStream::SPI, .carries_on = false, .turns = false, .at = {{0, LCD_ROW_OFFSET}},
+                                      .lend = [](void (*finish)(void)) { lend_bus(bus, gfx, finish); },
+                                      .cs = LCD_CS, .dc = LCD_DC, .mode = SPI_MODE3, .hz = SPI_DEFAULT_FREQ};
+    return &panel;
 }
 
 void display_hal_begin(void) {

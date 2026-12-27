@@ -2,7 +2,8 @@
 
 Waveshare ESP32-S3-Touch-AMOLED-1.75 / 1.75-B (SKU 31261 / 31262): 466×466
 round CO5300, CST9217 touch, AXP2101, 16 MB flash and 8 MB octal PSRAM. Ported
-from `waveshare_amoled_175c`; see `firmware/CLAUDE.md` for shared rules.
+from `waveshare_amoled_175c`; the meters are the round panels' (`ui_round.cpp`).
+See `firmware/CLAUDE.md` for shared rules.
 
 - Differs from the 1.75C in three pins (Waveshare `pin_config.h` and BSP):
   display reset GPIO 39, touch reset GPIO 40, ES8311 MCLK GPIO 42. GPIO 1/2/3

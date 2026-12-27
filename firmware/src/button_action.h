@@ -6,7 +6,7 @@
 // Pure: no Arduino, so it runs in the native unit tests. The values are the
 // wire format; never renumber them.
 //
-//   0..7      a preset (enum below)
+//   0..8      a preset (enum below)
 //   0x10000 | hold << 12 | mods << 8 | usage
 //             a keyboard chord: `usage` is a HID keyboard usage
 //             (BTN_KEY_USAGE_MIN..BTN_KEY_USAGE_MAX), `mods` the HID modifier
@@ -28,6 +28,7 @@ enum ButtonPreset {
     BTN_ACT_ESCAPE     = 5,   // HID Escape
     BTN_ACT_BRIGHTNESS = 6,   // cycle the brightness (PWR default)
     BTN_ACT_NEXT_ACCOUNT = 7, // ask the app to show the next account ({"next":true} on TX)
+    BTN_ACT_WORLD_METERS = 8, // from Voxel World to the meters and back, as a tap does; nothing while it is off
     BTN_ACT_PRESET_COUNT
 };
 
@@ -58,6 +59,7 @@ enum ButtonKind {
     BTN_KIND_CONSUMER,     // consumer report: `consumer`
     BTN_KIND_BRIGHTNESS,
     BTN_KIND_NEXT_ACCOUNT, // tell the app: the next account on the device
+    BTN_KIND_WORLD_METERS,
 };
 
 struct ButtonBinding {
@@ -91,6 +93,31 @@ struct KeyboardHeld {
 // The 8-byte report: [modifiers, 0, key1..key6]. `extra_*` is a chord being
 // tapped on top (0 for none).
 void keyboard_report(const KeyboardHeld* held, uint8_t extra_mods, uint8_t extra_key, uint8_t out[8]);
+
+// The main button of a board without touch: while Voxel World can be shown, two
+// quick presses do what a tap does elsewhere. Keys that stay down with the
+// button go down at once all the same, so push to talk loses no word; anything
+// that is tapped waits until it is clear that no second press follows, so that
+// a double press doesn't change the brightness or send Enter on the way.
+#define BTN_DOUBLE_PRESS_MS 400   // from one press to the next
+struct MainPress {
+    bool     first;        // the second may still come
+    bool     waiting;      // the first one's action hasn't run yet
+    uint32_t at;           // when that was
+};
+enum MainPressDo {
+    MAIN_PRESS_RUN,        // the button's action, now
+    MAIN_PRESS_WAIT,       // later: main_press_due()
+    MAIN_PRESS_SWAP,       // the second one: between the world and the meters
+};
+// `on`: a double press has something to do. `can_hold`: the button reports how
+// long it is held (PWR doesn't).
+MainPressDo main_press(MainPress* m, bool on, const ButtonBinding& b, bool can_hold, uint32_t now_ms);
+// Every loop, before the next press: true once, when a waiting action is due.
+bool main_press_due(MainPress* m, uint32_t now_ms);
+// Something else took this press (a dark screen, an alert, an update's
+// question): it is no half of a double press.
+void main_press_taken(MainPress* m);
 
 // Volume repeat timing while a button is held.
 #define BTN_REPEAT_DELAY_MS    500

@@ -1,4 +1,5 @@
 #pragma once
+#include <stddef.h>
 #include "data.h"
 #include "ble.h"
 #include "reset_time.h"
@@ -20,12 +21,30 @@ void ui_tick_anim(void);
 void ui_update_ble_status(ble_state_t state, const char* name, const char* mac);
 void ui_update_battery(int percent, bool charging, bool usb_power);  // percent < 0 = no battery
 
+// What the status line has to say when it isn't a spinner word ("Connected…",
+// "Stale…", the account a switch just put here), without the glyph; "" when
+// it is one. True: it is the name of an account. For the voxel world, which
+// draws its own line; it stands in for ui_tick_anim() while the meters aren't
+// on the panel.
+bool ui_status_line(char* out, size_t len);
+
 // True while the meters show live numbers (connected, data fresh) rather than
 // the pairing hint or the stale-data idle view.
 bool ui_meters_live(void);
+// An alert is on its way onto a round panel's meters, or off them (ui_round.cpp).
+bool ui_alert_moving(void);
 
 // The pairing hint (shown while disconnected) is on screen.
 bool ui_pair_hint_visible(void);
+
+// The meters exactly as they are drawn now, read off the widgets, for the
+// change to Voxel World and back (voxel/world_change.c).
+struct VgMeters;
+void ui_measure(VgMeters* m);
+void ui_measure_word(VgMeters* m);     // only the line at the foot
+// The status line goes on with a word somebody else had up ("Pondering..."),
+// its star having turned for `ms`.
+void ui_resume_word(const char* word, float ms);
 
 enum PairHint {
     PAIR_HINT_NORMAL,    // how to pair on this board

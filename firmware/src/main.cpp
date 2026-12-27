@@ -25,12 +25,16 @@
 #include "brightness.h"
 #include "clawd_prefs.h"
 #include "perf.h"
+#include "finger.h"
+#include "slow_log.h"
 #include "pair_hold.h"
 #include "ota.h"
 #include "ota_ui.h"
 #include "display_geometry.h"
+#include "rotation_transition.h"
 #include "screenshot.h"
 #include "shot.h"
+#include "voxel/voxel.h"
 
 #include "hal/board_caps.h"
 #include "hal/display_hal.h"
@@ -55,6 +59,8 @@ static bool has_psram() {
     return true;   // simulator
 #endif
 }
+// What kept a round of loop() too long (`slow`). Only where there is memory to spare.
+static SlowClock slow;
 static uint16_t* buf1 = nullptr;
 static uint16_t* buf2 = nullptr;
 
@@ -83,10 +89,18 @@ static void rounder_cb(lv_event_t* e) {
 // touch-hold re-pair on boards without a PWR button.
 static bool touch_down = false;
 
-static void my_touch_cb(lv_indev_t* indev, lv_indev_data_t* data) {
+// The panel's one reader: LVGL's input device while the meters are up, the
+// voxel world while it is.
+static bool touch_sample(uint16_t* px, uint16_t* py) {
+    static Finger finger;
     uint16_t x, y;
     bool pressed;
+    const uint32_t t = micros();
     touch_hal_read(&x, &y, &pressed);
+    slow.within(SLOW_TOUCH, micros() - t);
+    // Only while Voxel World is on. Without it a touch is what the chip says, as it always was.
+    if (voxel_get()) pressed = finger.reading(pressed, x, y, millis());
+    else finger = {pressed, x, y, millis()};
     const bool raw_pressed = pressed;
 
     if (IDLE_WAKE_ON_TOUCH) {
@@ -114,7 +128,14 @@ static void my_touch_cb(lv_indev_t* indev, lv_indev_data_t* data) {
     }
 
     touch_down = pressed;
-    if (pressed) {
+    *px = finger.x;
+    *py = finger.y;
+    return pressed;
+}
+
+static void my_touch_cb(lv_indev_t* indev, lv_indev_data_t* data) {
+    uint16_t x, y;
+    if (touch_sample(&x, &y)) {
         data->point.x = x;
         data->point.y = y;
         data->state = LV_INDEV_STATE_PRESSED;
@@ -140,6 +161,7 @@ static bool parse_json(const char* json, UsageData* out) {
 static void clear_pairing(const char* why) {
     device_console().printf("Pair: clearing bonds (%s), advertising\n", why);
     ble_clear_bonds();
+    voxel_unpaired();
     ui_set_pair_hint(PAIR_HINT_CLEARED);
 }
 
@@ -147,6 +169,18 @@ static void clear_pairing(const char* why) {
 #define CMD_BUF_SIZE 80   // fits `theme` + the 66-digit palette
 static char cmd_buf[CMD_BUF_SIZE];
 static int cmd_pos = 0;
+
+// The rounds of loop() that took too long, and on what. "glass": what was on it.
+static void slow_print() {
+    if (!slow.log) { device_console().println("{\"slow\":null}"); return; }
+    device_console().printf("{\"slow\":%lu,\"now_ms\":%lu}\n", (unsigned long)slow.log->count, (unsigned long)millis());
+    const SlowRound* r;
+    for (int i = 0; (r = slow_round(slow.log, i)); i++) {
+        device_console().printf("{\"at_ms\":%lu,\"ms\":%.1f", (unsigned long)r->at_ms, r->us / 1000.0f);
+        for (int p = 0; p < SLOW_PARTS; p++) if (r->part[p]) device_console().printf(",\"%s\":%.1f", SLOW_NAMES[p], r->part[p] * .064f);
+        device_console().printf(",\"glass\":\"%s%s\"%s}\n", r->what & 4 ? "dark" : r->what & 2 ? "change" : r->what & 1 ? "world" : "meters", r->what & 4 && r->what & 1 ? " world" : "", r->what & 8 ? ",\"finger\":1" : "");
+    }
+}
 
 static void send_screenshot() {
     if (!screenshot_supported()) {
@@ -164,7 +198,14 @@ static void send_screenshot() {
     device_console().printf("SCREENSHOT_START %lu %lu %lu\n",
         (unsigned long)s.w, (unsigned long)s.h, (unsigned long)size);
     device_console().flush();
-    device_console().write(s.pixels, size);
+    // The USB console gives up a write when the computer doesn't read for a
+    // tenth of a second; it goes on from there.
+    uint32_t moved = millis();
+    for (uint32_t sent = 0; sent < size && millis() - moved < 3000;) {
+        const size_t n = device_console().write(s.pixels + sent, size - sent > 4096 ? 4096 : size - sent);
+        if (n) moved = millis(); else delay(5);
+        sent += n;
+    }
     device_console().flush();
     device_console().println();
     device_console().println("SCREENSHOT_END");
@@ -203,6 +244,8 @@ static void check_serial_cmd() {
             }
             else if (strcmp(cmd_buf, "info") == 0)  send_info();
             else if (strcmp(cmd_buf, "perf") == 0)  perf_print();
+            else if (strcmp(cmd_buf, "slow") == 0)  slow_print();
+            else if (strcmp(cmd_buf, "slow clear") == 0) { if (slow.log) slow.log->count = 0; }
             else if (strcmp(cmd_buf, "ble") == 0) ble_print_status();
             else if (strcmp(cmd_buf, "disconnect") == 0) ble_disconnect_all();
             else if (strcmp(cmd_buf, "unpair") == 0) {
@@ -306,6 +349,15 @@ static void check_serial_cmd() {
                 // or a button press does (USB access can flash it anyway).
                 device_console().printf("{\"ota_allow\":%s}\n", ota_allow() ? "true" : "false");
             }
+            else if (strcmp(cmd_buf, "voxel") == 0 || strncmp(cmd_buf, "voxel ", 6) == 0) {
+                // QA: `voxel [0|1|tap|stop [<s>]|go|slow <n>|next|fps|level <-2..2>|weather [<0..2>|<cover %> <fall %>]|town [<0..5999> [<wear 0..100>]|auto]|alert <text>]`
+                // (the setting until the app sends its own), and how it runs.
+                if (!voxel_command(cmd_buf[5] == ' ' ? cmd_buf + 6 : ""))
+                    device_console().println("usage: voxel [0|1|tap|stop [<s>]|go|slow <n>|next|fps|level <-2..2>|weather [<0..2>|<cover %> <fall %>]|town [<0..5999> [<wear 0..100>]|auto]|alert <text>]");
+                // As a finger: it has its effect before anything that comes after it.
+                cmd_pos = 0;
+                return;
+            }
             else if (strncmp(cmd_buf, "clawd ", 6) == 0) {
                 const bool ok = director_debug(cmd_buf + 6);
                 device_console().printf("{\"clawd\":\"%s\",\"ok\":%s}\n", cmd_buf + 6, ok ? "true" : "false");
@@ -383,6 +435,7 @@ void setup() {
     lv_tick_set_cb(my_tick);
 
     const bool external = has_psram();
+    if (external && (slow.log = (SlowLog*)heap_caps_malloc(sizeof(SlowLog), MALLOC_CAP_SPIRAM))) *slow.log = {};
     const uint32_t strip_bytes = BUF_W * (external ? 40 : 20) * sizeof(uint16_t);
     const uint32_t caps = external ? MALLOC_CAP_SPIRAM : (MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
     buf1 = (uint16_t*)heap_caps_malloc(strip_bytes, caps);
@@ -411,6 +464,7 @@ void setup() {
     ui_update_battery(power_hal_battery_pct(), power_hal_is_charging(), power_hal_is_vbus_in());
     director_init();    // rooms + beats; boots on the meters (home)
     clawd_prefs_init();  // the saved device settings, before the app says otherwise
+    voxel_init();
     display_geometry_attach(disp, relayout);   // from here a turn resizes live
 
     device_console().printf("Dashboard ready (%s, %dx%d) %lu ms after boot, waiting for data on BLE...\n",
@@ -482,8 +536,8 @@ static void touch_pair_tick(void) {
     if (board_caps().has_pwr_button) return;
     // Taps on the hint don't make Clawd peek (the face would cover it).
     director_set_pairing_touch(ui_pair_hint_visible());
-    const bool enabled = ui_pair_hint_visible() && director_room() == ROOM_METERS && !idle_is_asleep() &&
-                         !ota_ui_visible();   // the update screen covers the hint
+    const bool enabled = pair_hint_seen({.hint = ui_pair_hint_visible(), .meters = director_room() == ROOM_METERS, .asleep = idle_is_asleep(),
+                                         .update = ota_ui_visible(), .world = voxel_shown()});
     switch (pair_hold_step(&touch_hold, enabled, touch_down, millis())) {
     case PAIR_HOLD_HOLDING:
         device_console().println("Pair: touch hold, keep holding to clear the pairing");
@@ -550,6 +604,9 @@ static void button_run_press(ButtonSlot slot, ButtonRun* r, int32_t action, bool
         // The app picks the account and sends its numbers (and name, `an`).
         ble_send_next_account();
         break;
+    case BTN_KIND_WORLD_METERS:
+        voxel_swap();
+        break;
     default:
         break;
     }
@@ -573,25 +630,97 @@ static void button_run_release(ButtonSlot slot, ButtonRun* r) {
     *r = ButtonRun{};
 }
 
+// The button nearest to a tap on a board without touch: BOOT, or the PWR key
+// where that is the only one.
+static ButtonSlot main_button(void) { return board_caps().button_count ? BTN_SLOT_PRIMARY : BTN_SLOT_PWR; }
+static MainPress main_presses = {};
+
+// What comes before a button's action. True: it took the press, which does
+// nothing else then. A dark panel wakes; an update's question takes it, and the
+// rest of the update screen swallows it (no key, no alert dismissed behind it);
+// on a board without touch the main button dismisses an alert. Any press also
+// tells the director you're here.
+static bool press_taken(ButtonSlot slot) {
+    const bool main = slot == main_button() || slot == BTN_SLOT_PRIMARY;
+    const bool taken = idle_consume_wake_press() || ota_button_press() || ota_ui_visible() ||
+                       (main && !board_caps().has_touch && voxel_dismiss()) || director_button(main);
+    if (taken && main) main_press_taken(&main_presses);
+    return taken;
+}
+
+// A press nothing else took: the button's action, or, the second of two on a
+// main button that stands in for the tap, over to Voxel World or back. True:
+// it was that one, and its release has nothing to do.
+static bool button_press(ButtonSlot slot, ButtonRun* r, int32_t action, bool can_hold) {
+    if (slot == main_button()) {
+        const bool swaps = !board_caps().has_touch && voxel_can_swap();
+        switch (main_press(&main_presses, swaps, button_action_decode(action), can_hold, millis())) {
+        case MAIN_PRESS_WAIT: return false;
+        case MAIN_PRESS_SWAP: voxel_swap(); return true;
+        case MAIN_PRESS_RUN:  break;
+        }
+    }
+    button_run_press(slot, r, action, can_hold);
+    return false;
+}
+
 void loop() {
+    slow.begin(micros());
     idle_tick();
     ota_ui_tick();   // before drawing: back over anything raised since (the screensaver face)
-    lv_timer_handler();
-    ui_tick_anim();
+    // Either the voxel world has the panel or the meters do, never both: the
+    // widgets, the corner Clawd and the director stand still behind it.
+    static bool voxel_was = false;
+    const bool voxel = voxel_tick();
+    if (voxel != voxel_was) {
+        voxel_was = voxel;
+        if (voxel) {
+            director_alert_clear();
+            if (!voxel_changing()) relayout();      // at rest behind it, for the way back
+        } else {
+            // A finger that is still down has had its effect.
+            if (lv_indev_t* touch = lv_indev_get_next(NULL)) lv_indev_wait_release(touch);
+            if (!voxel_handed_over()) relayout();
+            lv_obj_invalidate(lv_screen_active());
+            if (voxel_alert_text()[0]) director_alert(voxel_alert_text());
+        }
+    }
+    if (voxel) {
+        uint16_t tx, ty;
+        const bool down = touch_sample(&tx, &ty);
+        voxel_touch(down, tx);
+    } else {
+        lv_timer_handler();
+        ui_tick_anim();
+    }
+    slow.done(SLOW_DRAW, micros());
     ble_tick();
     ota_tick();
     shot_tick();
+    slow.done(SLOW_BLE, micros());
     power_hal_tick();
+    slow.done(SLOW_POWER, micros());
     imu_hal_tick();
+    slow.done(SLOW_IMU, micros());
     sound_hal_tick();
-    performer_tick();
-    mascot_tick();
-    director_tick();
-    if (director_take_dismissed()) ble_send_dismiss();
+    slow.done(SLOW_SOUND, micros());
+    if (!voxel) {
+        performer_tick();
+        mascot_tick();
+        director_tick();
+    }
+    // Both asked every time: one that was given up during a change of screens
+    // must not come out as a dismissal later.
+    const bool ended_there = director_take_dismissed(), ended_here = voxel_take_dismissed();
+    if (voxel ? ended_here : ended_there) ble_send_dismiss();
+    if (!voxel && ended_there) voxel_alert_clear();   // seen on the meters: nothing left to tell there either
     // Rotation transition (blank + ramp) would fight the idle fade — skip
     // ticks while the panel is dark. A rotation that happens during sleep
     // is detected by the next tick after wake and ramped in then.
-    if (!idle_is_asleep()) display_hal_tick();
+    // A turn waits for the change to or from the voxel world to end; one that
+    // has begun goes on.
+    if (!idle_is_asleep() && !(voxel_changing() && !rotation_transition_state.ramp_step)) display_hal_tick();
+    slow.done(SLOW_DISPLAY, micros());
 
     // ---- Physical buttons ----
     //   PRIMARY   → its configured action (`k1`; default HID Space held,
@@ -606,22 +735,23 @@ void loop() {
     // idle_consume_wake_press(); the normal action fires from the second
     // press. Activity bookkeeping happens inside idle_consume_wake_press
     // so no separate idle_note_activity() call is needed here.
+    // Without a touchscreen the main button stands in for the tap: it
+    // dismisses an alert first, and pressed twice it goes between Voxel World
+    // and the meters. An update's question comes before both.
     {
         static bool primary_was = false;
         static bool primary_wake_swallowed = false;
         static ButtonRun primary_run = {};
         bool primary_now = input_hal_is_held(INPUT_BTN_PRIMARY);
+        // No second press came: the first one's action runs now, held if the
+        // button still is. A press an alert took since is not that one.
+        if (main_press_due(&main_presses, millis()) && !ota_ui_visible())
+            button_run_press(main_button(), &primary_run, button_action_get(main_button()),
+                             primary_was && primary_now && !primary_wake_swallowed);
         if (primary_now != primary_was) {
             if (primary_now) {
-                if (idle_consume_wake_press()) primary_wake_swallowed = true;
-                // A firmware update's question takes the press; the rest of
-                // the update screen swallows it (no key, no alert dismissed
-                // behind it).
-                else if (ota_button_press() || ota_ui_visible()) primary_wake_swallowed = true;
-                // No touchscreen: BOOT dismisses an active alert first and is
-                // not a push-to-talk press then.
-                else if (director_button(true)) primary_wake_swallowed = true;
-                else button_run_press(BTN_SLOT_PRIMARY, &primary_run, button_action_get(BTN_SLOT_PRIMARY), true);
+                primary_wake_swallowed = press_taken(BTN_SLOT_PRIMARY) ||
+                    button_press(BTN_SLOT_PRIMARY, &primary_run, button_action_get(BTN_SLOT_PRIMARY), true);
             } else {
                 if (primary_wake_swallowed) primary_wake_swallowed = false;
                 else                        button_run_release(BTN_SLOT_PRIMARY, &primary_run);
@@ -638,12 +768,8 @@ void loop() {
             bool secondary_now = input_hal_is_held(INPUT_BTN_SECONDARY);
             if (secondary_now != secondary_was) {
                 if (secondary_now) {
-                    if (idle_consume_wake_press()) secondary_wake_swallowed = true;
-                    else if (ota_button_press() || ota_ui_visible()) secondary_wake_swallowed = true;
-                    else {
-                        button_run_press(BTN_SLOT_SECONDARY, &secondary_run, button_action_get(BTN_SLOT_SECONDARY), true);
-                        director_button(false);
-                    }
+                    secondary_wake_swallowed = press_taken(BTN_SLOT_SECONDARY) ||
+                        button_press(BTN_SLOT_SECONDARY, &secondary_run, button_action_get(BTN_SLOT_SECONDARY), true);
                 } else {
                     if (secondary_wake_swallowed) secondary_wake_swallowed = false;
                     else                          button_run_release(BTN_SLOT_SECONDARY, &secondary_run);
@@ -654,21 +780,15 @@ void loop() {
             }
         }
 
-        if (power_hal_pwr_pressed()) {
-            if (!idle_consume_wake_press() && !ota_button_press() && !ota_ui_visible()) {
-                // Counts as you being here. On a touchless board whose only
-                // button this is, it dismisses an active alert first; else it
-                // runs its action, once (the press registers on release).
-                // A board without a PWR button may still report a press (the
-                // T4-S3 makes one from a long BOOT hold): that stays brightness,
-                // as the app offers no PWR field there.
-                if (!director_button(board_caps().button_count == 0)) {
-                    ButtonRun pwr_run = {};
-                    const int32_t action = board_caps().has_pwr_button ? button_action_get(BTN_SLOT_PWR)
-                                                                       : (int32_t)BTN_ACT_BRIGHTNESS;
-                    button_run_press(BTN_SLOT_PWR, &pwr_run, action, false);
-                }
-            }
+        // The press registers on release, so its action runs once. A board
+        // without a PWR button may still report a press (the T4-S3 makes one
+        // from a long BOOT hold): that stays brightness, as the app offers no
+        // PWR field there.
+        if (power_hal_pwr_pressed() && !press_taken(BTN_SLOT_PWR)) {
+            ButtonRun pwr_run = {};
+            const int32_t action = board_caps().has_pwr_button ? button_action_get(BTN_SLOT_PWR)
+                                                               : (int32_t)BTN_ACT_BRIGHTNESS;
+            button_press(BTN_SLOT_PWR, &pwr_run, action, false);
         }
 
         pair_tick();
@@ -700,6 +820,14 @@ void loop() {
 
     if (ble_has_data()) {
         if (parse_json(ble_get_data(), &usage)) {
+            long& told = usage.clock_epoch > 0 ? usage.clock_epoch : usage.reset_epoch;
+            if (told > 0) {
+                static long     at;
+                static uint32_t at_ms;
+                if (at > 0) told = clock_steady(told, at + (long)((millis() - at_ms) / 1000));
+                at = told;
+                at_ms = millis();
+            }
             // Fast + slow clock bookkeeping: rate sample (replays skipped),
             // hook activity lift, event dedupe. See signals.h.
             const SignalsUpdate sig = signals_ingest(&usage);
@@ -734,6 +862,9 @@ void loop() {
             if (usage.reset_time >= 0)  reset_time_set((ResetTimeMode)usage.reset_time);
             if (usage.screensaver >= 0) screensaver_set(usage.screensaver);
             if (usage.tap_face >= 0)    tap_face_set(usage.tap_face != 0);
+            if (usage.voxel_world >= 0) voxel_set(usage.voxel_world != 0);
+            if (usage.voxel_weather >= 0) voxel_weather_set(usage.voxel_weather);
+            if (usage.town >= 0)          voxel_town_set(usage.town, usage.wear);
             if (usage.rotation >= -1)     rotation_set(usage.rotation);
             if (usage.btn_primary >= 0)   button_action_set(BTN_SLOT_PRIMARY, usage.btn_primary);
             if (usage.btn_secondary >= 0) button_action_set(BTN_SLOT_SECONDARY, usage.btn_secondary);
@@ -749,13 +880,18 @@ void loop() {
                 idle_note_activity();
             if (usage.liveliness > 0) liveliness_set(usage.liveliness);
             if (usage.attn_anim_s >= 0) attn_anim_set(usage.attn_anim_s);
-            director_on_payload(&usage, &sig);
+            voxel_on_payload(&usage, &sig);
+            if (!voxel) director_on_payload(&usage, &sig);
             if (usage.alert_msg[0]) {
                 device_console().println("attention — mascot");
                 idle_note_activity();
-                director_alert(usage.alert_msg);
+                if (!voxel) director_alert(usage.alert_msg);
+                voxel_alert(usage.alert_msg);
             }
-            if (usage.alert_clear) director_alert_clear();
+            if (usage.alert_clear) {
+                if (!voxel) director_alert_clear();
+                voxel_alert_clear();
+            }
             if (g_after != g_before)
                 device_console().printf("usage rate: group %d -> %d (s=%.2f%%)\n",
                     g_before, g_after, usage.session_pct);
@@ -781,5 +917,6 @@ void loop() {
         }
     }
 
-    delay(board_loop_ms(board_caps()));
+    slow.end(micros(), millis(), (voxel ? 1 : 0) | (voxel_changing() ? 2 : 0) | (idle_is_asleep() ? 4 : 0) | (touch_down ? 8 : 0));
+    delay(voxel && !idle_is_asleep() ? 0 : board_loop_ms(board_caps()));   // a frame of the world is a wait of its own; asleep it draws none
 }

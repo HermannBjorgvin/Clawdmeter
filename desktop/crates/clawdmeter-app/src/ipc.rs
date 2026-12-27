@@ -286,6 +286,9 @@ pub struct StatusSnapshot {
     /// than this app.
     #[serde(default)]
     pub device_ota_slot: Option<u32>,
+    /// It can draw Voxel World (`None`: unknown, as for `device_env`).
+    #[serde(default)]
+    pub device_voxel: Option<bool>,
     /// A firmware update over Bluetooth, running or just finished.
     #[serde(default)]
     pub firmware_update: Option<UpdateSnapshot>,
@@ -364,6 +367,7 @@ impl StatusSnapshot {
             device_rev: s.device.as_ref().filter(|d| !d.rev.is_empty()).map(|d| d.rev.clone()),
             device_ota: s.device.as_ref().map(clawdmeter_ble::DeviceInfo::can_update),
             device_ota_slot: s.device.as_ref().map(|d| d.ota_slot),
+            device_voxel: s.device.as_ref().map(clawdmeter_ble::DeviceInfo::can_voxel),
             firmware_update: s.firmware_update.as_ref().map(|u| UpdateSnapshot::from_update(s.firmware_update_id, u)),
             screenshots: s.screenshots.iter().map(ShotSnapshot::from_status).collect(),
         }
@@ -654,9 +658,24 @@ pub struct FirmwareRecord {
     pub env: String,
     /// Version.
     pub ver: String,
+    /// It can draw Voxel World. Only INFO over Bluetooth says so.
+    #[serde(default)]
+    pub voxel: bool,
 }
 
-/// Remember the device's env and version (after a flash or an `info` probe).
+impl FirmwareRecord {
+    /// A board seen or flashed over USB, which doesn't say whether it can
+    /// draw Voxel World: as last known for the same board, unless its
+    /// firmware is now older than the one that could.
+    pub fn over_usb(paths: &Paths, env: String, ver: String) -> Self {
+        let voxel = load_firmware_record(paths).is_some_and(|known| {
+            known.voxel && known.env == env && !clawdmeter_flash::manifest::is_newer(&known.ver, &ver)
+        });
+        FirmwareRecord { env, ver, voxel }
+    }
+}
+
+/// Remember what the device said (on a connection, after a flash or an `info` probe).
 pub fn save_firmware_record(paths: &Paths, rec: &FirmwareRecord) -> io::Result<()> {
     fs::create_dir_all(&paths.cache_dir)?;
     fs::write(firmware_record_file(paths), serde_json::to_vec(rec).map_err(io::Error::other)?)
@@ -873,6 +892,34 @@ mod tests {
         let mut old = serde_json::to_value(&snap).unwrap();
         old.as_object_mut().unwrap().remove("device_rev");
         assert_eq!(serde_json::from_value::<StatusSnapshot>(old).unwrap().device_rev, None);
+    }
+
+    #[test]
+    fn a_boards_voxel_world_is_remembered() {
+        let mut s = status(connected(), true, None);
+        s.device = clawdmeter_ble::DeviceInfo::parse(br#"{"env":"waveshare_amoled_175","ver":"v3.1.0","vw":1}"#);
+        let snap = StatusSnapshot::from_status(&s, 1000);
+        assert_eq!(snap.device_voxel, Some(true));
+        s.device = clawdmeter_ble::DeviceInfo::parse(br#"{"env":"waveshare_amoled_175","ver":"v3.0.0"}"#);
+        assert_eq!(StatusSnapshot::from_status(&s, 1000).device_voxel, Some(false));
+        s.device = None;
+        assert_eq!(StatusSnapshot::from_status(&s, 1000).device_voxel, None);
+
+        let dir = std::env::temp_dir().join(format!("clawdmeter-voxelrec-{}", std::process::id()));
+        let paths = Paths::under(&dir);
+        let usb = |env: &str, ver: &str| FirmwareRecord::over_usb(&paths, env.into(), ver.into()).voxel;
+        assert!(!usb("waveshare_amoled_175", "3.1.0"), "nothing known yet");
+        // A record from before the field.
+        fs::create_dir_all(&paths.cache_dir).unwrap();
+        fs::write(firmware_record_file(&paths), br#"{"env":"waveshare_amoled_175","ver":"v3.1.0"}"#).unwrap();
+        assert!(!load_firmware_record(&paths).unwrap().voxel);
+        let rec = FirmwareRecord { env: "waveshare_amoled_175".into(), ver: "v3.1.0".into(), voxel: true };
+        save_firmware_record(&paths, &rec).unwrap();
+        assert_eq!(load_firmware_record(&paths), Some(rec));
+        assert!(usb("waveshare_amoled_175", "3.1.0") && usb("waveshare_amoled_175", "3.2.0"));
+        assert!(!usb("waveshare_amoled_175", "3.0.0"), "flashed back to one that may not have it");
+        assert!(!usb("waveshare_lcd_4", "3.1.0"), "another board");
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]

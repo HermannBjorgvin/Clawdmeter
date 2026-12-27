@@ -16,6 +16,7 @@ static const BoardCaps caps = {
     // brightness, so pairing is the touch hold on the hint.
     .has_pwr_button = false,
     .has_touch = true,
+    .voxel_world = VOXEL_UNTRIED,
 };
 
 const BoardCaps& board_caps(void) { return caps; }

@@ -5,6 +5,7 @@
 #include "clawd_policy.h"
 #include "minimal_mode.h"
 #include <lvgl.h>
+#include <math.h>
 #include <time.h>
 #include <stdio.h>
 #include <Arduino.h>
@@ -20,6 +21,10 @@
 #include "fable.h"
 #include "account_line.h"
 #include "reset_time.h"
+#include "ui_round.h"
+#include "face.h"
+#include "voxel/voxel.h"
+#include "voxel/world.h"
 
 // Where everything goes, from the panel's shape (layout.h). Computed once in
 // ui_init() and treated as const for the rest of the program; a new panel
@@ -121,9 +126,9 @@ static lv_image_dsc_t battery_dscs[6];  // empty, low, medium, full, charging, p
 
 // ---- Live-data freshness → which usage sub-view to show ----
 // Live meters when data is flowing; the same meters dimmed when the host is
-// connected but no usage update landed within DATA_FRESH_MS (stale: the last
-// numbers stay, visibly not live, and the status line says so); the pairing
-// hint when BLE is down. The corner Clawd stays in his seat in all three:
+// connected but no usage update landed within DATA_FRESH_MS, or the last one
+// says its numbers are old (`sl`; stale: the last numbers stay, visibly not
+// live, and the status line says so); the pairing hint when BLE is down. The corner Clawd stays in his seat in all three:
 // there is only ever one Clawd. Re-evaluated every loop in ui_tick_anim().
 #define STALE_OPA LV_OPA_40
 static uint32_t  last_data_ms = 0;      // lv_tick when the last valid usage update landed
@@ -146,6 +151,7 @@ static uint8_t anim_msg_idx = 0;    // counts verb changes (the stale line alter
 static uint8_t anim_verb_idx = 0;   // the verb shown: the next one that fits the line
 static uint32_t anim_msg_start = 0;
 static const char* frozen_shown = nullptr;   // spinner held still: the word on screen
+static char borrowed[24] = "";   // a word that isn't one of ours, for one verb's time (ui_resume_word)
 // The account on the device (`an`, `al`; ui_set_account), named on the
 // status line for a moment after a switch and, as a reminder, in place of
 // every third verb (the rules: account_line.h). `account_text` is what
@@ -182,8 +188,15 @@ static const char* widest_spinner(void) {
     return widest;
 }
 
+// Of the whole line. A round panel's is lettered by ui_round.cpp, which comes
+// to other widths.
 static int32_t status_text_width(const char* text, void*) {
-    return layout_text_width(L.status_font, text);
+    return round_on() ? (int32_t)ceilf(round_word_width(text)) : layout_text_width(L.status_font, text);
+}
+
+static void fit_account(void) {
+    account_fit(account_text, sizeof(account_text), account_name, account_auto, widest_spinner(),
+                L.status_w, status_text_width, nullptr);
 }
 
 void ui_set_account(const char* name, bool auto_mode, bool announce) {
@@ -191,8 +204,7 @@ void ui_set_account(const char* name, bool auto_mode, bool announce) {
     if (strcmp(name, account_name) != 0 || auto_mode != account_auto) {
         snprintf(account_name, sizeof(account_name), "%s", name);
         account_auto = auto_mode;
-        account_fit(account_text, sizeof(account_text), account_name, account_auto, widest_spinner(),
-                    L.status_w, status_text_width, nullptr);
+        fit_account();
         account_rev++;
     }
     if (announce && account_name[0]) {
@@ -206,6 +218,14 @@ void ui_set_account(const char* name, bool auto_mode, bool announce) {
 // changes only with the state.
 static bool account_can_show(void) {
     return account_name[0] && !minimal_mode() && s_ble_connected && view_state == 2;
+}
+
+// The status line: a star, or none, and what follows it.
+static void write_status(const char* star, const char* text) {
+    if (round_on()) { round_word(star, text); return; }
+    static char line[80];
+    snprintf(line, sizeof(line), "%s %s", star, text);
+    lv_label_set_text(lbl_anim, line);
 }
 
 static const char* const anim_messages[] = {
@@ -249,7 +269,7 @@ static uint8_t fitting_verb(uint8_t i) {
     for (uint8_t n = 0; n < ANIM_MSG_COUNT; n++, i = (i + 1) % ANIM_MSG_COUNT) {
         char buf[48];
         snprintf(buf, sizeof(buf), "%s %s\xE2\x80\xA6", spinner_frames[1], anim_messages[i]);
-        if (layout_text_width(L.status_font, buf) <= L.status_w) return i;
+        if (status_text_width(buf, nullptr) <= L.status_w) return i;
     }
     return i;
 }
@@ -267,6 +287,7 @@ static lv_color_t pct_color(float pct) {
 // untouched: their Period bar already is the elapsed share. On a mono panel
 // every fill prints as ink, so the line gets a paper edge (make_pace_tick).
 static bool pace_marker = false;
+static void show_round(bool at_once);  // a round panel has none of these bars
 static lv_obj_t* tick_session = nullptr;
 static lv_obj_t* tick_weekly  = nullptr;
 static UsageData last_data;                 // recoloured when the setting changes
@@ -663,13 +684,17 @@ static lv_obj_t* make_usage_panel(lv_obj_t* parent, const LayoutRect& r, const c
 // 5 s touch hold on this hint that clears an old pairing (pair_hold.h), and
 // only those lines change while the hold runs and after a clear.
 static void apply_pair_text(void) {
-    if (!pair_lines[0]) return;
+    if (!pair_lines[0] && !round_on()) return;
     const bool pwr = board_caps().has_pwr_button;
     const char* const* lines = pwr ? (board_caps().pwr_button_is_boot ? PAIR_TEXT_BOOT : PAIR_TEXT_PWR) : PAIR_TEXT_TOUCH;
     const char* note = "";
     // Only the touch hold talks back; the PWR hint stays as it is.
     if (!pwr && pair_hint == PAIR_HINT_HOLDING) note = PAIR_TEXT_HOLDING;
     else if (!pwr && pair_hint == PAIR_HINT_CLEARED) lines = PAIR_TEXT_CLEARED;
+    if (round_on()) {
+        round_pair(lines, note, pair_hint != PAIR_HINT_NORMAL);
+        return;
+    }
     for (int i = 0; i < 3; i++) lv_label_set_text(pair_lines[i], lines[i]);
     lv_label_set_text(pair_lines[3], note);
     lv_obj_set_style_text_color(pair_lines[3], pair_hint == PAIR_HINT_NORMAL ? COL_DIM : COL_ACCENT, 0);
@@ -720,6 +745,7 @@ void ui_set_pair_hint(PairHint hint) {
 // The title's font follows the clock format (a 12-hour clock may need a
 // smaller one); hidden where the header has no room for it at all.
 static void apply_title_font(void) {
+    if (!lbl_title) return;            // a round panel: ui_round.cpp
     const int fmt = clock_base_epoch > 0 && clock_fmt == 12 ? 1 : 0;
     const lv_font_t* f = L.title_font[fmt];
     if (!f) {
@@ -877,6 +903,17 @@ static const char* still_shown = nullptr;   // minimal mode: status word on scre
 
 // ======== Public API ========
 
+// A round panel has no cards (ui_round.cpp), and no performer: Clawd does
+// everything on the line under the numbers.
+static void init_round(lv_obj_t* scr) {
+    L.status_w = (int16_t)round_word_room();
+    mascot_create(scr, 0, round_feet(), round_cell());
+    round_create_front(scr);
+    apply_pair_text();
+    if (account_name[0]) fit_account();
+    anim_verb_idx = fitting_verb(0);
+}
+
 void ui_init(void) {
     const BoardCaps& caps = board_caps();
     const DisplayGeometry g = display_geometry();   // the size right now, turned or not
@@ -897,6 +934,10 @@ void ui_init(void) {
     // whatever TH_CLAWD is.
     if (L.small_icons) init_icon_dsc_rgb565a8(&logo_dsc, CLAWD_STILL_SMALL_W, CLAWD_STILL_SMALL_H, clawd_still_small_data);
     else               init_icon_dsc_rgb565a8(&logo_dsc, CLAWD_STILL_W, CLAWD_STILL_H, clawd_still_data);
+    if (ROUND_SCREEN && caps.round_panel && round_create(scr)) {
+        init_round(scr);
+        return;
+    }
     init_battery_icons();
 
     init_usage_screen(scr);
@@ -1136,13 +1177,15 @@ static void apply_period_colors(const UsageData* data) {
 void ui_set_pace_marker(bool on) {
     if (on == pace_marker) return;
     pace_marker = on;
-    if (have_last_data) apply_bar_colors(&last_data);
+    if (round_on()) show_round(false);
+    else if (have_last_data) apply_bar_colors(&last_data);
 }
 
 // Redraws the reset lines from the last numbers, as ui_update() would.
 void ui_set_reset_time(ResetTimeMode mode) {
     if (mode == reset_time_mode) return;
     reset_time_mode = mode;
+    if (round_on()) { show_round(false); return; }
     if (!have_last_data || last_data.enterprise) return;
     draw_session_reset(&last_data);
     if (!codex_resets_card(&last_data)) draw_weekly_reset(&last_data);
@@ -1152,7 +1195,8 @@ void ui_set_reset_time(ResetTimeMode mode) {
 void ui_apply_theme(void) {
     for (int i = 0; i < n_themed; i++) paint(themed[i]);
     apply_pair_text();   // its last line follows the hold state
-    if (have_last_data) {
+    if (round_on()) round_theme();
+    if (have_last_data && !round_on()) {
         apply_bar_colors(&last_data);
         draw_fable_label(&last_data);   // the dot's colour (`fc`)
         if (codex_resets_card(&last_data)) draw_resets_card(&last_data);
@@ -1162,6 +1206,25 @@ void ui_apply_theme(void) {
 
 static void show_data(const UsageData* data, lv_anim_enable_t anim);
 
+// A round panel: what it says is worked out in round_facts.cpp, from the last
+// numbers and how old they are. Also every now and then between two payloads:
+// the clock and the minutes left go on.
+static uint32_t round_shown_ms = 0;
+static void show_round(bool at_once) {
+    if (!round_on()) return;
+    round_shown_ms = lv_tick_get();
+    const RoundSettings s = { pace_marker, reset_time_mode };
+    RoundFacts f;
+    round_facts(have_last_data ? &last_data : nullptr, round_shown_ms - last_data_ms, view_state == 2, s, &f);
+    if (view_state == 0) {             // the pairing hint: empty rings, and the clock
+        char clock[sizeof(f.rings.clock)];
+        memcpy(clock, f.rings.clock, sizeof(clock));
+        round_facts(nullptr, 0, false, s, &f);
+        memcpy(f.rings.clock, clock, sizeof(clock));
+    }
+    round_show(f, view_state == 0 ? ROUND_PAIR : ROUND_METERS, at_once);
+}
+
 void ui_update(const UsageData* data) {
     if (!data->valid) return;
     data_ok = data->ok;
@@ -1170,12 +1233,13 @@ void ui_update(const UsageData* data) {
     have_last_data = true;
     last_data_ms = lv_tick_get();   // a real usage update just landed
     data_received = true;
-    show_data(data, LV_ANIM_ON);
+    show_data(data, voxel_shown() ? LV_ANIM_OFF : LV_ANIM_ON);   // nobody sees the bars move behind it
 }
 
 // Draws `data` onto the meters. Touches no freshness state, so ui_relayout()
 // can replay the last numbers onto freshly built widgets.
 static void show_data(const UsageData* data, lv_anim_enable_t anim) {
+    if (round_on()) { show_round(anim == LV_ANIM_OFF); return; }
     if (data->clock_epoch > 0) {    // daemon supplied wall-clock time → drive the title clock
         if (clock_fmt != data->clock_fmt) clock_last_min = -1;
         clock_base_epoch = data->clock_epoch;
@@ -1263,17 +1327,18 @@ static void show_data(const UsageData* data, lv_anim_enable_t anim) {
 // meters. Only restyles on an actual change. The animated status line stays
 // visible everywhere and names the state.
 static void update_view_state(void) {
-    if (!usage_group || !pair_group) return;
+    if (!round_on() && (!usage_group || !pair_group)) return;
     int v;
     if (!s_ble_connected) {
         v = 0;  // pairing hint
-    } else if (data_received && data_ok && (lv_tick_get() - last_data_ms) < DATA_FRESH_MS) {
+    } else if (data_received && data_ok && !last_data.stale && (lv_tick_get() - last_data_ms) < DATA_FRESH_MS) {
         v = 2;  // live usage
     } else {
         v = 1;  // stale
     }
     if (v == view_state) return;
     view_state = v;
+    if (round_on()) { show_round(voxel_shown()); return; }
     if (v == 0) {
         lv_obj_add_flag(usage_group, LV_OBJ_FLAG_HIDDEN);
         lv_obj_clear_flag(pair_group, LV_OBJ_FLAG_HIDDEN);
@@ -1290,6 +1355,18 @@ static void update_view_state(void) {
 
 bool ui_meters_live(void) { return view_state == 2; }
 
+bool ui_status_line(char* out, size_t len) {
+    update_view_state();
+    const uint32_t now = lv_tick_get();
+    const bool moment = account_moment_on(&account_moments, now);
+    if (!s_ble_connected)      snprintf(out, len, "Waiting\xE2\x80\xA6");
+    else if (view_state == 1)  snprintf(out, len, "%s\xE2\x80\xA6", data_received ? "Stale" : "No data");
+    else if (moment && account_can_show()) { snprintf(out, len, "%s", account_text); return true; }
+    else if (now - connected_at_ms < CONNECTED_SHOW_MS) snprintf(out, len, "Connected\xE2\x80\xA6");
+    else if (len) out[0] = '\0';
+    return false;
+}
+
 void ui_tick_anim(void) {
     update_view_state();
     if (pair_hint == PAIR_HINT_CLEARED && lv_tick_get() - pair_hint_since >= PAIR_CLEARED_SHOW_MS)
@@ -1301,9 +1378,14 @@ void ui_tick_anim(void) {
     // alert, minimal mode), so the clock wrapping round never revives it.
     account_moment_on(&account_moments, now);
 
+    if (round_on()) {
+        if (now - round_shown_ms >= 250) show_round(voxel_shown());
+        round_tick();
+    }
+
     // Title clock: once the daemon has sent wall-clock time, replace "Usage" with
     // the live time, advanced locally so it ticks every minute between payloads.
-    if (clock_base_epoch > 0) {
+    if (clock_base_epoch > 0 && !round_on()) {
         time_t cur = (time_t)(clock_base_epoch + (now - clock_base_ms) / 1000);
         struct tm tmv;
         gmtime_r(&cur, &tmv);   // epoch is already local wall-clock → gmtime keeps it as-is
@@ -1330,9 +1412,7 @@ void ui_tick_anim(void) {
                          : view_state == 1 ? (data_received ? "Stale" : "No data") : "Connected";
         if (text != still_shown) {
             still_shown = text;
-            static char sbuf[40];
-            snprintf(sbuf, sizeof(sbuf), "%s %s", spinner_frames[1], text);
-            lv_label_set_text(lbl_anim, sbuf);
+            write_status(spinner_frames[1], text);
         }
         return;
     }
@@ -1344,6 +1424,7 @@ void ui_tick_anim(void) {
     if (now - anim_msg_start >= tune.verb_ms) {
         anim_msg_idx = (anim_msg_idx + 1) % ANIM_MSG_COUNT;
         anim_verb_idx = fitting_verb((anim_verb_idx + 1) % ANIM_MSG_COUNT);
+        borrowed[0] = '\0';
         anim_msg_start = now;
         // A reminder of whose numbers these are, in a verb's place, at the
         // pace the verbs already keep (liveliness). Only verbs the line
@@ -1381,7 +1462,7 @@ void ui_tick_anim(void) {
     } else if (now - connected_at_ms < CONNECTED_SHOW_MS) {
         text = "Connected";
     } else {
-        text = anim_messages[anim_verb_idx];
+        text = borrowed[0] ? borrowed : anim_messages[anim_verb_idx];
     }
 
     if (!tune.spinner) {
@@ -1392,15 +1473,131 @@ void ui_tick_anim(void) {
 
     // All states share the whimsical style: "<glyph> <Title-case word>…";
     // an account's name is shown as it is (account_line).
-    if (named) {
-        static char line[48];
-        snprintf(line, sizeof(line), "%s %s", spinner_frames[anim_spinner_idx], account_text);
-        lv_label_set_text(lbl_anim, line);
-        return;
+    char buf[64];
+    if (!named) snprintf(buf, sizeof(buf), "%s\xE2\x80\xA6", text);
+    write_status(spinner_frames[anim_spinner_idx], named ? account_text : buf);
+}
+
+// ---- What the change to Voxel World has to know (voxel/world.h VgMeters)
+
+static uint32_t hex_of(lv_color_t c) { return lv_color_to_u32(c) & 0xffffff; }
+static bool hidden(lv_obj_t* o) { return !o || lv_obj_has_flag(o, LV_OBJ_FLAG_HIDDEN); }
+
+static void measure_box(lv_obj_t* o, VgBox* b) {
+    lv_area_t a;
+    lv_obj_get_coords(o, &a);
+    const int w = lv_area_get_width(&a), h = lv_area_get_height(&a);
+    const int r = LV_MIN(lv_obj_get_style_radius(o, LV_PART_MAIN), LV_MIN(w, h) / 2);
+    *b = { (int16_t)a.x1, (int16_t)a.y1, (int16_t)w, (int16_t)h, (int16_t)r, hex_of(lv_obj_get_style_bg_color(o, LV_PART_MAIN)) };
+}
+
+static void measure_line(lv_obj_t* label, VgLine* l) {
+    if (hidden(label)) return;
+    lv_area_t a;
+    lv_obj_get_coords(label, &a);
+    const lv_font_t* f = lv_obj_get_style_text_font(label, LV_PART_MAIN);
+    snprintf(l->s, sizeof(l->s), "%s", lv_label_get_text(label));
+    l->font = f;
+    l->x = a.x1 + lv_obj_get_style_pad_left(label, LV_PART_MAIN);
+    l->y = a.y1 + lv_obj_get_style_pad_top(label, LV_PART_MAIN) + f->line_height - f->base_line;
+    l->c = hex_of(lv_obj_get_style_text_color(label, LV_PART_MAIN));
+}
+
+static void measure_meter(VgMeter* m, lv_obj_t* panel, lv_obj_t* percent, lv_obj_t* pill, lv_obj_t* reset, lv_obj_t* bar,
+                          const FableOverlay& fable, lv_obj_t* tick) {
+    // The end of a fill still on its way to a new value is where it is measured.
+    const int32_t value = lv_bar_get_value(bar);
+    lv_bar_set_value(bar, value ? 0 : 100, LV_ANIM_OFF);
+    lv_bar_set_value(bar, value, LV_ANIM_OFF);
+    measure_box(panel, &m->card);
+    measure_box(pill, &m->pill);
+    measure_box(bar, &m->bar);
+    measure_line(percent, &m->percent);
+    measure_line(pill, &m->title);
+    measure_line(reset, &m->reset);
+    m->fill = m->bar;
+    m->fill.w = m->bar.w * value / 100;
+    m->fill.c = hex_of(lv_obj_get_style_bg_color(bar, LV_PART_INDICATOR));
+    if (!hidden(fable.clip)) {
+        measure_box(fable.strip, &m->strip);
+        m->strip_to = lv_obj_get_width(fable.clip);
     }
-    static char buf[80];
-    snprintf(buf, sizeof(buf), "%s %s\xE2\x80\xA6", spinner_frames[anim_spinner_idx], text);
-    lv_label_set_text(lbl_anim, buf);
+    if (!hidden(tick)) measure_box(tick, &m->pace);
+}
+
+static uint16_t clawd_paint(uint16_t art565) { return theme_clawd_art(art565, theme_hex(TH_CLAWD)); }
+
+static void measure_cards(VgMeters* m) {
+    lv_obj_update_layout(lv_screen_active());
+    m->opa = lv_obj_get_style_opa(usage_group, LV_PART_MAIN);
+    measure_line(lbl_title, &m->clock);
+    measure_line(lbl_anim, &m->word);
+    measure_meter(&m->meter[0], panel_session, lbl_session_pct, lbl_session_label, lbl_session_reset, bar_session, fable_session, tick_session);
+    m->count = hidden(panel_weekly) ? 1 : 2;
+    if (m->count == 2)
+        measure_meter(&m->meter[1], panel_weekly, lbl_weekly_pct, lbl_weekly_label, lbl_weekly_reset, bar_weekly, fable_weekly, tick_weekly);
+    if (!hidden(battery_img)) {
+        const lv_image_dsc_t* d = (const lv_image_dsc_t*)lv_image_get_src(battery_img);
+        lv_area_t a;
+        lv_obj_get_coords(battery_img, &a);
+        m->battery.x = a.x1;
+        m->battery.y = a.y1;
+        m->battery.w = d->header.w;
+        m->battery.h = d->header.h;
+        m->battery.alpha = d->data + (size_t)d->header.w * d->header.h * 2;
+        m->battery.c = hex_of(lv_obj_get_style_image_recolor(battery_img, LV_PART_MAIN));
+    }
+}
+
+void ui_measure(VgMeters* m) {
+    memset(m, 0, sizeof(*m));
+    m->bg = theme_hex(TH_BG);
+    if (round_on()) round_measure(m); else measure_cards(m);
+    const MascotPlace p = mascot_place();
+    m->him.here = p.here == MascotPlace::SEAT ? 1 : p.here == MascotPlace::WALKS ? 2 : 0;
+    m->him.up = p.up;
+    m->him.left = p.left;
+    m->him.x = p.x;
+    m->him.home = p.home;
+    m->him.feet = p.home_feet;
+    m->him.cell = p.home_cell;
+    m->him.large_feet = p.large ? p.feet : 0;
+    m->him.large_cell = p.large ? p.cell : 0;
+    const int anim = p.act ? vg_anim(p.act->name) : -1;
+    if (anim >= 0) m->act = {p.act->holds, (int16_t)anim, (int16_t)p.act->frame_count, (int16_t)p.frame, (int16_t)p.ms};
+    int x, y, w, h;
+    if (const uint8_t* bits = mascot_looks_in(&x, &y, &w, &h)) m->big = {bits, (int16_t)x, (int16_t)y, (int16_t)w, (int16_t)h};
+    m->paint = clawd_paint;
+}
+
+void ui_measure_word(VgMeters* m) {
+    if (round_on()) { round_measure_word(m); return; }
+    lv_obj_update_layout(lv_screen_active());
+    m->word = {};
+    measure_line(lbl_anim, &m->word);
+}
+
+void ui_resume_word(const char* word, float ms) {
+    const uint32_t now = lv_tick_get();
+    const int len = strlen(word), n = len > 3 && !strcmp(word + len - 3, "\xE2\x80\xA6") ? len - 3 : len;
+    if (!n || n >= (int)sizeof(borrowed) || view_state != 2 || now - connected_at_ms < CONNECTED_SHOW_MS || account_moment_on(&account_moments, now)) return;
+    snprintf(borrowed, sizeof(borrowed), "%.*s", n, word);
+    for (int i = 0; i < ANIM_MSG_COUNT; i++)
+        if (!strcmp(anim_messages[i], borrowed)) { anim_verb_idx = i; borrowed[0] = 0; break; }
+    anim_msg_start = now;
+    if (clawd_tuning().spinner) {
+        int left = (int)ms;
+        for (anim_phase = 0; ; anim_phase = (anim_phase + 1) % SPINNER_PHASES) {
+            anim_spinner_idx = anim_phase < SPINNER_COUNT ? anim_phase : SPINNER_PHASES - anim_phase;
+            if (left < spinner_ms[anim_spinner_idx]) break;
+            left -= spinner_ms[anim_spinner_idx];
+        }
+        anim_last_ms = now - left;
+    }
+    frozen_shown = nullptr;
+    char line[40];
+    snprintf(line, sizeof(line), "%.*s\xE2\x80\xA6", n, word);
+    write_status(spinner_frames[anim_spinner_idx], line);
 }
 
 static void apply_battery_visibility(void) {
@@ -1422,7 +1619,7 @@ static struct { int percent; bool charging, usb; bool set; } last_battery = { -1
 
 void ui_update_battery(int percent, bool charging, bool usb_power) {
     last_battery = { percent, charging, usb_power, true };
-    if (!battery_img) return;
+    if (!battery_img && !(round_on() && board_caps().has_battery)) return;
     int idx;
     if (percent < 0 && usb_power) {
         idx = 5;   // no battery, running on USB: show the plug-zap glyph, not an empty battery
@@ -1439,17 +1636,36 @@ void ui_update_battery(int percent, bool charging, bool usb_power) {
     } else {
         idx = 3;
     }
+    if (round_on()) {
+        #define ALPHA(name, w) name + 2 * w * w         // RGB565A8: behind the colours
+        static const uint8_t* const LARGE[6] = {ALPHA(icon_battery_mid_data, ICON_BATTERY_MID_W), ALPHA(icon_battery_low_mid_data, ICON_BATTERY_MID_W), ALPHA(icon_battery_medium_mid_data, ICON_BATTERY_MID_W),
+                                                ALPHA(icon_battery_full_mid_data, ICON_BATTERY_MID_W), ALPHA(icon_battery_charging_mid_data, ICON_BATTERY_MID_W), ALPHA(icon_plug_zap_mid_data, ICON_BATTERY_MID_W)};
+        static const uint8_t* const SMALL[6] = {ALPHA(icon_battery_small_data, ICON_BATTERY_SMALL_W), ALPHA(icon_battery_low_small_data, ICON_BATTERY_SMALL_W), ALPHA(icon_battery_medium_small_data, ICON_BATTERY_SMALL_W),
+                                                ALPHA(icon_battery_full_small_data, ICON_BATTERY_SMALL_W), ALPHA(icon_battery_charging_small_data, ICON_BATTERY_SMALL_W), ALPHA(icon_plug_zap_small_data, ICON_BATTERY_SMALL_W)};
+        #undef ALPHA
+        round_battery(LARGE[idx], SMALL[idx], idx != 5);
+        return;
+    }
     lv_image_set_src(battery_img, &battery_dscs[idx]);
     apply_battery_visibility();
 }
 
 // The alert on the status line, kept so ui_relayout() can put it back.
-static char alert_text[160] = "";
+static char alert_text[ALERT_LEN] = "";
+
+bool ui_alert_moving(void) { return round_on() && round_moving(); }
+
+// Where it can't be seen, or nothing may move, it is there at once.
+static void alert_on_round(const char* message) {
+    round_alert(message);
+    if (voxel_shown() || face_visible() || minimal_mode()) round_settle();
+}
 
 void ui_set_alert_text(const char* message) {
     if (message && message[0]) {
         alert_active = true;
         if (message != alert_text) snprintf(alert_text, sizeof(alert_text), "%s", message);
+        if (round_on()) { alert_on_round(alert_text); return; }
         // Minimal mode: nothing moves, so a long message is cut, not scrolled.
         lv_label_set_long_mode(lbl_anim, minimal_mode() ? LV_LABEL_LONG_DOT
                                                         : LV_LABEL_LONG_SCROLL_CIRCULAR);
@@ -1461,6 +1677,12 @@ void ui_set_alert_text(const char* message) {
     if (!alert_active) return;
     alert_active = false;
     alert_text[0] = '\0';
+    if (round_on()) {
+        alert_on_round("");
+        anim_last_ms = 0;
+        still_shown = frozen_shown = nullptr;
+        return;
+    }
     lv_label_set_long_mode(lbl_anim, LV_LABEL_LONG_WRAP);
     lv_obj_set_size(lbl_anim, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
     anim_last_ms = 0;          // whimsical line redraws on the next tick
@@ -1478,6 +1700,7 @@ void ui_set_alert_text(const char* message) {
 void ui_relayout(void) {
     mascot_destroy();
     performer_destroy();
+    if (round_on()) round_destroy();
     lv_obj_t* scr = lv_screen_active();
     lv_obj_clean(scr);          // deletes every widget (and their animations)
     n_themed = 0;
@@ -1509,6 +1732,7 @@ void ui_relayout(void) {
     if (alert_active) {
         alert_active = false;
         ui_set_alert_text(alert_text);
+        if (round_on()) round_settle();
     }
     update_view_state();
 }

@@ -2,7 +2,9 @@
 
 This is the firmware side of design system v0.4, sections 05–10: one Clawd who
 lives on the meters, performs right there in front of them, and comes up to
-the glass to check on you. The behaviour depends on the situation (hook events,
+the glass to check on you. (With the Voxel World setting on he lives in a
+world of his own and none of this runs while that is up; see "Voxel World"
+below.) The behaviour depends on the situation (hook events,
 usage moving, a session reset, attention), not on gestures. A tap during a
 performance or on the face means one thing: show me the meters. On the
 meters themselves a tap is tapping the aquarium: the face comes up to see
@@ -15,13 +17,14 @@ what you want (see "A tap on the meters" below).
 | `firmware/src/clawd_director.{h,cpp}` | Owns the rooms and runs the beats. It is the only module that decides what Clawd does next. |
 | `firmware/src/clawd_policy.{h,cpp}` | Pure decision rules, unit-tested in `test/test_clawd_policy`: show gate and show group, screensaver gate, where attention returns to, how long a reaction waits for him, the corner seat's headroom, turn tracker, no-repeat picker, jitter, the resting face's rhythm, what a tap on the meters earns (the peek, how he sets off), where the face looks and how long it stays curious, and all tunables (`ClawdTuning`). |
 | `firmware/src/mascot.{h,cpp}` | Clawd on the meters: the corner Clawd in his seat, plus the full-size sprite used for the lurk trip and the attention walk-on. Does in-room secondary action (idle acts, lurk trips) when the director allows it. |
+| `firmware/src/mascot_line.{h,cpp}` | Clawd on the line of a round panel: the same calls as `mascot`, which hands them over there. One size, no sprite in memory. See "Round panels". |
 | `firmware/src/performer.{h,cpp}` | Clawd performing on the meters: the official scenes at full size on a 60-row grid as wide as the panel (80×60 cells on 320×240), in front of the meters. He stands, walks on and off through either edge, or performs a scene. PSRAM only. |
 | `firmware/src/face.{h,cpp}` | The #198 face: a field on `lv_layer_top()` with the eyes as small LVGL rectangles on it. It is the screensaver and the held peek. |
 | `firmware/src/face_motion.{h,cpp}` | The face's rise and drop as a pure function of time (vertical only, one size: overshoot and settle, anticipation, follow-through; see "The face's motion"), unit-tested in `test/test_face_motion`. |
 | `firmware/src/field.{h,cpp}` | A flat-colour shape on an overlay layer (a rectangle plus two small extra rectangles) that redraws only the strips that change colour (see "Redraw cost and frame rate"). The face is a field. |
 | `firmware/src/perf.{h,cpp}` | The `perf` serial command: refresh count, timing and pixels sent for the last face rise, its settle, face drop and performance. |
-| `firmware/src/clawd_anim.{h,cpp}` | Read-only view of the official animations. It is the only translation unit that includes `splash_animations.h` (about 400 KB of static data). |
-| `firmware/src/ui.{h,cpp}` | Draws the meters only: cards, clock, status line, battery, the seat. Stale data dims the meters (see below); it never adds a second creature. |
+| `firmware/src/clawd_anim.{h,cpp}` | Read-only view of the official animations. `clawd_frame_row` unpacks a frame row by row. It is the only translation unit that includes `splash_animations.h` (about 45 KB of static data), which `firmware/pack_clawd.py` makes from `firmware/art/clawd/*.txt` before every build. |
+| `firmware/src/ui.{h,cpp}` | Draws the meters only: cards, clock, status line, battery, the seat (on a round panel `ui_round.cpp` draws them). Stale data dims the meters (see below); it never adds a second creature. |
 
 `main.cpp` feeds the director per payload (`director_on_payload` after
 `signals_ingest`, then `director_alert` / `director_alert_clear`), on buttons
@@ -66,7 +69,8 @@ Continuity rules, as the code enforces them:
   one to be off screen (`mascot_away()`, `performer_visible()`, the face's
   drop) before the next appears. `test/test_director` runs the real director
   against timed stand-ins for these actors and checks this on every tick
-  through a seeded fuzz of everything that can happen.
+  through a seeded fuzz of everything that can happen. `test/test_line` does
+  the same with the real Clawd of the round panels.
 - He enters and leaves through an edge. Walks use the official walking gait
   with foot-locked translation (`clawd_gait_cells`) and mirror when heading
   left. When the corner leaves, he takes the nearest edge; the performer
@@ -218,8 +222,16 @@ counted from when it starts to rise; `peek_hold`):
 - The 30-minute idle fade still applies (in practice the face is long gone
   by then), and a waking tap only wakes the panel.
 
-Unchanged: a tap during attention dismisses it, and a tap during a
-performance or on the screensaver face still means "show me the meters". In minimal mode the tap
+With **Voxel World** on, a tap at `home`, in `corner`, or while he is still on
+his way back (`face-home`, `run-home`, the end of `attention`) goes to the block
+world instead of raising the face (`voxel_tap`). He runs off from wherever he
+is; only the face and the performer leave first (`director_may_leave`). So one
+tap is enough during a performance as well: he runs off for it at 3× to 5×
+instead of 1.5× to 3×, in a second at most (`waited_for`).
+
+Unchanged: a tap during attention dismisses it, and a tap on the screensaver
+face, or during a performance while Voxel World is off, still means "show me
+the meters". In minimal mode the tap
 does nothing (he stays on the still frame), and with Face on tap off (below)
 it does nothing either. On the C6 it all works: the face
 is LVGL rectangles and the corner sprite has its internal-RAM buffer. A tap
@@ -332,16 +344,65 @@ keeps the size (180°, or any turn on a square panel) only redraws.
 
 ## Round panels
 
-With `BoardCaps.round_panel` the glass is the circle inscribed in the
-panel, so Clawd walks on and off along it. `panel_row_span()` in
-`splash_geometry.h` gives the visible span of a row (the whole width on a
-rectangular panel, the circle's chord on a round one) and every entrance
-uses it at the row he walks on: the corner Clawd leaving and coming back
-(`mascot.cpp`: `off_left_x` / `off_right_x`), the full-size attention walk-on
-and walk-off, the lurk peek, and the performer's walks (`performer.cpp`: the
-grid cells on the glass at his floor row). None of them spends time walking
-where there is no glass, and nobody starts at the bounding box's edge.
-Rectangular panels are unchanged. Unit-tested in `test/test_splash_geometry`.
+On a round panel (`BoardCaps.round_panel`) from 466 px on the meters are two
+rings, open at the top with the clock between their ends, two columns with the
+battery upright between their names, and a floor of tiles with a word under it
+(`ui_round.cpp`), and there is no corner and no seat: Clawd stands on that floor,
+in the middle, 5 px a cell. `mascot_line.cpp` is that Clawd. The director runs
+the same beats; where they differ, `mascot_performs()` is true.
+
+| Beat | On the line |
+|---|---|
+| `home` | The acts of the corner, where he stands. Instead of lurking he goes for a stroll: out behind the ring on the right, 1.6 s out of sight, back. |
+| `show` | He points, does the scene and waves without leaving. The performer's scenes, picked by the same rules (`performer_pick`), but only one that hides no text (`line_fits`, see "Room for him"); when none of the mood group does, one of a calmer group. Nothing walks off, and nobody larger walks on. |
+| `screensaver` | He walks out behind the ring before the face rises. A calm dip: he walks back to the line, stretches his legs, and leaves again (the magnifier swings out over the week's reset line, so it doesn't fit). |
+| `peek` | The hop, then out behind the ring at 4×, the face, and he walks back. |
+| `attention` | He waves twice and points, over and over, where he stands. If he is out he comes home first, at 2×. |
+
+- **He is never cut short.** An act that has to make way is played to its end at
+  3×, and what comes next starts there: an alert during a scene, a tap during a
+  wave, a second reaction. A walk turns round where he is.
+- **The ring is in front of him.** He is painted as far as the inside of the
+  innermost ring that is drawn (`round_rim()`: a week-only account has one
+  ring) and is out once nothing of him is left inside it.
+- **Room for him.** The cloud, the skateboard, the racing car and a jump of joy
+  reach up between the two columns, wider than there is room for. So the columns
+  step aside, 10 px and more each, in 0.3 s before the first drawing that needs it
+  and back after the last one. `round_room.cpp` (pure, `test_line`) reads out of
+  the drawings where he reaches and compares it with what the texts there now
+  paint: at least 3 px between him and a text, 4 between a text and the ring.
+  Both columns go equally far, and the reset line, where the ring is widest, up
+  to 18 px further than what is above it. The battery between them can't step
+  aside: for a scene that comes up to it (none does, it stands high enough) it
+  draws in where it stands and grows back afterwards. It is worked out again when the
+  numbers change. A scene that doesn't fit is not picked: with 100 %, with
+  "Wed 11:59pm", or with a single column, which stands right above him. If he
+  is hurried, he waits until they are out of his way.
+- **No sprite.** His cells are painted straight into what LVGL is drawing, and
+  only those that changed are invalidated, one box for every six rows. So it is
+  the same on chips without PSRAM.
+- **An alert** turns the numbers into one small line and the message grows above
+  it, under the clock (`round_alert`, 0.62 s, backwards when it goes). Everything the app sends is
+  in Tiempos 44 over two lines (`.say` in
+  `world_layouts.c`); only a real sentence, too long for that, is in the small
+  sans. The lines of the floor take his colour. `director_may_leave` waits for
+  `ui_alert_moving()`, so nothing else starts meanwhile.
+- **Minimal mode** holds the pointing drawing, as in the seat.
+- **The floor** is `world_floor.c`: tiles of four by four of the world's blocks,
+  seen by the world's camera, so on a tap the land comes up out of them, block by
+  block. He may stroll out over it; it stays as it is.
+- **Voxel World** has its Clawd in the same place, at the same size and on the
+  same drawing, so a tap moves neither him nor the rings nor the clock.
+  `tools/voxel/round_meters.py` compares the two screens pixel by pixel.
+
+A smaller round panel keeps the cards and the corner. So do a C6 and a classic
+ESP32 with a round panel, for the time being: `ROUND_SCREEN` (`ui_round.h`) leaves
+the rings out of those two images.
+`panel_row_span()` in `splash_geometry.h` gives the visible span of a row (the
+whole width on a rectangular panel, the circle's chord on a round one) and
+every entrance there uses it at the row he walks on: the corner Clawd, the
+full-size attention walk, the lurk peek and the performer's walks. Unit-tested
+in `test/test_splash_geometry`.
 
 ## Alert dismissal and expiry
 
@@ -392,6 +453,207 @@ a board capability, with no NVS override, desktop setting, or serial toggle.
   is a wave and point in his seat (he walks back to it first if he's out),
   for the attention animation's time.
 
+## Voxel World
+
+With the `vw` setting on (off by default; boards with
+`BoardCaps::voxel_world`) Clawd lives in a small world of blocks with the
+clock in its sky and the usage in bars or rings, without a percentage or a
+reset time, and the meters are one tap away. The director and its
+actors stand still while the world has the panel: `main.cpp` runs either
+`voxel_tick()` or LVGL, the corner, the performer and the director, never
+both, so the one-Clawd rule holds across the two. In the world, too, there is
+one *him*. The other Clawds there are extras: the band and the dancers of the
+jazz club, and the small ones who build the town, play ball with him in the
+first ages and fill the stands of the track, the pitch and the court. The code is in
+`firmware/src/voxel/`; what he does there is `tools/voxel/acts.py` (how) and
+`world_player.c` (when).
+
+- **At home** he walks round his garden. Each part of it has one thing he
+  likes to do there: he jumps after a butterfly, splashes
+  in the puddle (in winter it is ice, see below), plays
+  the trumpet in the orchard, dances at the campfire, crab walks past the
+  sunflowers and holds the magnifier over a snail. Among the cherry trees
+  stands the monument to Opus 4.5 (`tools/voxel/props.py`): an old standing
+  stone with the history of writing cut into it, from an eye, the sun and a
+  bird to code, and the older, the more worn. The last line is new and gilded:
+  its name. Nothing on it moves. Now and then he hops onto the
+  bench beside it and works for a while. The robin that lives on top of the
+  stone keeps an eye on him, and once he sits it flies over and keeps him company
+  on his head until he gets up (`world_robin.c`). Where the
+  wood begins stands the monument to GPT-3: a parrot in green copper on a stone
+  die, its name on the plinth. It says what is likely to come next, and the die
+  says which. Nothing on it is gold, and nothing on it moves. Now and
+  then something low passes between him and us (a watering can, a molehill, a log), never in front
+  of his face or under the spinner's word. The sky and its light follow the
+  computer's clock (`t` or `lt`; without either it stays 10:00) and its date (`world_sun.h`): in December the sun is up from
+  about 9:10 to 16:00, in June from about 3:20 to 22:50, in March and September
+  from 5:00 to 20:24. The lamps are lit at night. In the
+  distance the great tree stands on its hill with four sites of the town beside it, and one thing at a time flies over
+  them: geese, by day only, or what the century has (a balloon, a kite, a plane, a drone, an airship). The other places out of
+  doors have the same sky, and so has the window of his room and of the builders' office; the club has none. From 2026 on a corner of
+  one of them stands on his round, and there he goes in and comes out: the first racks of a server farm in the field by the mill.
+  The football pitch and the basketball court lie on his round, all of them (`.on_lap` in `world_map.c`, `world_arenas.c`): he comes to
+  them, plays and walks on, and nothing rises. A few small Clawds always sit in the stand; it fills before he plays, while nobody sees it.
+  To the race track he walks (`world_track.c`): in the wood his path ends at its kerb, small Clawds fill the stand, and behind its end
+  his path goes on. Nothing of it rises or goes down. Needed or tapped away out there he stays where he is and drives on afterwards.
+  New York, by the subway, is put by: take `.put_by` out of its row in `world_map.c` and
+  he skates there again.
+  In 2150 these places are holograms out of the ground: the world shows through
+  them, and only what he and the others stand on is solid.
+- **His rhythm** (`world_rhythm.c`): no two laps are the same. On each, chance picks three to five of those things
+  and how long he stays (0.7 to 1.5 times as long as drawn), and two to four places where he only stops, looks at us, aside or up, and
+  blinks; if a balloon or a kite is near him he looks up at that. He waves at his door by day only: when his world is opened, when
+  somebody works again after ten quiet minutes, and otherwise once in about twelve laps. While nobody works he goes home about every fourth lap,
+  though he sets out for no other place. From 22:30 to 6:00, while nobody works, he stays four to nine minutes in one place on
+  every lap: by the fire, on the bench, or in his room, where he sleeps over his
+  abacus. On the bench he sits on the edge and lets his legs hang (`tools/voxel/moves/bench.py`): he breathes, and every few seconds he
+  looks at the sky, swings his feet, stretches (once a stay at most), looks up at the robin, or his eyes fall shut and he nods off until he
+  starts up; never the same twice running. He watches the robin come and is glad of it. It turns round, hops, looks down at him when he
+  looks up, tucks its head in when he dozes and flutters up when he stirs; when he gets up it flies back to its stone. By night it
+  stands in the light of the lamp there, so that its red breast is seen. Asleep over the abacus he stirs every 20 to 60 seconds: he shifts, opens one eye,
+  or his hand slips off the frame and pats its way back. Loud things he leaves for the day. A call, a tap or the start of work ends any of it. `vg_seed` 0 has no chance in it: every lap
+  with all of its stops.
+- **His body** (`world_body.c`): on the meters he is the flat official drawing,
+  here the same drawing has a side, a top and a shadow, and stands in the light
+  of the hour, the lamps and the moon. By day his front is the official orange.
+  It comes and goes with the change to the meters.
+- **Scenes** happen at home on some of his rounds (`world_scenes.c`): the
+  animals come to hear him play the trumpet, a duck and her three follow him to
+  the pond, and a bug from the vegetable patch gets thrown behind the woods and
+  comes back on a seed. One at a time; an alert ends it.
+- **Snow** (`wx`, `world_weather.c`) falls on his home and settles on it, not
+  on the other places. While it is not dry the bug stays away; the concert and
+  the ducks go on. Then he jumps after a large flake instead of the butterfly,
+  and his prints stay on the path for about two laps. Flakes keep clear of
+  every letter, and none falls while an alert is up.
+- **Winter** (`world_winter.c`) follows from how much snow lies, and goes back
+  the same way in a thaw. The trees lose their leaves one by one, dry grass,
+  rose hips, reeds and a few old sunflowers come up where flowers sink, and the
+  first snowdrops where the snail was. The pond freezes from its shore, but for
+  the lane in which the ducks swim. In the meadow stands a snowman that looks
+  round for him and has the scarecrow's hat; the bird sits there instead. From
+  1 December to 6 January, unless the weather is off, there is a tree in his
+  garden, a wreath on his door, and from dusk on coloured lamps that light the
+  ground. Three nights in four with snow have northern lights
+  (`vg_aurora_at`), in a few spells of 12 to 22 minutes that swell from a low
+  arc and sink back. Nothing falls while they are up, and they go down when
+  somebody is needed.
+- **The ice on his path** (`world_ice.c`): once snow lies, the puddle is
+  frozen and twice as long. It goes and comes with his lap when the street of his ride does.
+  He learns to walk on it. On new ice he takes a
+  run-up, hops on, shows off like a figure skater and slides on sitting; the
+  next time round he feels it with his toe, creeps over it and does the splits
+  out of sheer joy one step before the end; from then on he creeps across, and
+  falls once in eight rounds. A thaw, or snow that begins to fall again, makes
+  it new to him. It freezes and thaws while it is out of the picture. When
+  somebody needs him he lets a jump end, and gets to his feet from however he
+  sits.
+- **Trips** are for when Claude works, by the usual mood group
+  (`usage_rate_group`). Idle or old numbers: none. Normal and Active: one now
+  and then, with at least 240 s or 45 s at home between two. Heavy: one after
+  the other, the big ones (race, sea, sky, city). Liveliness stretches the
+  gaps (×2 at level 2, ×0.6 and ×0.35 at 4 and 5) and No-nonsense rules trips
+  out, and so does glass less than 55 of his cells wide (the M5StickS3). His
+  animations are official ones, or new movements made from official drawings
+  (`tools/voxel/moves/`: he goes aboard and ashore, walks in eight directions). A place turns up out of the ground he stands
+  on, and the word on the glass is one of Claude Code's own.
+- **Doors** (`world_door.c`): his own room is in his house, and the club and the builders' office in The Blue
+  Node, so there he goes in on foot. He turns his back, walks up
+  the garden path and gets smaller, pushes the door open, and we follow him
+  down the hall; afterwards he comes out facing us. The sun or the moon moves out of
+  the picture as the house grows (`door_grows`), so no roof cuts it off. The club is
+  as old inside as its front is (`town_inside`). On the path an alert turns him
+  round at once; inside he hurries on to the end first, and if he has only just set out from a room
+  he turns round in the hall and answers in there (`door_turns_back`). After a tap he comes running out before
+  he leaves for his corner; on a round panel he stops, turns, and the camera comes up to him.
+- **His room** (`world_his_room.c`) is as old as his house. What he has begun lies in heaps on the floor and hangs on
+  the wall, and it is as much as the share of the week that is used (`w`; as it was last known, and middling as long as
+  nobody has said): after the reset he has tidied up. It is settled when he comes in and stays so while he is there. There is one cat:
+  on a lap when he is due home she is in there, and not in the window outside. By
+  day his window throws light on the floor, by night there is a lamp. In 1650, 1750 and 1850 he sits down to his
+  abacus of an evening (`tools/voxel/moves/abacus.py`). Until 22:00 a bead has come off it and lies between his feet:
+  he counts, one is missing, and he looks everywhere but there. From then until 5:00 he counts himself to sleep.
+  When he is needed he puts the abacus away first; asleep he starts up.
+- **Nothing burns in** (`world_wander.c`, AMOLED panels only): once a minute the whole picture, clock, bars and
+  spinner word with it, goes on by one pixel, up to 3 in every direction on a round glass, on the others up to 6 up,
+  the lettering also 6 to either side. The bars keep touching both edges. As he walks the camera drifts to either side of him, and sun
+  and moon cross the sky from left to right under the clock. When nobody has worked, touched the device or been
+  called for ten minutes, the panel goes down to half its light over a minute, while he is in bed to 30 %, and it is back within half a second.
+- **Under the lettering** (`world_paint.c`): whatever stands behind the clock falls off to black towards the top, in
+  every room, in front of a door and whenever the camera is close. Where the spinner word stands on the land (round
+  glasses), pale ground is toned down a pixel at a time. From 1850 on the street is swept when it snows, all but a
+  little along the kerb.
+- **Goodnight** (`world_night.c`): from 23:00 to 7:00, and when nobody has worked for 15 minutes (`vg_idle`,
+  the mood group), he walks on to his own door without stopping, looks at the moon once more, goes in and shuts the
+  door. The camera stays outside. His windows go dark one after the other, the last one some seconds later, the town's
+  with them, and the spinner says Roosting and stands still. If the app's quiet hours are on they are his night, and he is in bed 15
+  minutes before the panel goes dark. As soon as there is work, or in the morning, there is light again and he comes
+  out; then he stays out until nobody has worked for 15 minutes again. An alert fetches him up to the glass, and
+  without work after it he goes straight back. A tap finds him at his door. He never turns round on the doorstep: what
+  changes meanwhile waits until he is all the way in or out. A fresh window lets him sleep, and he jumps for joy when
+  he comes out. While his house is being built again he spends the night by the fire or on the bench.
+  `tools/voxel/night.py check` goes through all of that.
+- **The ground** (`town_street` in `world_ages.c`) is another one in every age: bare earth, gravel, setts, tar,
+  basalt and light, down to the lower edge of the glass but for 1750's verge. The first two ages are sparse, with trees in copses. It
+  changes only where nobody is looking.
+- **The case** (`world_office.c`), from 1850 on: a build has failed, so there is tape across the builders' door. They are at work outside as on any other day, and he is
+  alone with it. He goes in and looks for the piece that is missing from the model of his house, and the bug that
+  has it is always where he isn't looking. Nobody dances
+  there as long as there is a case. When he is needed in the middle of it the case stays open, and he goes on with it afterwards.
+- **The voyage** (`world_voyage.c`, `world_port.c`, `world_beside.c`, `world_sea.c`), in 1650, 1750 and
+  1850: when one is due, his path runs on to a port, and there it ends. Behind the edge of the quay lies the open sea,
+  with a crane before it and his boat at the end. He walks over to it, hops in, pulls out the sail and
+  casts off, and the quay slides out of the picture behind him. Out there are an isle and a whale. At night the sea
+  is as dark as the land, and the moon lays a path of light on it, as a low sun does. Then a coast comes up out of
+  the haze with a lighthouse on its quay. He lands there, stows the sail, gets out, and his path goes on: it is his
+  garden again, a little before the duck pond. The sail takes about 26 s, and with both quays it is about 38 s.
+  Nothing turns into anything on the way: a neighbouring land is put beside his while its edge is still out of the
+  picture (`beside_put`), and he goes over it. In each age crane, light and quay are different ones.
+  An alert finds him wherever he is: from a quay he goes back to where there is land up to the glass, out of the boat
+  first if he is in it. At sea there is no way up to the glass: he puts the sail away, the boat comes to rest, and he
+  waves and points from it (`ACT_HAIL`), and then sails on. After a tap on a square panel the view runs ahead of his
+  boat until he is out of the picture; on a round one he goes down with his boat and comes up again with it.
+  No other trip begins before the sea has left the picture. When the age changes while he is out, the port stays as
+  it was until he is ashore.
+- **An alert** calls him up to the glass from wherever he is. In a room, his own, the builders' office
+  or the club, he stays in it (`indoors`, `ACT_CALL_HERE`): he comes straight up to the glass, and
+  afterwards he goes on with what he was called away from, or leaves by the door if most of it was
+  done. The dancers wait for him. He
+  waves and points for the attention animation's time and goes back to his walk. Nothing is
+  written: the clock, the bars and the picture stay as they are, and only the word at the
+  foot of a round panel, where he stands then, goes as he comes (`world_call.c`). The meters
+  tell what is needed, also when they take over from him. An answer sends him off at once. A **fresh window** makes him jump for joy.
+- **A tap** goes to the meters and the next one back, in one movement of about
+  two seconds (`world_change.c`): he hops off his seat, the cards fold
+  onto their bars with all that stands on them, each number sinks into its bar,
+  the clock stays where it is, and the land comes up under him. The world has the
+  clock of the meters, as large and in the same place, and nothing under it; only
+  where Clawd and the battery leave it little room on the meters does it grow
+  once he has left. The world's
+  bars follow the numbers while the meters are up (`vg_keep_up`). On a round
+  panel he, the rings and the clock stay where they are, the land comes up out of the tiles
+  under his feet, and the way back to the meters takes only one second
+  (`world_change_rings.c`). A tap on the way does nothing: one tap, one trip.
+  The setting itself moves the same way. Numbers and a turn of the board wait
+  for the end; an alert that comes on the way is said in the line at the foot,
+  and he is called once he is there. A tap during an alert, on the
+  screensaver's face or a peek ends that first, as ever, and the next one goes
+  to the world, from wherever he is on his way back (`director_may_leave`).
+  While he performs in front of the numbers one tap is enough: he runs off,
+  faster than usual, and the change begins. A round panel plays its shows with
+  the numbers up, so there it begins at once. Within three seconds of a tap the
+  other view is there. No tap on the meters raises the face while the world can
+  be shown. Which of the two is up is forgotten on a restart: the world comes
+  first.
+- **The meters take over** for Codex, and at once, without the movement, for
+  spend-capped accounts, before the first numbers, while the update screen is
+  up, 5 min after the link dropped, and when there is no memory for the world
+  (it asks again a minute later).
+- Serial QA: `voxel [0|1|tap|next|alert <text>|level <-2..2>|weather <off, random, snow>|town [<0..5999> [<wear>]|auto]|fps]`, for the
+  change `stop [<s>]`, `go` and `slow <n>`, and `voxel` alone for how it
+  runs. The simulator doesn't have it; `tools/voxel/matrix.py` checks every
+  panel and state on a laptop.
+
 ## Buttons
 
 - BOOT (default Space) and SECONDARY (default Shift+Tab; the app can remap
@@ -400,6 +662,15 @@ a board capability, with no NVS override, desktop setting, or serial toggle.
 - PWR short press: runs its action (`k3`, default cycle brightness) and
   counts as engagement (waking the screensaver, face or calm dip). Hold to
   pair is unchanged.
+- World / meters (action 8, never a default) does what a tap does between
+  Voxel World and the meters, on any button of any board, and nothing while
+  the setting is off (`director_swap`: a tap that never raises the face).
+- On a board without a touchscreen two presses of the main button within 400 ms
+  do the same while the world can be shown (`main_press` in
+  `button_action.cpp`). A dark panel, an update's question and an alert each
+  take a press first, and such a press is no half of a double one. The first
+  press's action waits for the second, so the brightness doesn't step on the
+  way; keys that are held go down at once, so push to talk isn't late.
 - Shows are earned rather than opened by a button or a tap.
 
 ## Tunables
@@ -489,7 +760,10 @@ at Off / 10 s / 30 s (`test_director`). In the sim:
 - Native: `pio test -d firmware -e native -f test_clawd_policy` (the rules)
   and `-f test_director` (the director against timed stand-ins for its
   actors: one Clawd on screen at every tick of a seeded fuzz, every beat
-  reached, and nothing left hanging once the input stops).
+  reached, and nothing left hanging once the input stops). `-f test_line` is
+  the round panels' Clawd under the real director: one Clawd, never a jump,
+  never an act cut short, never a text hidden behind him, and only what changed
+  is painted again.
 - Sim: `SIM_FAST=1 SIM_SCENARIO=sim/director.jsonl`, plus `SIM_SHOTS` /
   `SIM_TAPS` for headless capture (see `docs/simulator.md`) and `SIM_TRACE=1` for
   the per-step trace. The interruptions (lurk cut short, attention resuming
@@ -563,6 +837,15 @@ On hardware that read as choppy.
   every frame, and is hidden (quietly, the same way) whenever he's off
   screen. A show in the sim averages about 18 k px/frame (7.7 % of the
   panel).
+- **The line of a round panel** (`mascot_line.cpp`, `ui_round.cpp`) keeps
+  nothing in memory: the rings and he are painted into what is drawn, and only
+  the cells and hundredths of a ring that changed are invalidated. At rest that
+  is the star, about 0.15 k px a picture, and nothing at all in between. An act, a walk or a scene is at most
+  14 k px a picture on 466×466 (6 % of the panel), the columns stepping aside
+  35 to 50 k for 0.3 s, an alert arriving 5 to 20 k (the first and the last
+  picture, when labels take over, 98 k). LVGL draws the whole panel when more
+  than 32 places change, so a ring that changes all over is given to it in
+  larger bits.
 - **Refresh period 16 ms** (`-DLV_DEF_REFR_PERIOD=16` in every env, which also
   sets the animation and touch-read timers). It's a cap, not a cost: LVGL
   only renders what was invalidated, and a frame that takes longer than the

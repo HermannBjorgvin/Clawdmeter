@@ -1,6 +1,16 @@
 #pragma once
 #include <stdint.h>
 
+// Voxel World on a board. The numbers are what INFO reports as `vw`
+// (docs/protocol.md): never renumber them.
+enum VoxelSupport : uint8_t {
+    VOXEL_NONE    = 0,   // it can't
+    VOXEL_SEEN    = 1,   // somebody has seen it run on this board: the app offers it
+    VOXEL_UNTRIED = 2,   // it should run, but nobody has looked: the app doesn't offer
+                         // it, and only `voxel 1` on the serial console turns it on,
+                         // once the firmware can send it to the panel
+};
+
 // Runtime board description consumed by board-agnostic code (UI, main loop).
 // Each board provides a single BoardCaps instance via board_caps().
 //
@@ -19,6 +29,10 @@ struct BoardCaps {
     bool    round_panel;     // the visible panel is a circle inscribed in
                              // width x height (round AMOLEDs); the meters
                              // keep inside it (layout.h)
+    int16_t corner_px;       // radius of the lit area's rounded corners, in
+                             // pixels, 0 = square. The voxel world keeps its
+                             // bars and words out of them (voxel/world_glass.c).
+                             // Not for a round_panel.
 
     uint8_t button_count;    // 0 = no primary/secondary: the PWR-role key is the
                              // only button (or there is none); 1 = primary
@@ -59,6 +73,11 @@ struct BoardCaps {
                              // out of the GAP service. Still left out, so a
                              // paired host's cached handles stay valid (ble.cpp).
     bool    ble_power_save;  // request idle radio latency and lower TX power
+    VoxelSupport voxel_world; // whether it can draw the voxel world (voxel/voxel.h):
+                             // it needs an S3 with 8 MB of PSRAM, no minimal_ui, a
+                             // size voxel/world_layouts.c has and a panel
+                             // display_hal_stream() can stream to. Without the last
+                             // one nothing turns it on (voxel_supported()).
     uint16_t loop_ms;        // the main loop's delay in ms; 0 = the 5 ms default
 };
 

@@ -32,7 +32,11 @@ is faked behind `FlashHardware`.
   CLI source), `probe` / `oauth` (usage sources), `cadence` (when to poll),
   `backoff`, `selector` (which account is shown), `events` (tails
   `events.log`), `attention`, `payload`, `buttons` (device button actions,
-  their config spelling and `k1`–`k3` codes), `rate`, `engine` (I/O-free state
+  their config spelling and `k1`–`k3` codes), `rate`, `town` (how far the
+  town of Voxel World has grown, `tn`/`wn`: every number in `PACE`, days in
+  local time, one town for all Claude accounts, Codex not counted) and `history`
+  (the timestamps, and nothing else, of Claude Code's `history.jsonl`, for the
+  days before the app counted), `engine` (I/O-free state
   machine: `next_write` / `mark_written`), `autostart` (systemd / XDG /
   LaunchAgent / Run key, legacy-daemon detection + `disable_legacy`),
   `launch`, `platform`, `keep_awake` (the tray's "Keep awake with the lid
@@ -74,7 +78,8 @@ is faked behind `FlashHardware`.
   via `blueutil`, bonded fallbacks (macOS: the cached CoreBluetooth
   identifier, a pending connect that completes once the board advertises;
   Windows: PnP / `CLAWDMETER_BLE_ADDRESS`).
-  Each connect reads INFO (`DeviceInfo`: env, version, update slot). `ota`
+  Each connect reads INFO (`DeviceInfo`: env, version, update slot), and the
+  link check goes on asking for one that couldn't be read (`late_info`). `ota`
   has the update frames, replies and the sender's window (`Sender`);
   `Updater` (from `DeviceLink::updater`) sends an image over the link, its
   replies routed from TX by the forwarder; a write without response that
@@ -203,6 +208,11 @@ is faked behind `FlashHardware`.
 - State lives in one dir, `~/.config/clawdmeter/` (Windows:
   `%LOCALAPPDATA%\Clawdmeter\`): `config`, `events.log`, `attention`,
   `clear-<sid>`, `ble-address`, `daemon.log`, `usage-blocks.json`,
+  `town.json` (written only when the town changes, from the first board that
+  can draw it on, and only while the `Date` of the usage endpoint's answers is
+  within a day of this computer's; while `voxel_world` is off neither it nor
+  Claude Code's `history.jsonl` is opened, `KeptTown::follow`; a damaged one is
+  kept as `town.json.damaged`, a later version's is left alone),
   `firmware-update.json` (the window's Bluetooth update request), app
   state and locks.
 - Config keys: `config_dirs`, `codex_dirs` (Codex homes; absent = the
@@ -243,9 +253,17 @@ is faked behind `FlashHardware`.
   it and removed under any other choice), `clock`, `liveliness` (1–5,
   default 3: the Device page's Animation silliness slider, sent as `lv`),
   `attention_anim` (`off`/`10s`/`30s`/`2m`, default `2m`, sent as `aa`
-  seconds), `pace_marker` (default off, sent as `pm`), `reset_time`
+  seconds), `pace_marker` (default off, sent as `pm`), `voxel_world`
+  (`true`/`false`, default false, sent as `vw`, and only to a board whose INFO
+  has `vw:1`: `Engine::set_voxel_board`; `2`, a board nobody has tried it on,
+  counts as none. The Device page offers it only for such
+  a board, live from `StatusSnapshot::device_voxel`, else from
+  `FirmwareRecord::voxel`; its label is `ui/voxel_world.rs`), `voxel_weather`
+  (`off`/`random`/`snow`, default `random`, sent as `wx` 0–2 to the
+  same boards; on the Device page while Voxel World is on), `reset_time`
   (`countdown`/`time`/`both`, default `countdown`, sent as `rt` 0–2; with
-  `clock` off and `rt` 1 or 2 the time goes as `lt` with the host's `tf`,
+  `clock` off and `rt` 1 or 2, or a board that can draw Voxel World (on or off, so the time
+  isn't gone while he leaves it), the time goes as `lt` with the host's `tf`,
   not `t`, so the title stays "Usage"; a daylight-saving change before a
   reset goes as `so`/`wo`, the minutes the clock moves), `screensaver`
   (`off`/`2m`/`5m`/`10m`/`30m`, default `10m`, sent as `ss` minutes) and
@@ -276,7 +294,9 @@ is faked behind `FlashHardware`.
   choices, most recent first, passing over an unreadable account and one
   the device would show the same, `an` and `al`, or only `an` while stale)
   through `write_settings`
-  and reloads at once, so it works headless too), a media key (`play-pause`,
+  and reloads at once, so it works headless too), `world-meters` (code 8:
+  the board goes between Voxel World and the meters by itself; offered while
+  `voxel_world` is on for a board that can draw it), a media key (`play-pause`,
   `previous-track`, `next-track`, `volume-down`, `volume-up`, `mute`) or a
   shortcut, modifiers and a key joined by `+` with an optional `hold`
   (`ctrl+shift+m`, `super+alt+k`, `ctrl+space hold`; `tap` marks one
@@ -449,7 +469,7 @@ runs or shows (bar the Accounts page's trial note).
 - **Payload**: `Provider::Codex` adds `pv:"codex"`, `rc` and `rx` (each
   held credit's local expiry date, ≤ 10; both absent when unknown; a write
   over 500 bytes drops the dates past the six the device shows,
-  `payload::RX_DEVICE_MAX`, before the alert text), and
+  `payload::RX_DEVICE_MAX`, then `tn` with `wn`, `wx` and `vw`, before the alert text), and
   never `wf` or `fc` (Fable is Claude's; `Payload::from_reading_in`,
   `Engine::next_write`), so no Fable strip on a Codex screen. The
   Overview and tray label the main meter "Codex" and draw it neutral; the
@@ -504,7 +524,7 @@ runs or shows (bar the Accounts page's trial note).
   also queues `settings-changed` on `<state>/app-commands`; the tray (it
   takes the queue every 200 ms) forwards it as `Command::ReloadSettings`, so
   a device setting goes out within about a second. `Engine::next_write` sends
-  a changed `lv`/`aa`/`pm`/`rt`/`ss`/`pk`/`ds`/`ro`/`k1`–`k3`/`th`/`fc`, new quiet hours or clock format (`tf`, off
+  a changed `lv`/`aa`/`pm`/`vw`/`wx`/`rt`/`ss`/`pk`/`ds`/`ro`/`k1`–`k3`/`th`/`fc`, new quiet hours or clock format (`tf`, off
   included) at once, unless the numbers are stale (then it waits for the
   next good poll).
   The 5 s re-read stays for hand edits and `--daemon` without a tray.
@@ -606,6 +626,20 @@ runs or shows (bar the Accounts page's trial note).
   monochrome mask, `img()` renders the SVG through resvg in full colour.
   `boards::tests` checks the board table and asset registration. New boards:
   `porting-a-board` skill.
+- `ui/voxel_world.rs` is the Voxel World checkbox: a stone block to tick, the
+  name and a picture that goes from a board's flat screen to Clawd's block
+  world and back. `scene.rs` under it draws one instant, with no GPUI and no
+  clock: `Moment::at` runs from 0 (off) to `LONG` (on), unticking runs it
+  backwards, so a click halfway turns round without a jump. The block has its
+  own `tick`, as a checkbox must answer at once. `raster.rs` fills quads with a
+  depth for every pixel (in up to four bands at once: about 6 ms at two pixels
+  to a point), `art.rs` reads `art.txt`, which
+  `tools/voxel/switch_art.py` takes from the renderer's drawings (Clawd: the
+  official happy jump, nothing drawn here; `--check` says whether it is up to
+  date). The view asks for frames only while it changes and is on screen; the hen
+  steps on the redraws the page's own tick makes, in the active window only.
+  Each picture is a `RenderImage`, and the old one goes two frames later: GPUI's
+  atlas uploads as it presents and panics when a picture was dropped before that.
 - **GPUI gotcha:** don't `observe_window_appearance` on X11 (0.2.2 redraws
   inside the portal callback and panics); the root polls the appearance.
 - UI work without hardware: `cargo run -p clawdmeter-app --example demo --

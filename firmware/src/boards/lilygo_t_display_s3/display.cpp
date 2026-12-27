@@ -1,7 +1,17 @@
 #include "../../hal/display_hal.h"
+#include "../../hal/panel_stream.h"
+#include "../common/lent_bus.h"
 #include "board.h"
 #include <Arduino.h>
 #include <Arduino_GFX_Library.h>
+
+// The driver keeps the esp_lcd device it sends with to itself and has no way to
+// ask for it. An explicit instantiation may name what is private.
+static esp_lcd_panel_io_handle_t device_of(Arduino_ESP32LCD8& bus);
+template <esp_lcd_panel_io_handle_t Arduino_ESP32LCD8::* HANDLE> struct Device {
+    friend esp_lcd_panel_io_handle_t device_of(Arduino_ESP32LCD8& bus) { return bus.*HANDLE; }
+};
+template struct Device<&Arduino_ESP32LCD8::_io_handle>;
 
 namespace CLAWD_BOARD {
 
@@ -9,7 +19,7 @@ namespace CLAWD_BOARD {
 // brightness command; brightness is a LEDC PWM duty on the backlight GPIO, so
 // the idle fade works unchanged.
 
-static Arduino_DataBus* bus = nullptr;
+static Arduino_ESP32LCD8* bus = nullptr;
 static Arduino_ST7789*  gfx = nullptr;
 
 void display_hal_init(void) {
@@ -20,6 +30,15 @@ void display_hal_init(void) {
         bus, LCD_RST, 0 /* rotation */, true /* ips */,
         LCD_WIDTH, LCD_HEIGHT,
         LCD_COL_OFFSET, LCD_ROW_OFFSET, LCD_COL_OFFSET, LCD_ROW_OFFSET);
+}
+
+// Nothing has to be lent: the world sends with the driver's own device, which
+// does one thing after the other.
+const PanelStream* display_hal_stream(void) {
+    static PanelStream panel = {.wire = PanelStream::I80, .carries_on = false, .at = {{LCD_COL_OFFSET, LCD_ROW_OFFSET}},
+                                .lend = [](void (*finish)(void)) { if (!finish) forget_window(gfx); }};
+    if (bus) panel.io = device_of(*bus);
+    return &panel;
 }
 
 void display_hal_begin(void) {

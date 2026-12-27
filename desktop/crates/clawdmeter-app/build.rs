@@ -1,5 +1,5 @@
-//! Extracts the official idle Clawd from the firmware's generated
-//! `splash_animations.h` (frame 0 of `waving`, body rows only) so the tray
+//! Extracts the official idle Clawd from the firmware's art
+//! (`firmware/art/clawd/waving.txt`, frame 0, body rows only) so the tray
 //! icon and every in-app Clawd come from the real art, never a redraw.
 //!
 //! Output: `$OUT_DIR/clawd_idle.rs` with `IDLE_W`, `IDLE_H`, `IDLE_CELLS`
@@ -17,35 +17,46 @@ const BODY_L: usize = 15;
 const BODY_T: usize = 21;
 const BODY_W: usize = 24;
 const BODY_H: usize = 16;
-const ANIM: &str = "waving";
+const ART: &str = "firmware/art/clawd/waving.txt";
 
-fn rgb565_to_888(v: u16) -> u32 {
-    let r = ((v >> 11) & 0x1f) as u32;
-    let g = ((v >> 5) & 0x3f) as u32;
-    let b = (v & 0x1f) as u32;
-    let r = (r << 3) | (r >> 2);
-    let g = (g << 2) | (g >> 4);
-    let b = (b << 3) | (b >> 2);
-    (r << 16) | (g << 8) | b
+/// The color as the panels show it: RGB565 and back.
+fn on_the_panel(c: u32) -> u32 {
+    let (r, g, b) = ((c >> 19) & 0x1f, (c >> 10) & 0x3f, (c >> 3) & 0x1f);
+    (((r << 3) | (r >> 2)) << 16) | (((g << 2) | (g >> 4)) << 8) | ((b << 3) | (b >> 2))
 }
 
-/// The comma-separated numbers inside `{ … }` after `marker`.
-fn array_after(src: &str, marker: &str) -> Vec<u32> {
-    let start = src.find(marker).unwrap_or_else(|| panic!("{marker} not found in splash_animations.h"));
-    let open = start + src[start..].find('{').expect("array opens");
-    let close = open + src[open..].find('}').expect("array closes");
-    src[open + 1..close]
-        .split(',')
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(|s| {
-            if let Some(hex) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
-                u32::from_str_radix(hex, 16).expect("hex")
-            } else {
-                s.parse().expect("number")
+/// The first frame of an animation and where it is on the stage. The format is
+/// in `firmware/art/clawd/README.md`.
+struct Art {
+    ox: usize,
+    oy: usize,
+    /// Index 0 = background.
+    palette: Vec<u32>,
+    rows: Vec<Vec<usize>>,
+}
+
+fn read_art(src: &str) -> Art {
+    let mut art = Art { ox: 0, oy: 0, palette: vec![0], rows: Vec::new() };
+    let mut letters = vec!['.'];
+    let mut in_frame = false;
+    for line in src.lines().map(str::trim_end).filter(|l| !l.is_empty() && !l.starts_with("# ")) {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        match words[..] {
+            ["frame", ..] if in_frame => break,
+            ["frame", ..] => in_frame = true,
+            _ if in_frame => {
+                let index = |c| letters.iter().position(|&l| l == c).unwrap_or_else(|| panic!("{ART}: no color {c}"));
+                art.rows.push(line.chars().map(index).collect());
             }
-        })
-        .collect()
+            ["origin", x, y] => (art.ox, art.oy) = (x.parse().expect("origin"), y.parse().expect("origin")),
+            ["color", letter, hex] => {
+                letters.push(letter.chars().next().expect("letter"));
+                art.palette.push(u32::from_str_radix(hex.trim_start_matches('#'), 16).expect("hex"));
+            }
+            _ => {}
+        }
+    }
+    art
 }
 
 /// The exe's icon in Explorer, the taskbar and Alt-Tab, from the `.ico`
@@ -76,34 +87,22 @@ fn windows_resources(_: &Path) {}
 fn main() {
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
     windows_resources(&manifest);
-    let header = manifest.join("../../../firmware/src/splash_animations.h");
-    println!("cargo:rerun-if-changed={}", header.display());
-    let src = fs::read_to_string(&header)
-        .unwrap_or_else(|e| panic!("{}: {e} (the app draws Clawd from the firmware's art)", header.display()));
-
-    // Table row: {"waving", "core", w, h, ox, oy, frames, …}
-    let row_marker = format!("{{\"{ANIM}\",");
-    let row_start = src.find(&row_marker).expect("animation table row");
-    let row_end = row_start + src[row_start..].find('}').expect("row end");
-    let fields: Vec<&str> = src[row_start + 1..row_end].split(',').map(str::trim).collect();
-    let num = |i: usize| -> usize { fields[i].parse().expect("table number") };
-    let (w, h, ox, oy) = (num(2), num(3), num(4), num(5));
-
-    let palette = array_after(&src, &format!("splash_{ANIM}_palette["));
-    let frames = array_after(&src, &format!("splash_{ANIM}_frames["));
-    assert!(frames.len() >= w * h, "frame 0 present");
-    assert!(BODY_L >= ox && BODY_T >= oy && BODY_L - ox + BODY_W <= w && BODY_T - oy + BODY_H <= h, "body inside crop");
+    let path = manifest.join("../../..").join(ART);
+    println!("cargo:rerun-if-changed={}", path.display());
+    let src = fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("{}: {e} (the app draws Clawd from the firmware's art)", path.display()));
+    let art = read_art(&src);
+    let (left, top) = (BODY_L - art.ox, BODY_T - art.oy);
+    assert!(art.rows.len() >= top + BODY_H, "{ART}: body inside frame 0");
 
     let mut cells = Vec::with_capacity(BODY_W * BODY_H);
-    for r in 0..BODY_H {
-        for c in 0..BODY_W {
-            cells.push(frames[(BODY_T - oy + r) * w + (BODY_L - ox + c)]);
-        }
+    for row in &art.rows[top..top + BODY_H] {
+        cells.extend_from_slice(&row[left..left + BODY_W]);
     }
-    let pal: Vec<String> = palette.iter().map(|&v| format!("0x{:06x}", rgb565_to_888(v as u16))).collect();
-    let cells_s: Vec<String> = cells.iter().map(u32::to_string).collect();
+    let pal: Vec<String> = art.palette.iter().map(|&c| format!("0x{:06x}", on_the_panel(c))).collect();
+    let cells_s: Vec<String> = cells.iter().map(usize::to_string).collect();
     let out = format!(
-        "// Generated by build.rs from firmware/src/splash_animations.h ({ANIM}, frame 0). Do not edit.\n\
+        "// Generated by build.rs from {ART} (frame 0). Do not edit.\n\
          /// Idle body width, cells.\npub const IDLE_W: usize = {BODY_W};\n\
          /// Idle body height, cells.\npub const IDLE_H: usize = {BODY_H};\n\
          /// Palette indices, row-major; 0 = transparent.\npub const IDLE_CELLS: [u8; {n}] = [{cells}];\n\
