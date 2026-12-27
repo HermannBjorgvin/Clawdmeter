@@ -1,66 +1,77 @@
 #!/usr/bin/env python3
-"""Print the PlatformIO hardware envs as a JSON array, for CI build matrices.
+"""List the PlatformIO build matrix or read the firmware's public presets.
 
-Reads firmware/platformio.ini directly (no PlatformIO install needed) and
-keeps every [env:*] whose platform is not `native`, so the desktop simulator
-and any host-side test envs never end up in the firmware matrix. Adding a
-board is a new [env:...] block; CI picks it up without a workflow edit.
-
-    python3 tools/ci/hardware_envs.py [--ini firmware/platformio.ini]
-    python3 tools/ci/hardware_envs.py --native   # host envs instead
-    python3 tools/ci/hardware_envs.py --matrix   # [{"env": ..., "board": ...}]
-
---matrix emits objects for a `matrix.include`, so a job can key its
-toolchain cache on the board (all S3 envs share one cache, all C6 envs another).
+    python3 tools/ci/hardware_envs.py             # hardware envs
+    python3 tools/ci/hardware_envs.py --native    # host envs instead
+    python3 tools/ci/hardware_envs.py --matrix    # one job per chip
 """
 
 import argparse
 import configparser
 import json
+import re
 import sys
 from pathlib import Path
 
 DEFAULT_INI = Path(__file__).resolve().parents[2] / "firmware" / "platformio.ini"
 
 
-def read_envs(ini_path: Path) -> list[tuple[str, dict]]:
-    cp = configparser.ConfigParser(
-        inline_comment_prefixes=(";", "#"),
-        comment_prefixes=(";", "#"),
-        interpolation=None,
-        strict=False,
-    )
-    cp.read(ini_path, encoding="utf-8")
-    envs = []
-    for section in cp.sections():
-        if section.startswith("env:"):
-            envs.append((section[len("env:"):], dict(cp[section])))
-    return envs
+def read_ini(path: Path) -> configparser.ConfigParser:
+    cp = configparser.ConfigParser(inline_comment_prefixes=(";", "#"), interpolation=None)
+    with path.open(encoding="utf-8") as ini:
+        cp.read_file(ini)
+    return cp
 
 
-def is_native(opts: dict) -> bool:
-    return opts.get("platform", "").strip() == "native"
+def envs(cp: configparser.ConfigParser, native: bool = False) -> list[str]:
+    return [section.removeprefix("env:") for section in cp.sections()
+            if section.startswith("env:") and (cp[section].get("platform") == "native") == native]
+
+
+def board_id(cp: configparser.ConfigParser, section: str) -> str | None:
+    """Find a literal board ID, following PlatformIO's last-parent-first order."""
+    if board := cp[section].get("board"):
+        return board
+    for parent in reversed(cp[section].get("extends", "").split(",")):
+        if parent.strip() and (board := board_id(cp, parent.strip())):
+            return board
+    return None
+
+
+def presets(path: Path = DEFAULT_INI.parent / "src/board_presets.def") -> dict[str, tuple[str, int]]:
+    """Public board ID -> (chip, minimum flash in MiB)."""
+    boards = {}
+    for line in path.read_text().splitlines():
+        line = line.partition("//")[0].strip()
+        if not line or line.startswith("#"):
+            continue
+        match = re.fullmatch(r"PRESET\(\s*(esp32(?:s3|c6)?),\s*([a-z0-9_]+),\s*(4|8|16|32)\s*\)", line)
+        if not match:
+            raise ValueError(f"invalid preset: {line}")
+        chip, env, size = match.groups()
+        if env in boards:
+            raise ValueError(f"duplicate preset: {env}")
+        boards[env] = (chip, int(size))
+    return boards
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--ini", type=Path, default=DEFAULT_INI)
-    ap.add_argument("--native", action="store_true",
-                    help="list native (host) envs instead of hardware envs")
-    ap.add_argument("--matrix", action="store_true",
-                    help="emit [{env, board}] objects instead of bare names")
+    ap.add_argument("--native", action="store_true")
+    ap.add_argument("--matrix", action="store_true", help="emit env and board pairs")
     args = ap.parse_args()
 
-    envs = read_envs(args.ini)
-    picked = [(n, o) for n, o in envs if is_native(o) == args.native]
-    if not picked:
+    cp = read_ini(args.ini)
+    names = envs(cp, args.native)
+    if not names:
         print(f"no matching envs in {args.ini}", file=sys.stderr)
         return 1
     if args.matrix:
-        print(json.dumps([{"env": n, "board": o.get("board", "native").strip()}
-                          for n, o in picked]))
+        print(json.dumps([{"env": name, "board": board_id(cp, "env:" + name) or "native"}
+                          for name in names]))
     else:
-        print(json.dumps([n for n, _ in picked]))
+        print(json.dumps(names))
     return 0
 
 

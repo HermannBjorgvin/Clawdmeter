@@ -7,6 +7,8 @@
 #include <Arduino.h>
 #include <Wire.h>
 
+namespace CLAWD_BOARD {
+
 // Minimal CST820 reader (same FocalTech-style layout as the 1.8 port's CST816):
 //   reg 0x02: low nibble = finger count; 0x03/0x04 = X hi/lo; 0x05/0x06 = Y hi/lo
 // Read only when TP_INT has fired, then map panel coords back through the
@@ -71,3 +73,5 @@ void touch_hal_read(uint16_t* x, uint16_t* y, bool* pressed) {
     *y = touch_y;
     *pressed = touch_pressed;
 }
+
+}  // namespace CLAWD_BOARD

@@ -2,6 +2,7 @@
 #include "idle.h"
 #include <Preferences.h>
 #include <Arduino.h>
+#include "hal/console.h"
 
 // Four-step ramp. The default (index 2) is 200 — identical to the prior
 // hard-coded DISPLAY_DEFAULT_BRIGHTNESS, so cycling is purely additive.
@@ -19,7 +20,7 @@ void brightness_init(void) {
 
     if (saved_idx < LEVELS_COUNT) cur_idx = saved_idx;
     idle_set_awake_brightness(LEVELS[cur_idx]);
-    Serial.printf("Brightness init: level=%u (idx=%u)\n", LEVELS[cur_idx], cur_idx);
+    device_console().printf("Brightness init: level=%u (idx=%u)\n", LEVELS[cur_idx], cur_idx);
 }
 
 void brightness_cycle(void) {
@@ -31,7 +32,7 @@ void brightness_cycle(void) {
     prefs.end();
 
     idle_set_awake_brightness(LEVELS[cur_idx]);
-    Serial.printf("Brightness cycled: level=%u (idx=%u)\n", LEVELS[cur_idx], cur_idx);
+    device_console().printf("Brightness cycled: level=%u (idx=%u)\n", LEVELS[cur_idx], cur_idx);
 }
 
 uint8_t brightness_get(void) {

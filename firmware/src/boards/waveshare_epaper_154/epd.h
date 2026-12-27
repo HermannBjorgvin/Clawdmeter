@@ -1,6 +1,8 @@
 #pragma once
 #include <stdint.h>
 
+namespace CLAWD_BOARD {
+
 // Minimal SSD1681 e-paper driver. Board-private to waveshare_epaper_154;
 // not exposed in hal/. Vendored to avoid pulling in a multi-panel
 // dependency for a single panel target. Mirrors the AMOLED-1.8 board's
@@ -41,3 +43,5 @@ void epd_partial_refresh(const uint8_t* framebuf,
 
 // Put the panel into deep-sleep mode 1 (retains RAM contents).
 void epd_deep_sleep(void);
+
+}  // namespace CLAWD_BOARD

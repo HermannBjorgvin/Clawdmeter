@@ -5,6 +5,8 @@
 #include <Arduino.h>
 #include <Wire.h>
 
+namespace CLAWD_BOARD {
+
 // FT6336 capacitive touch over I2C (FocalTech register layout). There is no
 // INT wire, so touch_hal_read() polls it: one 5-byte read, well under 1 ms.
 //   reg 0x02:        low nibble = active finger count
@@ -56,3 +58,5 @@ void touch_hal_read(uint16_t* x, uint16_t* y, bool* pressed) {
     *y = (uint16_t)ty;
     *pressed = touch_pressed;
 }
+
+}  // namespace CLAWD_BOARD

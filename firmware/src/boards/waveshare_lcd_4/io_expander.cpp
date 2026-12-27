@@ -3,6 +3,8 @@
 #include <Arduino.h>
 #include <Wire.h>
 
+namespace CLAWD_BOARD {
+
 // The expander is a separate chip that does NOT reset when the ESP32 resets
 // (flash, RTS reset, crash). A reset mid-I2C-transaction can leave the bus
 // stuck (a slave holding SDA low) and our init writes silently fail — while
@@ -266,3 +268,5 @@ int io_expander_battery_mv(void) {
     float v = (total / 8.0f) * CH32_ADC_REF_V / 1023.0f * CH32_BAT_DIVIDER;
     return (int)(v * 1000.0f + 0.5f);
 }
+
+}  // namespace CLAWD_BOARD

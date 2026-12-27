@@ -4,6 +4,8 @@
 #include <Arduino_GFX_Library.h>
 #include "../common/ili9342_m5.inc"
 
+namespace CLAWD_BOARD {
+
 // ILI9342C over 4-wire SPI (VSPI) — the M5Stack Core/Fire panel. Arduino_GFX
 // ships a dedicated Arduino_ILI9342 driver whose rotation table already applies
 // the panel's BGR order, so the HAL surface is identical to the ST7789 port.
@@ -49,3 +51,5 @@ void display_hal_tick(void) {
 void display_hal_round_area(int32_t* x1, int32_t* y1, int32_t* x2, int32_t* y2) {
     (void)x1; (void)y1; (void)x2; (void)y2;
 }
+
+}  // namespace CLAWD_BOARD

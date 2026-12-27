@@ -8,7 +8,7 @@ use clawdmeter_core::config::Rotation;
 /// One supported board.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BoardInfo {
-    /// PlatformIO env.
+    /// Stable board preset ID reported as `env`.
     pub env: &'static str,
     /// Short name.
     pub name: &'static str,
@@ -109,7 +109,41 @@ impl Orientation {
     }
 }
 
-/// Every hardware env in `firmware/platformio.ini` (not `sim` / `native`).
+/// A user-wired board has no fixed size or shop entry. The panel is
+/// described by its on-device profile. Device settings use angles here.
+const CUSTOM_BASE: BoardInfo = BoardInfo {
+    env: clawdmeter_flash::diy::ENV,
+    name: "Custom ESP32",
+    product: "ESP32 with a custom display",
+    width: 0,
+    height: 0,
+    buy_url: "https://www.espressif.com/en/products/devkits",
+    summary: "SPI or QSPI display · BOOT button",
+    chip: "ESP32",
+    pwr_button: true,
+    orientation: Orientation::fixed(0b1111),
+    buttons: &[(Button::Pwr, "BOOT")],
+};
+
+const CUSTOM: [BoardInfo; 3] = [
+    CUSTOM_BASE,
+    BoardInfo {
+        env: clawdmeter_flash::diy::Controller::S3.env(),
+        name: "Custom ESP32-S3",
+        product: "ESP32-S3 with a custom display",
+        chip: "ESP32-S3",
+        ..CUSTOM_BASE
+    },
+    BoardInfo {
+        env: clawdmeter_flash::diy::Controller::C6.env(),
+        name: "Custom ESP32-C6",
+        product: "ESP32-C6 with a custom display",
+        chip: "ESP32-C6",
+        ..CUSTOM_BASE
+    },
+];
+
+/// The ready-made boards shown in the shop.
 pub const BOARDS: [BoardInfo; 33] = [
     BoardInfo {
         env: "waveshare_amoled_216",
@@ -546,7 +580,7 @@ pub const BOARDS: [BoardInfo; 33] = [
 /// A retired env (a CYD `_landscape` image) finds its board.
 pub fn board(env: &str) -> Option<&'static BoardInfo> {
     let env = clawdmeter_flash::manifest::current_env(env);
-    BOARDS.iter().find(|b| b.env == env)
+    BOARDS.iter().chain(&CUSTOM).find(|b| b.env == env)
 }
 
 /// The firmware board folder an env builds from. Variant envs share their
@@ -556,6 +590,7 @@ pub fn board(env: &str) -> Option<&'static BoardInfo> {
 /// a board running the wrong one reports that one's env.
 pub fn firmware_folder(env: &str) -> &str {
     match env {
+        env if clawdmeter_flash::diy::is_custom(env) => "diy_esp32",
         "waveshare_lcd_28c" => "waveshare_lcd_21",
         env => env.trim_end_matches("_landscape"),
     }
@@ -564,6 +599,9 @@ pub fn firmware_folder(env: &str) -> &str {
 impl BoardInfo {
     /// The illustration's asset path (see [`crate::ui::Assets`]).
     pub fn illustration(&self) -> String {
+        if clawdmeter_flash::diy::is_custom(self.env) {
+            return "boards/diy_esp32.svg".into();
+        }
         format!("boards/{}.svg", self.env)
     }
 }
@@ -572,46 +610,29 @@ impl BoardInfo {
 mod tests {
     use super::*;
 
-    /// `firmware_folder` agrees with the folder each env's `build_src_filter`
-    /// includes in platformio.ini (following `extends`), so a new variant
-    /// can't be missed or a family split by accident.
+    fn all_boards() -> impl Iterator<Item = BoardInfo> {
+        BOARDS.into_iter().chain(CUSTOM)
+    }
+
     #[test]
-    fn firmware_folders_match_platformio() {
-        let ini = include_str!("../../../../firmware/platformio.ini");
-        let mut folder = std::collections::HashMap::new();
-        let mut extends = std::collections::HashMap::new();
-        let mut env = None;
-        for line in ini.lines() {
-            let line = line.trim();
-            if line.starts_with('[') {
-                env = line.strip_prefix("[env:").and_then(|l| l.strip_suffix(']'));
-            } else if let Some(e) = env {
-                if let Some(parent) = line.strip_prefix("extends").and_then(|r| r.trim_start().strip_prefix('=')) {
-                    extends.insert(e, parent.trim().trim_start_matches("env:"));
-                } else if let Some(f) = line.strip_prefix("+<boards/").and_then(|r| r.strip_suffix("/>")) {
-                    folder.insert(e, f);
-                }
-            }
-        }
-        for b in BOARDS {
-            let mut e = b.env;
-            while !folder.contains_key(e) {
-                e = extends.get(e).unwrap_or_else(|| panic!("{}: no board folder in platformio.ini", b.env));
-            }
-            assert_eq!(firmware_folder(b.env), folder[e], "{}", b.env);
+    fn board_families_match_the_shared_firmware() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../firmware/src/boards");
+        for b in all_boards() {
+            let source = if clawdmeter_flash::diy::is_custom(b.env) { "diy_esp32" } else { b.env };
+            let caps = std::fs::read_to_string(root.join(source).join("caps.cpp")).unwrap();
+            let family = firmware_folder(b.env);
+            assert!(source == family || caps.contains(&format!("../{family}/caps.cpp")), "{}", b.env);
         }
     }
 
     #[test]
-    fn every_firmware_env_is_listed() {
-        let ini = include_str!("../../../../firmware/platformio.ini");
-        for line in ini.lines() {
-            if let Some(env) = line.strip_prefix("[env:").and_then(|l| l.strip_suffix(']')) {
-                if env == "sim" || env == "native" {
-                    continue;
-                }
-                assert!(board(env).is_some(), "{env} missing from BOARDS");
-            }
+    fn every_firmware_preset_is_listed() {
+        use clawdmeter_flash::delivery::PRESETS;
+        assert_eq!(all_boards().count(), PRESETS.len());
+        for p in PRESETS {
+            let b = board(p.env).unwrap_or_else(|| panic!("{} missing from BOARDS", p.env));
+            assert_eq!(b.env, p.env);
+            assert_eq!(clawdmeter_flash::manifest::normalize_chip(b.chip), p.chip, "{}", b.env);
         }
     }
 
@@ -626,7 +647,7 @@ mod tests {
                 l.trim().strip_prefix("#define ")?.strip_prefix(name)?.split_whitespace().next()?.parse().ok()
             })
         };
-        for b in BOARDS {
+        for b in all_boards() {
             let dir = boards.join(firmware_folder(b.env));
             let caps = std::fs::read_to_string(dir.join("caps.cpp")).unwrap();
             let value = caps.split(".button_count").nth(1).and_then(|r| r.split(',').next()).unwrap();
@@ -652,7 +673,7 @@ mod tests {
     #[test]
     fn pwr_buttons_match_the_firmware() {
         let boards = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../firmware/src/boards");
-        for b in BOARDS {
+        for b in all_boards() {
             let caps = std::fs::read_to_string(boards.join(firmware_folder(b.env)).join("caps.cpp")).unwrap();
             let value = caps.split(".has_pwr_button").nth(1).and_then(|r| r.split(',').next()).unwrap();
             let firmware = match value.trim_start_matches([' ', '=']).trim() {
@@ -676,10 +697,17 @@ mod tests {
                 rest.starts_with(char::is_whitespace).then(|| rest.trim().to_owned())
             })
         };
-        for b in BOARDS {
+        for b in all_boards() {
             let dir = boards.join(firmware_folder(b.env));
             let caps = std::fs::read_to_string(dir.join("caps.cpp")).unwrap();
             let board_h = std::fs::read_to_string(dir.join("board.h")).unwrap_or_default();
+            if let Some(controller) = clawdmeter_flash::diy::Controller::from_env(b.env) {
+                assert!(caps.contains("panel.turns"));
+                assert!(caps.contains(".orient_auto  = ORIENT_AUTO_NONE"));
+                let supported = controller.panels().fold(0, |mask, panel| mask | panel.turns());
+                assert_eq!(b.orientation, Orientation::fixed(supported));
+                continue;
+            }
             let uses = caps.contains(".orient_turns = BOARD_ORIENT_TURNS");
             assert_eq!(uses, caps.contains(".orient_auto  = BOARD_ORIENT_AUTO"), "{}: caps.cpp sets one field", b.env);
             if !uses {
@@ -735,11 +763,11 @@ mod tests {
         assert!(!Orientation::NONE.any());
     }
 
-    /// One image per physical board: no orientation-only envs, and the
+    /// One preset per physical board. No orientation-only IDs, and the
     /// retired ones still find their board.
     #[test]
     fn no_orientation_envs() {
-        for b in BOARDS {
+        for b in all_boards() {
             assert!(!b.env.ends_with("_landscape"), "{}", b.env);
         }
         assert_eq!(board("esp32_2432s028r_landscape").map(|b| b.env), Some("esp32_2432s028r"));
@@ -751,7 +779,7 @@ mod tests {
     /// `button_count`).
     #[test]
     fn button_layouts_are_consistent() {
-        for b in BOARDS {
+        for b in all_boards() {
             let has = |k: Button| b.buttons.iter().filter(|(x, _)| *x == k).count();
             for k in Button::ALL {
                 assert!(has(k) <= 1, "{}: {k:?} listed twice", b.env);
@@ -764,7 +792,7 @@ mod tests {
 
     #[test]
     fn every_board_has_art_and_a_shop() {
-        for b in BOARDS {
+        for b in all_boards() {
             assert!(crate::ui::Assets::get(&b.illustration()).is_some(), "{} has no illustration", b.env);
             assert!(b.buy_url.starts_with("https://"), "{}", b.env);
         }

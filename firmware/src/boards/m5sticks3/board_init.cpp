@@ -3,10 +3,12 @@
 #include <Arduino.h>
 #include <Wire.h>
 
+namespace CLAWD_BOARD {
+
 // Bring up the internal I2C bus and wake the M5PM1 PMIC. The LCD rail is
 // gated by PM1 GPIO2 — without this dance the panel stays dark no matter
 // what the SPI bus does. Sequence mirrors M5GFX's board_M5StickS3 bring-up.
-extern "C" void board_init(void) {
+void board_init(void) {
     Wire.begin(IIC_SDA, IIC_SCL);
 
     // Keep the PMIC awake on I2C and its watchdog off. The PM1 is always-on
@@ -22,3 +24,5 @@ extern "C" void board_init(void) {
     pm1_bit_on (PM1_REG_GPIO_OUT,   1 << 2);
     delay(100);   // rail settle before display_hal_init() touches the panel
 }
+
+}  // namespace CLAWD_BOARD

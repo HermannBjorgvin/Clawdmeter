@@ -55,7 +55,7 @@ A Codex account (a $100 Pro plan: weekly window only, reset credits):
 | --- | --- |
 | `s`, `w` | Session and weekly % used (`s` is the spend % for `ent`). |
 | `sr`, `wr` | Minutes until each resets; `-1` = window not started / unknown. |
-| `wf` | Fable's weekly % of its own limit (0–100, above 100 past it). The device draws it as a violet strip from the left end of the bar that shows the week, `wf` × 50 % of the bar wide (never past the weekly fill; Fable usage is part of the weekly usage, and `wf` and `w` are rounded apart, so when `wf`/2 is within 1.5 points of `w`, or past it, the strip runs to the fill's end: `min(wf, 100) × 50 + 150 ≥ w × 100`, the same integer rule in the firmware's `fable_reaches_fill` and the app's `usage::fable_reaches_week`; the device also hides it while the fill is narrower than its two rounded ends), over the fill and under the pace line, with a straight right end (the fill's rounded corner where it reaches the fill's end): Fable's weekly limit is half the overall weekly limit, so a used-up Fable limit reaches the halfway point while the fill keeps showing `w`. The 50 % is one constant on each side, `FABLE_WEEKLY_SHARE_PCT` (`firmware/src/fable.h`, `clawdmeter_core::usage`); the endpoint's `weekly_scoped_shares` gives the same figure. The app reads Fable from the usage endpoint's `limits[]` row `{"kind":"weekly_scoped","scope":{"model":{"display_name":"Fable"}}}`, the `/usage` line `Current week (Fable): …`, or the probe's `seven_day_overage_included` window, which Claude Code calls the "Fable limit"; a probe answer without it keeps the last known value (back at 0 % once its reset passes). The name matches ignoring case; other scoped models (Opus, Sonnet) aren't sent. Absent (or negative) = unknown or no Fable limit: no strip, never a 0 % one. Not sent with `acct:"ent"` (no weekly bar) or with `pv:"codex"` (Fable is Claude's; the firmware ignores one there too). Its colour is `fc`. 1-bit panels (`BoardCaps.mono_panel`) don't draw it: it would print as the same ink as the fill. The rate math and reset detector never read it; older firmware ignores it. |
+| `wf` | Fable's weekly % of its own limit (0–100, above 100 past it). The device draws it as a violet strip from the left end of the bar that shows the week, `wf` × 50 % of the bar wide (never past the weekly fill; Fable usage is part of the weekly usage, and `wf` and `w` are rounded apart, so when `wf`/2 is within 1.5 points of `w`, or past it, the strip runs to the fill's end: `min(wf, 100) × 50 + 150 ≥ w × 100`, the same integer rule in the firmware's `fable_reaches_fill` and the app's `usage::fable_reaches_week`; the device also hides it while the fill is narrower than its two rounded ends), over the fill and under the pace line, with a straight right end (the fill's rounded corner where it reaches the fill's end): Fable's weekly limit is half the overall weekly limit, so a used-up Fable limit reaches the halfway point while the fill keeps showing `w`. The 50 % is one constant on each side, `FABLE_WEEKLY_SHARE_PCT` (`firmware/src/fable.h`, `clawdmeter_core::usage`); the endpoint's `weekly_scoped_shares` gives the same figure. The app reads Fable from the usage endpoint's `limits[]` row `{"kind":"weekly_scoped","scope":{"model":{"display_name":"Fable"}}}`, the `/usage` line `Current week (Fable): …`, or the probe's `seven_day_overage_included` window, which Claude Code calls the "Fable limit"; a probe answer without it keeps the last known value (back at 0 % once its reset passes). The name matches ignoring case; other scoped models (Opus, Sonnet) aren't sent. Absent (or negative) = unknown or no Fable limit: no strip, never a 0 % one. Not sent with `acct:"ent"` (no weekly bar) or with `pv:"codex"` (Fable is Claude's; the firmware ignores one there too). Its colour is `fc`. The device also prints the number at the right end of that card's reset line, after a dot in `fc` (`40%`, the dot saying whose number it is), from 1 % (`fable_label_shown`: a 0 % has no strip for the dot to name, and can be a reading rolled over at the weekly reset; the app shows it; the strip also waits for a wide enough fill, so the number can come first): in the reset line's font, where it fits beside the widest line the reset line can draw in its form (a day or more out, or less) and `rt` mode, so it never jumps as the digits change; else not at all, never in a smaller font (`layout_fable_fits`; the AMOLED 1.8 and 2.06, the round boards, the T-Display S3, the LCD-1.47 and the M5StickS3 have no room for it, and the Time and Both lines leave room on fewer boards). 1-bit panels (`BoardCaps.mono_panel`) draw neither: the strip would print as the same ink as the fill, and the number means nothing without its coloured dot. The rate math and reset detector never read it; older firmware ignores it. |
 | `st` | `allowed`, `limited` or `overage` (stored, not shown). |
 | `acct` | `pro`, `week` or `ent`. `week` is an account the usage endpoint reports with no 5-hour window (`"five_hour": null`), such as a verified Ultra account (formerly Max 20x): `s`/`sr` stay `0`/`-1`, so older firmware draws what it always did (the session not started), and newer firmware takes `w`/`wr` as its main meter, shown alone in the first card, with the reset chime and pace marker following the week. The usage-rate mood stays tuned for the 5-hour window (whole weekly points in a quarter hour barely move), so for these accounts Clawd's mood comes from hook activity (`a`). When the kind changes between `pro`, `week` and `ent`, the device starts its rate history over instead of reading the jump as a reset. `ent` is a spend-capped account: `s` is then the spend %, and `tp` (% of the billing period elapsed), `pd` (period length in days) and `rd` (reset date, e.g. `"Nov 1"`) fill the second card. |
 | `pv` | Whose usage the numbers are: `codex` for an OpenAI Codex account (a trial); absent for Claude. The usage fields keep their meanings: a weekly-only Codex plan (the $100 Pro plan today) is `acct:"week"`, one with a 5-hour window the normal `pro` shape. The firmware then draws its Codex screen: the first card's pill reads `Codex` (the 5-hour window when there is one, else the week), the bars are white (`th`'s text colour) with the pace marker in the secondary text colour, and with `rc` on a weekly-only plan the second card is the Resets card. The Codex screen never draws the Fable strip: `wf` and `fc` aren't sent with `pv`, and the firmware hides the strip there even after a Claude payload drew one. Codex numbers never reach Clawd: the device treats them as a replay for the rate math, the reset chime and his reaction to a rising meter, and keeps its last Claude "window not started" state; hook fields in the same write still count. Older firmware ignores `pv` and draws the numbers as a Claude account's. |
@@ -67,7 +67,7 @@ A Codex account (a $100 Pro plan: weekly window only, reset credits):
 | `so`, `wo` | Minutes the computer's clock moves before the session and weekly resets, a daylight-saving change (`-60` back to winter time, `60` on to summer time), sent only then and only with `rt` `1` or `2`. The device adds it to the reset's wall-clock time, so a reset past the change reads right. Older firmware ignores them. |
 | `c` | `1` = the reset chime may sound. |
 | `ok` | `false` alone = no usable account data; do not treat this as a zero reading. |
-| `b`, `m`, `x` | Attention: alert chime, message (ASCII), end the alert. The app sends a fixed line per alert kind in `m`: `Question for you`, `Permission needed!` (also for other notification types), `Waiting for you!` (idle) or `MCP request!`; the test alert sends `Clawdmeter test alert`. The firmware shows whatever `m` it gets. |
+| `b`, `m`, `x` | Attention: alert chime, message (ASCII), end the alert. The app sends a fixed line per alert kind in `m`: `Question for you`, `Permission needed!`, `Waiting for you!` (idle), `MCP request!` or `Check Claude Code` (other notification types); the test alert sends `Clawdmeter test alert`. The firmware shows whatever `m` it gets. |
 | `a`, `e`, `es`, `n` | Fast clock: activity 0–3, latest hook event (`p` prompt, `s` stop, `b` back after a gap) and its sequence number, active sessions. |
 | `rp` | `1` = the usage numbers are a replay, not a fresh poll (heartbeats, and writes between polls for an event, `a`/`n` change, alert, setting or a switch to another account's numbers read earlier); the rate math and reset detection skip them. Fast-clock fields in the same write still count: a new `es` fires. |
 | `lv` | How lively Clawd is, `1` (No-nonsense) to `5` (All-nonsense); `3` is the default. Sent with every data payload and right away when the setting changes. The device stores the last value in NVS, so it applies from boot before the app connects; absent = keep the stored value. |
@@ -85,7 +85,7 @@ A Codex account (a $100 Pro plan: weekly window only, reset credits):
 
 ## Firmware updates
 
-INFO and OTA let the app install firmware over the same link (`GATT_REVISION`
+INFO and OTA let the app install firmware over the same link (GATT revision
 4 added them). The firmware's half is `firmware/src/ota.cpp` and
 `ota_proto.h`, the app's `clawdmeter-ble`'s `ota.rs` and `Updater`.
 
@@ -118,6 +118,7 @@ Frames are binary, integers little-endian, the first byte the op:
 | DATA | `0x02`, u32 offset, payload (up to ATT MTU − 3 − 5 bytes) | without response |
 | END | `0x03` | with response |
 | ABORT | `0x04` | with response |
+| ACCEPT | `0x05`, expected env (ASCII, 1 to 40 bytes) | with response after reboot into v3 |
 
 The board replies on TX with notifications whose first byte is `0x80` or
 above, so they never read as the JSON acks TX also carries:
@@ -128,15 +129,18 @@ above, so they never read as the JSON acks TX also carries:
 | READY | `0x81`, u16 ATT MTU, u32 window | allowed on the board; at most `window` bytes may be unacknowledged |
 | AT | `0x82`, u32 offset | bytes written to flash so far (every 2 KB and at the end; again, at most every 0.5 s, when chunks arrive that are already written, in case the last AT was lost) |
 | RESEND | `0x83`, u32 offset | a chunk went missing or the buffer was full: send again from here (once per offset) |
+| ACCEPTED | `0x87` | stored preset and confirmed boot slot |
 | DONE | `0x84` | image checked, boot slot switched; restarting about a second later |
 | ERROR | `0x85`, u8 code | stopped: 1 no update slot, 2 too large, 3 another board's image, 4 bad frame, 5 flash error, 6 checksum mismatch, 7 image rejected, 8 no update running, 9 incomplete, 10 out of memory, 11 no data for 30 s, 12 not allowed on the board in time, 13 busy (another connection's update or question, or within 30 s of an unanswered one) |
 
 The exchange:
 
-1. The app writes BEGIN with an application image (the merged release image
-   from its first app partition on, `clawdmeter_flash::device::app_image`).
-   The board refuses another env's image or one larger than its slot, then
-   answers CONFIRM and shows "Update firmware?" with a 30-second countdown.
+1. The app writes BEGIN with the shared application size, its SHA-256
+   and the device's exact preset ID. USB boot sectors and preset data
+   stay on the desktop. The board checks the ID and available space, then
+   answers CONFIRM and shows "Update firmware?" with a 30-second countdown,
+   with the ding once per question (silent in the quiet hours; the app's
+   Alert and Reset chime switches don't apply).
    Nothing is written until someone taps the screen or presses a button
    twice in quick succession; then the board starts a sequential write into
    the spare slot and answers READY. The question belongs to the connection
@@ -164,23 +168,61 @@ The exchange:
    will, switches the boot slot, answers DONE, stops advertising (so nothing
    reconnects to the old firmware in its last second), drops its links and
    restarts.
-4. The app waits for the board to reconnect and reads INFO. The new version
-   counts 20 s after the board acks a payload (`{"ack":true}` on TX, sent
-   once the payload parsed, so the board keeps the image), or once the link
-   alone has held 75 s, past the minute the board waits before keeping an
-   image with no payload; the old version 20 s or more after DONE means the board went
-   back to its previous firmware; no INFO for 2 minutes is a failure.
+4. The app reconnects to the same peripheral, checks the expected preset
+   and version in INFO and sends ACCEPT. The board accepts that frame
+   only from its encrypted owner and checks the preset again. The app
+   waits for ACCEPTED. It can repeat ACCEPT on the same boot if a
+   notification was lost. A rollback to an identical version cannot
+   acknowledge a new install.
 
 The app writes no usage payloads while an update streams. A new BEGIN
 starts over; ABORT (the app sends one on cancel and on any failure with the
 link up), a dropped link or 30 s without data drops the update, and the
 board keeps running the firmware it has.
 
-A new image boots in the bootloader's pending state (`verifyRollbackLater`
-returns true in `ota.cpp`, so Arduino doesn't confirm it at startup). The
-firmware confirms it once the owner's computer is connected over an
-encrypted link and a payload has parsed, or a minute after that link came up
-with none, or when another update is allowed on it (ESP-IDF won't write the
-other slot from an unconfirmed image); a reset before then (a crash, an image that crashes on its first
-payload, the power button) makes the bootloader boot the previous firmware.
-A USB flash leaves no pending state.
+### Selecting the board on boot
+
+A USB install writes the preset to a dedicated 4 KiB `cm_profile`
+partition after the last app slot. It starts with `CM-PROFILE-1\n<env>\n`
+padded to 64 bytes with zeros, followed by the 32-byte SHA-256 of those
+64 bytes. The remaining bytes are erased. USB preserves NVS and starts
+with no pending update.
+
+Bluetooth preserves the installed partition table. A board coming from
+2.9.x has no preset partition. On the first pending boot,
+`profile_store.cpp` verifies the other slot's application through ESP-IDF
+and looks up its digest in `legacy_boards.def`. This identifies the
+installed build and assumes it matched the physical board. The firmware
+checks the expected slot layout, chip family and memory before starting
+the HAL. Unknown builds require a USB installation.
+
+The new app stays pending until the desktop accepts it. On a legacy
+layout it writes and reads back a preset linked to this slot's ELF digest
+in NVS before marking the boot valid. Later upgrades read the prior
+slot's saved preset. The previous slot and its record stay available
+for rollback. A reset before acceptance, a failed preset check, or
+three minutes without acceptance causes rollback. A Bluetooth connection
+or usage payload alone cannot confirm an update.
+
+### Custom display setup over USB
+
+The `diy_esp32`, `diy_esp32s3` and `diy_esp32c6` presets accept `profile <value>\n` at 115200 baud. A board without
+valid wiring answers `info` with an empty `rev` and `link: "setup"`. It waits
+without configuring the display pins. A valid write replies `{"profile":true}`
+and restarts. A rejected write replies `{"profile":false}`. The app checks
+both `env` and `rev` after restart. Reinstalling identical wiring skips the
+write, so a later Device orientation choice survives.
+
+The value has a bus prefix followed by lowercase hexadecimal bytes. The first
+byte is the stable panel ID from [the shared catalog](../firmware/src/boards/diy_esp32/catalog.def).
+The second byte holds the initial clockwise quarter turns in bits 0–1 and
+inversion in bit 2. All other bits must be zero. GPIOs follow in the order
+below. The last byte is CRC-8/SMBUS over all preceding bytes, excluding the prefix.
+
+| Prefix | Bytes including CRC | GPIO order | Constraints |
+| --- | --- | --- | --- |
+| `spi1-` | 9 | SCK, MOSI, CS, DC, RST, BL | Only RST and BL may be `ff` (unwired). |
+| `qspi1-` | 10 | SCK, D0, CS, D1, RST, D2, D3 | All pins required, flags zero. |
+
+For example, `spi1-000612170f020420ab` encodes a 170×320 ST7789 with 180° rotation,
+inversion enabled and GPIOs 18, 23, 15, 2, 4 and 32.

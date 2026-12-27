@@ -1,6 +1,8 @@
 #include "../../hal/power_hal.h"
 #include <Arduino.h>
 
+namespace CLAWD_BOARD {
+
 // No AXP2101 and no power button. An IP5306 power-bank PMIC is fitted, so the
 // battery and charging hardware exist, but nothing reads it — hence
 // has_battery = false in caps.cpp and no telemetry here.
@@ -17,3 +19,5 @@ bool power_hal_is_vbus_in(void)   { return true; }   // always-on; IP5306 unread
 bool power_hal_pwr_pressed(void)       { return false; }
 bool power_hal_pwr_long_pressed(void)  { return false; }
 bool power_hal_pwr_released(void)      { return false; }
+
+}  // namespace CLAWD_BOARD

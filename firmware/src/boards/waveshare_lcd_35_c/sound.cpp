@@ -1,11 +1,13 @@
 #include "../../hal/sound_hal.h"
 #include "board.h"
 
-#if BOARD_HAS_SOUND
-
 #include <Arduino.h>
 #include "../../chime.h"
 #include "io_expander.h"
+
+namespace CLAWD_BOARD {
+
+#if BOARD_HAS_SOUND
 
 // LCD-3.5-C: ES8311 codec + NS4150B speaker amp. Codec/I2S/playback live in
 // the shared chime engine (../../chime.cpp); this file supplies the board's
@@ -34,3 +36,5 @@ void sound_hal_tune(float gain, int volume) { chime_tune(gain, volume); }
 void sound_hal_tick(void)       { chime_tick(); }
 
 #endif  // BOARD_HAS_SOUND
+
+}  // namespace CLAWD_BOARD

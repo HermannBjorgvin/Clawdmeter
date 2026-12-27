@@ -1,11 +1,14 @@
+#include "../../hal/driver_instance.h"
 #include "../../hal/imu_hal.h"
 #include "board.h"
 #include <Arduino.h>
 
-#if LCD_AUTO_ROTATE
-
 #include <Wire.h>
 #include <ImuDrv.hpp>
+
+namespace CLAWD_BOARD {
+
+#if LCD_AUTO_ROTATE
 
 // QMI8658 accelerometer → orientation quadrant, same scheme as the
 // AMOLED-2.16 port: poll at ~10 Hz, ignore face-up/face-down, and only
@@ -16,11 +19,10 @@
 #define TILT_THRESHOLD    0.5f   // ~30° from axis (sin 30° ≈ 0.5)
 #define IMU_BEGIN_TRIES   3
 
-static SensorQMI8658 imu;
 // Start upright (buttons on top), like earlier firmware at LCD_ROTATION 0:
 // the panel stays upright until the IMU settles, and for good if it fails.
-static uint8_t  current_rotation   = imu_hal_fixed_quadrant(0);
-static uint8_t  candidate_rotation = current_rotation;
+static uint8_t  current_rotation   = 0;
+static uint8_t  candidate_rotation = 0;
 static uint32_t candidate_since    = 0;
 static uint32_t last_poll_ms       = 0;
 static bool     imu_ok             = false;
@@ -47,6 +49,7 @@ static uint8_t accel_to_rotation(float ax, float ay) {
 #define ACCEL_MAX_G2  (1.3f * 1.3f)
 
 static bool read_accel(float* ax, float* ay, float* az) {
+    auto& imu = driver_instance<SensorQMI8658>();
     int16_t rx, ry, rz;
     if (!imu.readAccelRaw(rx, ry, rz)) return false;
     if (rx == ry && ry == rz) return false;          // stale / uninitialized block
@@ -58,6 +61,8 @@ static bool read_accel(float* ax, float* ay, float* az) {
 }
 
 void imu_hal_init(void) {
+    auto& imu = driver_instance<SensorQMI8658>();
+    current_rotation = candidate_rotation = imu_hal_fixed_quadrant(0);
     bool found = false;
     for (int i = 0; i < IMU_BEGIN_TRIES && !found; i++) {
         if (i) delay(10);
@@ -132,3 +137,5 @@ uint8_t imu_hal_fixed_quadrant(uint8_t turns_cw) {
     return q;
 #endif
 }
+
+}  // namespace CLAWD_BOARD

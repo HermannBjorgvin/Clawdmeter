@@ -10,7 +10,7 @@
 // Pins are from Waveshare's schematic and ESP-IDF demo. The schematic labels
 // the RGB lines R1..R5 / B1..B5 (R0/B0 are NC); here they are 0-based.
 //
-// BOARD_LCD28C (env waveshare_lcd_28c, extends this env) builds the
+// BOARD_LCD28C (env waveshare_lcd_28c) builds the
 // Waveshare ESP32-S3-Touch-LCD-2.8C from this folder: same wiring, but a GT911
 // touch controller, its own ST7701S init table and vsync porches, and its
 // demo's battery calibration. The plain 2.8 (no touch) isn't supported.

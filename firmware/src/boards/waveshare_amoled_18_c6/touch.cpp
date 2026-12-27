@@ -3,6 +3,8 @@
 #include <Arduino.h>
 #include <Wire.h>
 
+namespace CLAWD_BOARD {
+
 // Minimal capacitive-touch reader for the FT3168 (some units ship an FT6146;
 // both are FocalTech parts at 0x38 with the same data layout, so one path
 // serves both). Mirrors the S3 1.8 inline reader — touch reset is handled by
@@ -69,3 +71,5 @@ void touch_hal_read(uint16_t* x, uint16_t* y, bool* pressed) {
     *y = touch_y;
     *pressed = touch_pressed;
 }
+
+}  // namespace CLAWD_BOARD

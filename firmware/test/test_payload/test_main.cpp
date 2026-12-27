@@ -291,6 +291,30 @@ static void test_theme(void) {
     TEST_ASSERT_FALSE(d.has_theme);
 }
 
+// The number beside the reset line (fable_label_shown) shows from 1 %, as
+// parsed: never for an absent or 0 % `wf`, on a Codex screen, on a
+// spend-capped account or on a 1-bit panel.
+static bool label_for(const char* json, bool mono = false) {
+    UsageData d;
+    TEST_ASSERT_TRUE(payload_parse(json, &d, nullptr));
+    return fable_label_shown(d.fable_pct, d.codex, d.enterprise, mono);
+}
+
+static void test_fable_label_shown(void) {
+    TEST_ASSERT_FALSE(label_for("{\"w\":60,\"ok\":true}"));
+    TEST_ASSERT_FALSE(label_for("{\"w\":60,\"wf\":0,\"ok\":true}"));
+    TEST_ASSERT_FALSE(label_for("{\"w\":60,\"wf\":0.4,\"ok\":true}"));   // rounds to 0
+    TEST_ASSERT_TRUE(label_for("{\"w\":60,\"wf\":0.5,\"ok\":true}"));    // rounds to 1
+    TEST_ASSERT_TRUE(label_for("{\"w\":60,\"wf\":100,\"ok\":true}"));
+    TEST_ASSERT_TRUE(label_for("{\"w\":48,\"wf\":3,\"acct\":\"week\",\"ok\":true}"));
+    TEST_ASSERT_FALSE(label_for("{\"w\":60,\"wf\":40,\"pv\":\"codex\",\"ok\":true}"));
+    // The parser already drops `wf` on a Codex screen; the rule holds anyway.
+    TEST_ASSERT_TRUE(fable_label_shown(40, false, false, false));
+    TEST_ASSERT_FALSE(fable_label_shown(40, true, false, false));
+    TEST_ASSERT_FALSE(label_for("{\"s\":88,\"wf\":40,\"acct\":\"ent\",\"tp\":52,\"ok\":true}"));
+    TEST_ASSERT_FALSE(label_for("{\"w\":60,\"wf\":40,\"ok\":true}", true));
+}
+
 // `wf`: Fable's weekly %, unknown (-1) unless sent; fable_bar_pct() maps it
 // onto the weekly bar at half its width.
 static void test_fable_weekly(void) {
@@ -449,6 +473,7 @@ int main(void) {
     RUN_TEST(test_button_actions);
     RUN_TEST(test_theme);
     RUN_TEST(test_fable_weekly);
+    RUN_TEST(test_fable_label_shown);
     RUN_TEST(test_long_strings_truncate);
     RUN_TEST(test_account_name);
     return UNITY_END();

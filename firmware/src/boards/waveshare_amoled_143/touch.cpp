@@ -4,6 +4,8 @@
 #include <Arduino.h>
 #include <Wire.h>
 
+namespace CLAWD_BOARD {
+
 // Minimal capacitive-touch reader. Both shipping revisions expose the
 // FocalTech-style data layout, so one read path serves both — only the I2C
 // address differs (FT3168 @ 0x38 vs CST820 @ 0x15). CST820 is Hynitron CST8xx,
@@ -77,3 +79,5 @@ void touch_hal_read(uint16_t* x, uint16_t* y, bool* pressed) {
 // If you wire the touch INT line to a GPIO, define TP_INT in board.h and use
 // this instead of polling: attach a FALLING ISR that sets a flag, and only call
 // touch_poll() from touch_hal_read() when the flag is set. Mirrors the 1.8 port.
+
+}  // namespace CLAWD_BOARD

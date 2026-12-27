@@ -2,6 +2,8 @@
 #include "board.h"
 #include <Arduino.h>
 
+namespace CLAWD_BOARD {
+
 // No PMU on this kit — the charger is a standalone part that exposes nothing
 // over I2C. Battery percentage comes from the VBAT divider on BAT_ADC_PIN
 // (GPIO12 = ADC2_CH1; ADC2 is only contended by Wi-Fi, which this firmware
@@ -107,3 +109,5 @@ bool power_hal_pwr_released(void) {
     if (pwr_released_flag) { pwr_released_flag = false; return true; }
     return false;
 }
+
+}  // namespace CLAWD_BOARD

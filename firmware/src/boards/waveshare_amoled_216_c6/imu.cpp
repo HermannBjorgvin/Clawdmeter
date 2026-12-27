@@ -1,8 +1,11 @@
+#include "../../hal/driver_instance.h"
 #include "../../hal/imu_hal.h"
 #include "board.h"
 #include <Arduino.h>
 #include <Wire.h>
 #include <ImuDrv.hpp>
+
+namespace CLAWD_BOARD {
 
 // QMI8658 on the 2.16 carrier PCB drives auto-rotation. Same poll/hysteresis
 // logic as the S3 AMOLED-2.16 port; the C6 applies the resulting quadrant via
@@ -13,7 +16,6 @@
 #define STABLE_TIME_MS    300    // orientation must hold this long before rotating
 #define TILT_THRESHOLD    0.5f   // ~30° from axis (sin 30° ≈ 0.5)
 
-static SensorQMI8658 imu;
 // Start in quadrant 3, the upright desk-stand orientation the base MADCTL
 // (0x30) is tuned for: if the IMU never comes up, display and touch agree.
 static uint8_t  current_rotation   = 3;
@@ -44,6 +46,7 @@ static uint8_t accel_to_rotation(float ax, float ay) {
 #define IMU_BEGIN_TRIES   3
 
 void imu_hal_init(void) {
+    auto& imu = driver_instance<SensorQMI8658>();
     bool found = false;
     for (int i = 0; i < IMU_BEGIN_TRIES && !found; i++) {
         if (i) delay(10);
@@ -69,6 +72,7 @@ void imu_hal_init(void) {
 }
 
 void imu_hal_tick(void) {
+    auto& imu = driver_instance<SensorQMI8658>();
     if (!imu_ok) return;
     uint32_t now = millis();
     if (now - last_poll_ms < IMU_POLL_MS) return;
@@ -98,3 +102,5 @@ uint8_t imu_hal_rotation_quadrant(void) { return current_rotation; }
 // Upright is quadrant 3 here, and q0 is 90 degrees CW from it (display.cpp),
 // so a fixed `ro` of n clockwise quarter turns is quadrant n + 3.
 uint8_t imu_hal_fixed_quadrant(uint8_t turns_cw) { return (uint8_t)((turns_cw + 3) & 3); }
+
+}  // namespace CLAWD_BOARD

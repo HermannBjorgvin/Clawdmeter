@@ -2,6 +2,8 @@
 #include "board.h"
 #include "ft6336.h"
 
+namespace CLAWD_BOARD {
+
 // Touch buttons A (left) and C (right) in the strip below the panel. B, the
 // middle one, is the PWR role (power.cpp). Reads the zone touch.cpp latched.
 
@@ -14,3 +16,5 @@ bool input_hal_is_held(InputButton btn) {
     }
     return false;
 }
+
+}  // namespace CLAWD_BOARD

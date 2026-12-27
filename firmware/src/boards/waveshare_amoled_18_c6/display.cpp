@@ -3,6 +3,8 @@
 #include <Arduino.h>
 #include <Arduino_GFX_Library.h>
 
+namespace CLAWD_BOARD {
+
 // Same SH8601 368x448 panel as the S3 AMOLED-1.8, so the stock Arduino_GFX
 // SH8601 init is sufficient — no vendor-register patch like the C6 2.16
 // needs. Display power is gated by the TCA9554 (P4), brought up in
@@ -46,3 +48,5 @@ void display_hal_round_area(int32_t* x1, int32_t* y1, int32_t* x2, int32_t* y2) 
     *x2 = *x2 | 1;
     *y2 = *y2 | 1;
 }
+
+}  // namespace CLAWD_BOARD
