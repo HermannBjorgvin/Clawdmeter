@@ -1,6 +1,6 @@
 ---
 name: capturing-device-screenshots
-description: Captures a connected Clawdmeter board's screen as a PNG over USB serial, with the bundled screenshot.py (the firmware's `screenshot` framebuffer dump, decoded). Use when asked to screenshot a board or the device, to check UI on real hardware, or to attach device output to a PR.
+description: Captures a Clawdmeter board's screen as a PNG over USB serial or Bluetooth, with the bundled screenshot.py (the firmware's `screenshot` framebuffer dump, decoded; over Bluetooth through the running app's `clawdmeter screenshot`). Use when asked to screenshot a board or the device, to check UI on real hardware, or to attach device output to a PR.
 ---
 
 # Capturing device screenshots
@@ -16,8 +16,15 @@ in the PR.
   Pass `--port` for USB bridges, Windows COM ports or multiple devices.
   Close any `pio device monitor` first so the port is available.
 - **pyserial missing**: run it with `~/.platformio/penv/bin/python`.
+- **Bluetooth**: with no board on USB (or `--ble`) the script runs
+  `clawdmeter screenshot <out>`, and the running Clawdmeter app fetches the
+  same picture over its link. Both the app and the board's firmware need
+  screenshots over Bluetooth (INFO's `shot`); until a release has them, run
+  this branch's app (`--app desktop/target/debug/clawdmeter`, with that build
+  running as the tray). `clawdmeter --daemon` takes no commands.
 - **Snapshots need PSRAM.** C6, both Sunton CYDs and other boards without
-  usable PSRAM return `SCREENSHOT_UNSUPPORTED`. Check the physical panel
+  usable PSRAM return `SCREENSHOT_UNSUPPORTED` over USB and refuse over
+  Bluetooth. Check the physical panel
   and use `verifying-firmware-ui` for a simulated capture at its resolution.
 - **A specific state**: force it over serial first (`clawd show`, `clawd
   attention`, … via the `flashing-and-probing-boards` skill), then capture.

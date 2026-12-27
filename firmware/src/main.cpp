@@ -32,6 +32,8 @@
 #include "ota_ui.h"
 #include "display_geometry.h"
 #include "rotation_transition.h"
+#include "screenshot.h"
+#include "shot.h"
 #include "voxel/voxel.h"
 
 #include "hal/board_caps.h"
@@ -181,55 +183,33 @@ static void slow_print() {
 }
 
 static void send_screenshot() {
-    if (!has_psram()) {
+    if (!screenshot_supported()) {
+        // A full RGB565 framebuffer doesn't fit in internal SRAM on PSRAM-free
+        // boards (e.g. 480×480×2 = 460 KB). Capture is unsupported there.
         device_console().println("SCREENSHOT_UNSUPPORTED");
         return;
     }
-#if LV_USE_SNAPSHOT
-    const DisplayGeometry g = display_geometry();
-    const uint32_t w = g.width;
-    const uint32_t h = g.height;
-    const uint32_t row_bytes = w * 2;
-    const uint32_t buf_size = row_bytes * h;
-    uint8_t* sbuf = (uint8_t*)heap_caps_malloc(buf_size, MALLOC_CAP_SPIRAM);
-    if (!sbuf) {
+    Screenshot s = screenshot_take();
+    if (!s.pixels) {
         device_console().println("SCREENSHOT_ERR");
         return;
     }
-
-    lv_draw_buf_t draw_buf;
-    lv_draw_buf_init(&draw_buf, w, h, LV_COLOR_FORMAT_RGB565, row_bytes, sbuf, buf_size);
-
-    // LVGL doesn't know what the voxel world drew.
-    bool drawn = voxel_shown() && w * h == (uint32_t)board_caps().width * board_caps().height &&
-                 voxel_screenshot((uint16_t*)sbuf);
-
-    // The update screen covers everything from the top layer, which a
-    // snapshot of the active screen leaves out.
-    lv_obj_t* shown = ota_ui_visible() ? lv_layer_top() : lv_screen_active();
-    if (!drawn) drawn = lv_snapshot_take_to_draw_buf(shown, LV_COLOR_FORMAT_RGB565, &draw_buf) == LV_RESULT_OK;
-    if (!drawn) {
-        heap_caps_free(sbuf);
-        device_console().println("SCREENSHOT_ERR");
-        return;
-    }
-
+    const uint32_t size = (uint32_t)s.w * s.h * 2;
     device_console().printf("SCREENSHOT_START %lu %lu %lu\n",
-        (unsigned long)w, (unsigned long)h, (unsigned long)buf_size);
+        (unsigned long)s.w, (unsigned long)s.h, (unsigned long)size);
     device_console().flush();
     // The USB console gives up a write when the computer doesn't read for a
     // tenth of a second; it goes on from there.
     uint32_t moved = millis();
-    for (uint32_t sent = 0; sent < buf_size && millis() - moved < 3000;) {
-        const size_t n = device_console().write(sbuf + sent, buf_size - sent > 4096 ? 4096 : buf_size - sent);
+    for (uint32_t sent = 0; sent < size && millis() - moved < 3000;) {
+        const size_t n = device_console().write(s.pixels + sent, size - sent > 4096 ? 4096 : size - sent);
         if (n) moved = millis(); else delay(5);
         sent += n;
     }
     device_console().flush();
     device_console().println();
     device_console().println("SCREENSHOT_END");
-    heap_caps_free(sbuf);
-#endif
+    screenshot_free(s);
 }
 
 // One JSON line identifying this build, for the desktop flasher's first
@@ -716,6 +696,7 @@ void loop() {
     slow.done(SLOW_DRAW, micros());
     ble_tick();
     ota_tick();
+    shot_tick();
     slow.done(SLOW_BLE, micros());
     power_hal_tick();
     slow.done(SLOW_POWER, micros());

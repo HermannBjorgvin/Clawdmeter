@@ -52,6 +52,11 @@ pub struct DeviceInfo {
     /// board and older firmware.
     #[serde(rename = "vw", default)]
     pub voxel: u32,
+    /// The screenshot protocol it speaks (`crate::shot`): 0 when it can't
+    /// take one (no PSRAM), absent from firmware older than screenshots
+    /// over Bluetooth.
+    #[serde(default)]
+    pub shot: Option<u32>,
 }
 
 impl DeviceInfo {
@@ -69,6 +74,11 @@ impl DeviceInfo {
     /// A board nobody has tried it on isn't.
     pub fn can_voxel(&self) -> bool {
         self.voxel == 1
+    }
+
+    /// It sends screenshots over Bluetooth, in a protocol this app speaks.
+    pub fn can_screenshot(&self) -> bool {
+        self.shot == Some(crate::shot::PROTO_VERSION)
     }
 }
 
