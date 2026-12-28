@@ -218,12 +218,12 @@ erased. A call far off the usual round is therefore not taken for a measurement:
 reading went on at its pace, and so does what we go by.
 
 **Memory.** The world opens with two strips here instead of four: nothing is sent, so
-no strip waits for a bus. In `wires.py` it needs about 54 KB of free internal memory
-on a round board and 57 KB on a square one, the first time and every other: the task that stays
+no strip waits for a bus. In `wires.py` it needs about 51 KB of free internal memory
+on a round board and 53 KB on a square one, with strips of 4 lines, the first time and every other: the task that stays
 behind the meters is counted. They should have 66 to 75 KB: worked out from what
 the 1.75C and 2.16 have left, less the 19 KB of the bounce buffers, not measured.
 `wires.py` gives them 66,000 bytes. A board that lies on its side (`mounted` 1 or 3: an LCD 4 built with
-another `LCD_ROTATION`) needs four strips and more than that, and may stay with the meters.
+another `LCD_ROTATION`) needs four strips and about 60 KB, as an AMOLED 2.16 does.
 
 **What is left of the PSRAM.** `psram.py` puts every access of the renderer
 through a model of the S3's data cache, with and without such a panel. Of a

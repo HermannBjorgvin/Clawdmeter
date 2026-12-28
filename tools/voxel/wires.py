@@ -91,8 +91,8 @@ RUNS = {
     "waveshare_lcd_21": dict(RGB, more="bool io_expander_set(uint8_t, bool) { return true; }"),
     "waveshare_lcd_28c": dict(RGB, more="bool io_expander_set(uint8_t, bool) { return true; }"),
     "waveshare_lcd_4": LCD_4,
-    # Only who builds it so has these. On its side it needs four strips, which don't fit into 66000.
-    **{"waveshare_lcd_4 turned %d" % t: dict(LCD_4, first='#include "boards/waveshare_lcd_4/board.h"\n#undef LCD_ROTATION\n#define LCD_ROTATION %d' % t, new=True, has=90000 if t & 1 else 66000) for t in (1, 2, 3)},
+    # Only who builds it so has these. On its side it needs four strips, which fit into 66000 only with few lines each.
+    **{"waveshare_lcd_4 turned %d" % t: dict(LCD_4, first='#include "boards/waveshare_lcd_4/board.h"\n#undef LCD_ROTATION\n#define LCD_ROTATION %d' % t, new=True) for t in (1, 2, 3)},
     "esp32_s3_4848s040": RGB,
     "sensecap_indicator_d1l": dict(RGB, more="void io_expander_set(uint8_t, bool) {}"),
 }

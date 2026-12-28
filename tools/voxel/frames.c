@@ -77,8 +77,8 @@ static int turning(void) {
 static const char* wanted;             // SHOW="scene t" in the environment: only that picture, raw, on stderr
 static void show(const char* scene, float t) {
     static int count;
-    static const int heights[5] = {8, 10, 12, 14, 16};
-    const int rows = heights[count++ / 40 % 5];        // the same for a while: the strips the panel has already aren't sent
+    static const int heights[7] = {4, 6, 8, 10, 12, 14, 16};
+    const int rows = heights[count++ / 40 % 7];        // the same for a while: the strips the panel has already aren't sent
     if (vg_strips) vg_strips(win_y, rows);
     draw();
     hash = 1469598103934665603ull;
