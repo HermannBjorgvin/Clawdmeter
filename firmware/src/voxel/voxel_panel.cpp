@@ -190,8 +190,9 @@ bool voxel_panel_open(const PanelStream* p, int w, int h, int corner, bool (*may
     room = min(room + 2, w);                   // but where it has wandered to an odd pixel it is wider
     // Taller strips are a little faster; an even number of lines, because the
     // panel only takes even windows and a strip may be a column of it.
+    // Under 8 they are slower, but a 480 px wide panel with 64 KB free gets no other.
     bool ok = false;
-    for (rows = 16; rows >= 8; rows -= 2) {
+    for (rows = 16; rows >= 4; rows -= 2) {
         const size_t bytes = room * rows * 2;
         ok = vg_fast(1);
         for (int i = 0; i < buffers; i++) ok = ok && (strip[i] = (uint16_t*)fast_memory(bytes));
