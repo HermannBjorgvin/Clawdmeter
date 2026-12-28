@@ -287,25 +287,40 @@ pub fn poll_idle(
 }
 
 /// `claude -p /usage`, whose answer without limits doesn't say why. The
-/// sign-in it leaves behind does: Claude Code empties one it may not renew,
-/// so with none stored the account needs `/login`, unless the answer says a
-/// subscription is in use (a sign-in only Claude Code can read). A token that
-/// is still expired wasn't renewed; a good one leaves an ordinary miss.
+/// stored sign-in it leaves behind helps: a subscription whose token is still
+/// expired wasn't renewed (offline), and one Claude Code emptied may not be
+/// renewed any more, so the account needs `/login`. Anything else stays an
+/// ordinary miss: a folder on Bedrock or an API key prints the same cost
+/// summary as a signed-out one, and works.
 fn ask_cli(claude: &Path, config_dir: &Path, home: &Path, now: DateTime<Utc>) -> Result<UsageReading, UsageError> {
     let answer = usage::poll_account(claude, config_dir, home, now);
     let Err(UsageError::NoUsageLines(text)) = &answer else { return answer };
-    match crate::oauth::read_token(config_dir, home, now.timestamp()) {
-        None if !text.contains("using your ") => {
-            Err(UsageError::NotLoggedIn("Claude Code has no sign-in stored for this folder".into()))
+    if text.contains("using your subscription") {
+        let token = crate::oauth::read_token(config_dir, home, now.timestamp());
+        if token.is_some_and(|t| t.expired(now.timestamp())) {
+            return Err(UsageError::NotRenewed);
         }
-        // Older versions have no `/usage` without a subscription sign-in.
-        Some(t) if t.expired(now.timestamp()) => Err(if text.contains("Unknown skill: usage") {
-            UsageError::NotLoggedIn(text.clone())
-        } else {
-            UsageError::NotRenewed
-        }),
-        _ => answer,
+    } else if crate::oauth::sign_in_emptied(config_dir, home) && !other_sign_in(config_dir) {
+        return Err(UsageError::NotLoggedIn("Claude Code emptied the stored sign-in".into()));
     }
+    answer
+}
+
+/// The folder's settings have Claude Code use something other than the stored
+/// sign-in: a cloud provider, an API key or an `apiKeyHelper` (which empties
+/// an old expired sign-in all the same).
+fn other_sign_in(config_dir: &Path) -> bool {
+    const ENV: [&str; 5] = [
+        "CLAUDE_CODE_USE_BEDROCK",
+        "CLAUDE_CODE_USE_VERTEX",
+        "CLAUDE_CODE_USE_FOUNDRY",
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
+    ];
+    std::fs::read_to_string(config_dir.join("settings.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .is_some_and(|s| s.get("apiKeyHelper").is_some() || ENV.iter().any(|k| s["env"].get(k).is_some()))
 }
 
 /// One account's poll outcome, with where it came from.
@@ -449,10 +464,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    // `/usage` without limits after an expired token, with stand-ins for what
-    // Claude Code 2.1.354 does. A refused renewal empties the stored sign-in
-    // and prints the cost summary; unreachable, it leaves the token as it is
-    // and prints only the header.
+    // `/usage` without limits, with stand-ins for what Claude Code 2.1.354
+    // does. A refused renewal empties the stored sign-in and prints the cost
+    // summary; unreachable, it leaves the token as it is and prints only the
+    // header.
     #[cfg(unix)]
     #[test]
     fn a_sign_in_claude_code_couldnt_renew() {
@@ -461,12 +476,13 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let cfg = dir.join("cfg");
         std::fs::create_dir_all(&cfg).unwrap();
-        let creds = cfg.join(".credentials.json");
+        let (creds, settings) = (cfg.join(".credentials.json"), cfg.join("settings.json"));
         let fake = dir.join("claude");
         let now = Utc::now();
         const EXPIRED: &str = r#"{"claudeAiOauth":{"accessToken":"t","expiresAt":1000}}"#;
         const EMPTIED: &str = r#"{"claudeAiOauth":{"accessToken":"","refreshToken":"","expiresAt":0}}"#;
         const HEADER: &str = "You are currently using your subscription to power your Claude Code usage";
+        const COST: &str = "Estimated cost:        $0.0000\nTotal duration (API):  0s";
         // One poll of a sign-in that `claude` leaves as `after`, printing `result`.
         let ask = |before: Option<&str>, after: Option<&str>, result: &str| {
             let _ = std::fs::remove_file(&creds);
@@ -479,31 +495,33 @@ mod tests {
             std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
             poll_idle(Some(&fake), &cfg, &dir, now).unwrap_err()
         };
-        let cost = "Estimated cost:        $0.0000\nTotal duration (API):  0s";
-        // Refused now, refused earlier, never signed in, and an older Claude
-        // Code beside an expired token left behind.
-        for (before, after, result) in [
-            (Some(EXPIRED), Some(EMPTIED), cost),
-            (Some(EMPTIED), None, cost),
-            (None, None, cost),
-            (Some(EXPIRED), None, "Unknown skill: usage"),
-        ] {
-            let e = ask(before, after, result);
-            assert!(matches!(e, UsageError::NotLoggedIn(_)), "{before:?} {after:?} {result}: {e:?}");
+        let ordinary = |e: UsageError| assert!(matches!(e, UsageError::NoUsageLines(_)), "{e:?}");
+        // Refused now, and refused earlier.
+        for (before, after) in [(EXPIRED, Some(EMPTIED)), (EMPTIED, None)] {
+            let e = ask(Some(before), after, COST);
+            assert!(matches!(e, UsageError::NotLoggedIn(_)), "{before} {after:?}: {e:?}");
+        }
+        // Too old for `/usage`, whatever the sign-in.
+        for before in [None, Some(EXPIRED), Some(EMPTIED)] {
+            assert_eq!(ask(before, None, "Unknown skill: usage"), UsageError::TooOld);
         }
         // Not renewed, but not refused either (offline): tried again on the
-        // ladder, with no claim that the account is signed out. The cost
-        // summary doesn't say so: spend-capped accounts get it too.
-        for result in [HEADER, cost] {
-            let e = ask(Some(EXPIRED), None, result);
-            assert!(e == UsageError::NotRenewed && e.is_transient() && !e.is_auth(), "{e:?}");
-        }
+        // ladder, with no claim that the account is signed out.
+        let e = ask(Some(EXPIRED), None, HEADER);
+        assert!(e == UsageError::NotRenewed && e.is_transient() && !e.is_auth(), "{e:?}");
         // Renewed, or a sign-in only Claude Code can read: a miss like any other.
         let renewed = EXPIRED.replace("1000", &(now.timestamp_millis() + 8 * 3600 * 1000).to_string());
-        let e = ask(Some(EXPIRED), Some(&renewed), HEADER);
-        assert!(matches!(e, UsageError::NoUsageLines(_)), "{e:?}");
-        let e = ask(None, None, HEADER);
-        assert!(matches!(e, UsageError::NoUsageLines(_)), "{e:?}");
+        ordinary(ask(Some(EXPIRED), Some(&renewed), HEADER));
+        ordinary(ask(None, None, HEADER));
+        // Bedrock or an API key, with no sign-in stored (they can also come
+        // from the environment) or an old one beside it, which an
+        // apiKeyHelper folder empties too.
+        ordinary(ask(None, None, COST));
+        ordinary(ask(Some(EXPIRED), None, COST));
+        for s in [r#"{"apiKeyHelper":"get-key"}"#, r#"{"env":{"CLAUDE_CODE_USE_BEDROCK":"1"}}"#] {
+            std::fs::write(&settings, s).unwrap();
+            ordinary(ask(Some(EXPIRED), Some(EMPTIED), COST));
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -18,8 +18,10 @@
 //! trigger, one account is never polled twice within 2 min ([`Cadence::min_gap`]):
 //! a prompt, Stop or request inside that gap waits for it to pass. An account
 //! backing off after a miss isn't polled at all until its backoff ends, and
-//! no request bypasses that. A failure that doesn't back off (CLI missing,
-//! logged out) retries after the 2-minute gap.
+//! no request bypasses that. A failure only the user can end (signed out,
+//! Claude Code too old) is tried again after 10, 20, then 30 min, or sooner on
+//! a request or a sign of use ([`AccountClock::retry_at`]). Any other (CLI
+//! missing) retries after the 2-minute gap.
 //!
 //! That cadence applies while the account's 5-hour window is known to be
 //! running, when the reading comes from the probe ([`crate::probe`]). With
@@ -112,6 +114,8 @@ pub struct AccountClock {
     pub last_attempt: Option<i64>,
     /// Its last poll failed.
     pub last_failed: bool,
+    /// When to retry that failure unasked; `None` = after the gap.
+    pub retry_at: Option<i64>,
     /// Backing off until then.
     pub blocked_until: Option<i64>,
     /// No window is known to be running: `/usage` on [`Cadence::no_window`],
@@ -200,8 +204,11 @@ impl Scheduler {
         } else {
             self.cadence.other
         };
-        let mut best =
-            if acct.last_failed { (last, PollReason::Retry) } else { (last + interval, PollReason::Interval) };
+        let mut best = if acct.last_failed {
+            (acct.retry_at.unwrap_or(last), PollReason::Retry)
+        } else {
+            (last + interval, PollReason::Interval)
+        };
         let mut consider = |t: i64, why: PollReason| {
             if t < best.0 {
                 best = (t, why);

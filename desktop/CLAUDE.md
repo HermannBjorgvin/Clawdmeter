@@ -349,12 +349,19 @@ Per account (`probe.rs`, `oauth.rs`):
   backs off), and none reads as signed out. A relative folder in the config
   is under home.
 - **`/usage` with no limits after that** (`probe::ask_cli`) is judged by the
-  sign-in it leaves behind, since a dead sign-in and being offline print
-  nearly the same. Claude Code empties a sign-in whose renewal is refused, so
-  none left is `NotLoggedIn` ("sign in" on every surface, `{"ok":false}` to
-  the device, no backoff); so is "Unknown skill: usage" (older versions
-  without a subscription sign-in). A token still expired is `NotRenewed`
-  (offline: backs off), a good one an ordinary `NoUsageLines`.
+  sign-in it leaves behind. Claude Code empties one whose renewal is refused:
+  that is `NotLoggedIn` ("sign in" on every surface, `{"ok":false}` to the
+  device). A subscription's header with the token still expired is
+  `NotRenewed` (offline: backs off). Everything else stays `NoUsageLines`:
+  Bedrock and `apiKeyHelper` folders print the same cost summary as a
+  signed-out one, and an `apiKeyHelper` folder's old expired sign-in is
+  emptied too, so `other_sign_in` reads the folder's `settings.json`.
+  "Unknown skill: usage" is `TooOld`: that Claude Code (2.1.40 and 2.1.80, not
+  2.1.215) has no `/usage` with `-p`, signed in or not.
+- **Signed out or too old** (`UsageError::needs_user`): every look runs the
+  CLI, which leaves a transcript in the account folder, so `retry_at` spaces
+  them 10, 20, then 30 min. Unlike a backoff it doesn't hold back a refresh,
+  and a prompt or tool event from a signed-out account ends it.
 - **The probe must never start a window** (owner's rule). `choose_source`
   allows it only when the last known five-hour reset is more than 5 min away,
   or a prompt/tool event from that account came after it, within 5 h
