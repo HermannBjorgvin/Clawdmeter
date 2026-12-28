@@ -115,7 +115,8 @@ is the least certain thing on this page. So look for these too:
   answer to `voxel`. In the meters it stays until you restart the board or type `voxel tap`
   with the world switched on. Please report it if you see it stay in the world.
 - **It doesn't open**, and the console says there isn't enough memory: that is likeliest on
-  these boards. It tries again by itself, a minute later at first. Report the line and the
+  these boards. It tries again by itself, a minute later at first,
+  or as soon as more memory is free. Report the line and the
   answer to `info`.
 - In the answer to `voxel`: `torn`, the pictures it knows it was too late for.
   A few in a minute are fine. `wait_ms` is about 2 to 5 there.

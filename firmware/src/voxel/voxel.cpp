@@ -283,21 +283,34 @@ static bool must_go(void) {
     const bool link = linked();
     return !have || !link || !voxel_supported() || minimal_mode() || last->enterprise || (last->codex && last->weekly_only) || ota_ui_visible();
 }
-static bool possible(void) { return !must_go() && !last->codex && !(no_memory && (int32_t)(millis() - retry_ms) < 0); }
 
-// It couldn't be shown: again in a minute. A try that got as far as the panel
+// It couldn't be shown: again in a minute, or once something has given its memory back
+// (at boot the chime still has some of it). A try that got as far as the panel
 // has written to the flash on a board on trial, so after each of those twice as long, up to a day.
 static uint32_t pause_ms = 60000;
 static bool tried;
+static const size_t GIVEN_BACK = 2 * 1024;
+static const uint32_t SETTLE_MS = 2000;
+static size_t free_then;               // when it failed, 0: only the pause counts
+static uint32_t failed_ms;
+static size_t fast_free(void) { return heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT); }
 static bool not_now(void) {
     if (tried) pause_ms = min(pause_ms * 2, (uint32_t)24 * 3600 * 1000);
+    free_then = tried ? 0 : fast_free();
     tried = false;
     no_memory = true;
-    retry_ms = millis() + pause_ms;
+    failed_ms = millis();
+    retry_ms = failed_ms + pause_ms;
     return false;
 }
+static bool pausing(void) {
+    if (!no_memory || (int32_t)(millis() - retry_ms) >= 0) return false;
+    return !free_then || millis() - failed_ms < SETTLE_MS || fast_free() < free_then + GIVEN_BACK;
+}
+static bool possible(void) { return !must_go() && !last->codex && !pausing(); }
 
 static bool open_panel(void) {
+    tried = false;
     const BoardCaps& caps = board_caps();
     const DisplayGeometry g = display_geometry();
     const bool open = voxel_panel_open(display_hal_stream(), g.width, g.height, caps.round_panel ? VG_ROUND : caps.corner_px, [] {
