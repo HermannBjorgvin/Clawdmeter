@@ -11,8 +11,6 @@ Clawdmeter shows your Claude Code usage limits on an [ESP32 development board](#
 
 ## Board support
 
-### Reference
-
 These two boards are ones I own and am able to test myself. 31 other boards are also supported, see the [alternative board section](#alternative-board-support).
 
 | &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | Board | |
@@ -20,7 +18,7 @@ These two boards are ones I own and am able to test myself. 31 other boards are 
 | <img src="desktop/crates/clawdmeter-app/assets/boards/waveshare_amoled_216.svg" height="90" alt=""> | [Waveshare ESP32-S3-Touch-AMOLED-2.16](https://www.waveshare.com/esp32-s3-touch-amoled-2.16.htm?&aff_id=149786) | 480×480 AMOLED, 3 buttons, speaker. Original board. |
 | <img src="desktop/crates/clawdmeter-app/assets/boards/waveshare_amoled_175c.svg" height="90" alt=""> | [Waveshare ESP32-S3-Touch-AMOLED-1.75C](https://www.waveshare.com/product/esp32-s3-touch-amoled-1.75c.htm?aff_id=149786) | 466×466 round AMOLED in an aluminum case, 2 buttons, speaker. |
 
-### Custom board
+### Custom board & screen combinations
 
 <img src="desktop/crates/clawdmeter-app/assets/boards/diy_esp32.svg" height="90" align="left" hspace="12" alt=""> You can also wire your own SPI or QSPI display to an ESP32, ESP32-S3 or
 ESP32-C6. In the app, **Flash → Set up a custom board** asks for the
