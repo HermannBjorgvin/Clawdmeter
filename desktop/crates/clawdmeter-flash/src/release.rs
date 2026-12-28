@@ -108,12 +108,12 @@ impl std::fmt::Display for ReleaseError {
         match self {
             ReleaseError::NoRelease => write!(f, "No firmware release was found."),
             ReleaseError::Offline(_) => {
-                write!(f, "Couldn't reach GitHub. Check your internet connection.")
+                write!(f, "Couldn't reach GitHub.")
             }
             ReleaseError::RateLimited => {
-                write!(f, "GitHub is limiting requests from this network. Try later.")
+                write!(f, "GitHub is limiting requests from this network.")
             }
-            ReleaseError::Http(_) => write!(f, "Couldn't read GitHub's answer. Try again later."),
+            ReleaseError::Http(_) => write!(f, "Couldn't read GitHub's answer."),
             ReleaseError::Manifest(_) => {
                 write!(f, "Couldn't read this release's firmware catalog.")
             }

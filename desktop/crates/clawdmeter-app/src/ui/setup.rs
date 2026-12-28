@@ -241,11 +241,12 @@ impl SetupView {
                 "See your Claude Code usage on your desk. Clawd reacts to activity and alerts you when a session \
                  needs an answer.",
             )))
-            .child(div().max_w(px(460.)).text_center().child(para(
-                t,
-                "Setup installs the firmware over USB, pairs Bluetooth and can add hooks. Sign in to \
-                 Claude Code or the Claude desktop app first.",
-            )))
+            .child(
+                div()
+                    .max_w(px(460.))
+                    .text_center()
+                    .child(para(t, "Setup installs the firmware, pairs Bluetooth and can add hooks.")),
+            )
             .child(match &self.claude {
                 Some(c) => div()
                     .max_w(px(460.))
@@ -271,8 +272,7 @@ impl SetupView {
         } else if cfg!(windows) {
             "Settings → Bluetooth & devices → Add device → Bluetooth → Clawdmeter."
         } else {
-            "Pair Clawdmeter in your desktop's Bluetooth settings. In a terminal: bluetoothctl, then scan on, \
-             pair <address> and trust <address>."
+            linux_pairing(&std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default())
         };
         let status = match (self.running, self.connected) {
             (_, true) => pill(t, "Connected", Tone::Ok).into_any_element(),
@@ -384,6 +384,20 @@ impl SetupView {
             .child(Self::title("Setup summary"))
             .child(card(t).min_w(px(380.)).gap(px(12.)).child(row(board)).child(row(link)).child(row(hooks)))
             .when_some(after, |d, a| d.child(div().max_w(px(460.)).text_center().child(para(t, a))))
+    }
+}
+
+/// Where to pair on Linux, in the desktop's own words, from
+/// `XDG_CURRENT_DESKTOP` (a list such as `ubuntu:GNOME`); the terminal way
+/// for the others. KDE's button was "Add New Device…" before Plasma 6.2.
+fn linux_pairing(desktop: &str) -> &'static str {
+    let is = |name| desktop.split(':').any(|d| d == name);
+    if is("GNOME") {
+        "In Settings → Bluetooth, click Clawdmeter."
+    } else if is("KDE") {
+        "In System Settings → Bluetooth, use Pair Device… to add Clawdmeter."
+    } else {
+        "Run bluetoothctl, then scan on, pair <address> and trust <address>."
     }
 }
 
@@ -538,6 +552,17 @@ impl Render for SetupView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn linux_pairing_follows_the_desktop() {
+        for d in ["GNOME", "ubuntu:GNOME", "GNOME-Classic:GNOME"] {
+            assert_eq!(linux_pairing(d), "In Settings → Bluetooth, click Clawdmeter.", "{d}");
+        }
+        assert!(linux_pairing("KDE").contains("Pair Device…"));
+        for d in ["", "sway", "Hyprland", "i3", "XFCE", "X-Cinnamon"] {
+            assert!(linux_pairing(d).starts_with("Run bluetoothctl"), "{d}");
+        }
+    }
 
     #[test]
     fn unpair_advice_follows_the_board() {

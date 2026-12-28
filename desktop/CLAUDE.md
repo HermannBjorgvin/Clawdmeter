@@ -573,7 +573,8 @@ runs or shows (bar the Accounts page's trial note).
   Older firmware (no INFO) gets a line
   about installing over USB once; a single-slot board, "USB only". The
   Device page names the board and version from INFO while it's connected
-  (not "last detected") and adds an "Updates over Bluetooth" pill; its
+  (not "last detected") and adds an "Updates over Bluetooth" pill, unless
+  the board is on USB; its
   Update firmware button opens the Flash page. A failed install shows its
   reason on the Flash step (USB or Bluetooth).
 - The wizard reuses the flasher (`FlashMode::Setup`: no step header,

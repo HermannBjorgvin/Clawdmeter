@@ -1230,9 +1230,9 @@ impl FlasherView {
         // still takes over, as always.
         let bluetooth = self.mode == FlashMode::Page && self.bluetooth_board().is_some();
         let (title, usb) = if bluetooth {
-            ("Update your board", "Or use a USB data cable, not a charge-only one.")
+            ("Update your board", self.bluetooth_target().map(|_| "Or connect it over USB."))
         } else {
-            ("Connect your board", "Use a USB data cable. Charge-only cables don't work.")
+            ("Connect your board", None)
         };
         let mut d = div()
             .flex()
@@ -1250,7 +1250,7 @@ impl FlasherView {
             d = d.child(div().w_full().pb(px(4.)).child(c));
         }
         d = d
-            .child(div().max_w(px(420.)).text_center().child(para(t, usb)))
+            .children(usb.map(|s| div().max_w(px(420.)).text_center().child(para(t, s))))
             .child(pill(t, "Waiting for USB", if bluetooth { Tone::Plain } else { Tone::Accent }))
             .child(
                 div()
@@ -1416,12 +1416,10 @@ impl FlasherView {
             (Some(_), _) if up_to_date => {
                 format!("Firmware is up to date ({latest}).")
             }
-            (Some(i), _) if self.pick.as_deref() == Some(i.env.as_str()) => {
-                "Wrong board? Pick the one on your desk.".to_string()
-            }
+            (Some(i), _) if self.pick.as_deref() == Some(i.env.as_str()) => String::new(),
             (Some(_), _) => "It gets the firmware you picked, not the one it runs now.".to_string(),
             (None, 1) => "One board matches this chip.".to_string(),
-            (None, n) if n > 1 => format!("{n} boards match this chip. Select the model on your desk."),
+            (None, n) if n > 1 => format!("{n} boards match this chip."),
             _ => String::new(),
         };
         if let Some(name) = self.unlisted.as_ref().filter(|_| !self.candidates.is_empty()) {
@@ -1953,6 +1951,7 @@ fn firmware_candidates(manifest: &Manifest, env: &str) -> (Vec<String>, usize) {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Mutex;
 
     use gpui::{Modifiers, TestAppContext, VisualTestContext};
@@ -1971,11 +1970,12 @@ pub(crate) mod tests {
         flash_mb: Option<u32>,
         probes: Mutex<usize>,
         profile: Mutex<Option<Profile>>,
+        unplugged: AtomicBool,
     }
 
     impl FlashHardware for FakeBoard {
         fn ports(&self) -> Vec<String> {
-            if self.bridge {
+            if self.bridge || self.unplugged.load(Ordering::Relaxed) {
                 Vec::new()
             } else {
                 vec!["/dev/fake0".into()]
@@ -2657,6 +2657,46 @@ pub(crate) mod tests {
             ..Default::default()
         };
         ipc::write_status(paths, &snap).unwrap();
+    }
+
+    // A board that is on Bluetooth and then plugged in: Bluetooth is offered
+    // only until USB takes over, and the install goes over USB.
+    #[gpui::test]
+    fn a_board_connected_both_ways_updates_over_usb(cx: &mut TestAppContext) {
+        let (manifest, paths) = release_dir("both-ways");
+        write_live(&paths, None);
+        let hw = Arc::new(FakeBoard { unplugged: AtomicBool::new(true), ..Default::default() });
+        *hw.reports.lock().unwrap() = Some(FirmwareInfo {
+            env: "waveshare_amoled_18".into(),
+            ver: "2.9.0".into(),
+            rev: String::new(),
+            link: String::new(),
+        });
+        let (p, fake) = (paths.clone(), hw.clone());
+        let (view, cx) = cx.add_window_view(move |_, cx| {
+            let mut v = FlasherView::with_hardware(p, Some(manifest), fake, cx);
+            v.set_active(true, cx);
+            v
+        });
+        cx.executor().advance_clock(REFRESH * 4);
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| assert!(v.step == Step::Connect && v.bluetooth_board().is_some()));
+
+        hw.unplugged.store(false, Ordering::Relaxed);
+        cx.executor().advance_clock(REFRESH * 4);
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| {
+            assert!(v.bluetooth_board().is_some(), "still on Bluetooth too");
+            assert!(v.step == Step::Identify, "the page with the Bluetooth offer is gone");
+            assert_eq!(v.pick.as_deref(), Some("waveshare_amoled_18"));
+        });
+        click(cx, "continue");
+        click(cx, "flash");
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| assert!(v.step == Step::Done && v.via() == Via::Usb, "log: {:?}", v.log));
+        assert_eq!(hw.flashed.lock().unwrap().as_ref().map(|f| f.0.as_str()), Some("/dev/fake0"));
+        assert!(ipc::load_firmware_request(&paths).is_none(), "nothing sent over Bluetooth");
+        let _ = std::fs::remove_dir_all(&paths.home);
     }
 
     #[gpui::test]

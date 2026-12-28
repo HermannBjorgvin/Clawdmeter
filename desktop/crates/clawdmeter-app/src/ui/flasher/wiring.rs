@@ -493,10 +493,7 @@ impl FlasherView {
                         .on_click(cx.listener(move |v, _, _, cx| v.choose_port(&port, cx))),
                 );
             }
-            body = body.child(caption(
-                t,
-                "Reconnect the board to see which port comes back. Choosing one may restart the board.",
-            ));
+            body = body.child(caption(t, "Choosing a port may restart the board."));
         }
         body.child(self.missing_profile(t, Missing::Connection(self.selected_controller), cx))
             .child(self.custom_back(t, cx))

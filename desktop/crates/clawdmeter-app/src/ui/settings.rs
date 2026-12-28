@@ -695,7 +695,10 @@ impl SettingsView {
             .or_else(|| snap.as_ref().and_then(|s| s.device_firmware.clone()));
         let board = env.as_deref().and_then(boards::board);
         let custom = env.as_deref().is_some_and(diy::is_custom);
-        let over_bluetooth = !custom && live.is_some_and(|s| s.device_env == env && s.device_ota == Some(true));
+        // Plugged in, it updates over USB.
+        let over_bluetooth = !custom
+            && self.device.port.is_none()
+            && live.is_some_and(|s| s.device_env == env && s.device_ota == Some(true));
         let needs_setup = self.device.info.as_ref().is_some_and(|i| custom && i.link == "setup");
         let name: SharedString = match (board, &env) {
             (Some(b), _) => b.name.into(),
@@ -761,14 +764,13 @@ impl SettingsView {
                         .child(div().font_family(FONT_DISPLAY).text_size(px(20.)).child(name))
                         .when_some(detail, |d, x| d.child(div().text_size(px(12.5)).text_color(t.mute).child(x))),
                 )
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap(px(6.))
-                        .child(pill(t, link, link_tone))
-                        .when(over_bluetooth, |d| d.child(pill(t, "Updates over Bluetooth", Tone::Plain))),
-                )
+                .child(div().flex().flex_wrap().gap(px(6.)).child(pill(t, link, link_tone)).when(over_bluetooth, |d| {
+                    d.child(div().debug_selector(|| "bluetooth-updates".into()).child(pill(
+                        t,
+                        "Updates over Bluetooth",
+                        Tone::Plain,
+                    )))
+                }))
                 .child(div().text_size(px(13.)).text_color(t.dim).child(firmware))
                 .child(div().text_size(px(13.)).text_color(t.mute).child(usb))
                 .child(div().flex().pt(px(4.)).child(button(
@@ -791,7 +793,7 @@ impl SettingsView {
         pane = pane.child(field(
             t,
             "Clock",
-            "Shows the time as the title. Auto picks 12 or 24 h.",
+            "Shows the time as the title. Auto follows this computer.",
             segmented(
                 t,
                 "clock",
@@ -1166,15 +1168,9 @@ impl SettingsView {
             );
         }
         let me = cx.entity().downgrade();
-        let mut body = div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap(px(10.))
-            .child(caption(t, "Pick a color, then a swatch or a hex code such as 647d99."))
-            .child(chips);
+        let mut body = div().w_full().flex().flex_col().gap(px(10.)).child(chips);
         if let Some(tok) = pick {
-            body = body.child(self.color_grid(t, tok, cx));
+            body = body.child(caption(t, "A swatch, or a hex code such as 647d99.")).child(self.color_grid(t, tok, cx));
         }
         body.child(div().flex().child(button(
             t,
@@ -2366,7 +2362,7 @@ impl SettingsView {
         pane = pane.child(field(
             t,
             "Quit Clawdmeter",
-            "Stops usage updates. The device keeps its last reading.",
+            "The device keeps its last reading.",
             button(t, "quit", "Quit", ButtonKind::Small, self.snap.is_some(), move |_, window, _| {
                 command(&p, AppCommand::Quit);
                 window.remove_window();
@@ -2988,6 +2984,34 @@ mod tests {
         let b = cx.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} isn't on screen"));
         cx.simulate_click(b.center(), Modifiers::none());
         cx.run_until_parked();
+    }
+
+    // A board on Bluetooth that takes updates that way says so, unless it's
+    // also plugged in.
+    #[gpui::test]
+    fn bluetooth_updates_are_for_an_unplugged_board(cx: &mut TestAppContext) {
+        let paths = home("both-ways");
+        let snap = ipc::StatusSnapshot {
+            updated_at: clawdmeter_core::unix_now(),
+            link: "connected".into(),
+            device_env: Some("waveshare_amoled_216".into()),
+            device_ver: Some("v3.0.0".into()),
+            device_ota: Some(true),
+            ..Default::default()
+        };
+        ipc::write_status(&paths, &snap).unwrap();
+        let usb = device::EspPort { path: "/dev/fake0".into(), vid: 0x303a, pid: 0x1001, serial_number: None };
+        for port in [None, Some(usb)] {
+            let (p, plugged) = (paths.clone(), port.is_some());
+            let (_, cx) = cx.add_window_view(move |_, cx| {
+                let mut v = SettingsView::with_usb(p, Page::Device, false, cx);
+                v.snap = live_status(&v.paths);
+                v.device.port = port;
+                v
+            });
+            cx.run_until_parked();
+            assert_eq!(cx.debug_bounds("bluetooth-updates").is_some(), !plugged, "plugged in: {plugged}");
+        }
     }
 
     // "Next account" needs another account to show: it's offered with two

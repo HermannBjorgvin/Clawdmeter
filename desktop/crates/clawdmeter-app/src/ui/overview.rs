@@ -149,6 +149,9 @@ const REFRESH_GIVE_UP_SECS: i64 = 60;
 const ACCOUNT_MENU_MIN: f32 = 84.;
 /// The gap between the header's controls.
 const CONTROLS_GAP: f32 = 8.;
+/// The page width from which the refresh note has room for "Check again in
+/// 1 min 40 s" beside the account line; below it drops the first word.
+const NOTE_FULL_W: f32 = 520.;
 
 /// A refresh pressed at `at` is over: the check ran (fresh numbers or a new
 /// error) or never will. The Overview and the tray header show it as
@@ -528,7 +531,7 @@ impl Render for OverviewView {
             None => (Tone::Plain, "Not running", not_running_text().to_string()),
             Some(s) => {
                 let sub = match (&s.account, s.age(now)) {
-                    _ if s.logged_out => "Open Claude Code in a terminal and sign in.".into(),
+                    _ if s.logged_out => "Open Claude Code to sign in.".into(),
                     (Some(a), Some(age)) => format!("{} · updated {}", tilde(a, &home), ago(age)),
                     (Some(a), None) => tilde(a, &home),
                     (None, _) => "No usage data yet".into(),
@@ -541,7 +544,10 @@ impl Render for OverviewView {
         } else {
             div().child(title)
         };
-        let refresh = self.snap.as_ref().map(|s| self.refresh_control(&t, s, now, cx));
+        // The page column's width inside its padding.
+        let page_w = (f32::from(window.viewport_size().width) - super::SIDEBAR_W).min(super::PAGE_MAX_W)
+            - 2. * super::PAGE_PAD_X;
+        let refresh = self.snap.as_ref().map(|s| self.refresh_control(&t, s, now, page_w < NOTE_FULL_W, cx));
         let several = self.accounts.len() > 1;
         // The top right: the refresh button, its note before it. With
         // several accounts the account drop-down comes first and the note
@@ -614,11 +620,8 @@ impl Render for OverviewView {
             .font_family(FONT_DISPLAY)
             .text_size(px(24.))
             .line_height(px(HEADER_ROW_H));
-        // The page column's width inside its padding. Short of room for the
-        // title, the drop-down and the refresh button side by side, the
-        // header draws Clawd smaller and closes up its gaps.
-        let page_w = (f32::from(window.viewport_size().width) - super::SIDEBAR_W).min(super::PAGE_MAX_W)
-            - 2. * super::PAGE_PAD_X;
+        // Short of room for the title, the drop-down and the refresh button
+        // side by side, the header draws Clawd smaller and closes up its gaps.
         let compact = page_w < HEADER_FULL_W;
         let (cell, gap) = if compact { (3., 12.) } else { (4., 20.) };
         let header = div()
@@ -747,15 +750,8 @@ impl Render for OverviewView {
         }
         if let Some(tag) = self.firmware_nudge() {
             let v = tag.trim_start_matches('v').to_owned();
-            // A connected board whose firmware takes updates over Bluetooth
-            // needs no cable.
-            let how = if self.snap.as_ref().is_some_and(|s| s.link == "connected" && s.device_ota == Some(true)) {
-                "Install it over Bluetooth."
-            } else {
-                "Connect USB to update."
-            };
             page = page.child(
-                notice(&t, Tone::Accent, format!("Firmware v{v} is available. {how}")).child(
+                notice(&t, Tone::Accent, format!("Firmware v{v} is available.")).child(
                     div()
                         .flex()
                         .gap(px(10.))
@@ -796,12 +792,14 @@ impl OverviewView {
         t: &Theme,
         s: &StatusSnapshot,
         now: i64,
+        short: bool,
         cx: &mut Context<Self>,
     ) -> (Option<SharedString>, AnyElement) {
         let state = refresh_state(s, self.refreshing.is_some(), now);
         let note: Option<SharedString> = match &state {
             RefreshState::Checking => Some("Checking…".into()),
-            RefreshState::Wait(secs) => Some(format!("Again in {}", wait_text(*secs)).into()),
+            RefreshState::Wait(secs) if short => Some(format!("Again in {}", wait_text(*secs)).into()),
+            RefreshState::Wait(secs) => Some(format!("Check again in {}", wait_text(*secs)).into()),
             RefreshState::Paused(until) => Some(
                 clawdmeter_core::usage::paused_message(*until, clawdmeter_core::platform::utc_offset_secs())
                     .trim_end_matches('.')

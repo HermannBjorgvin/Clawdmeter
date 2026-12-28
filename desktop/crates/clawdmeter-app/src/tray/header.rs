@@ -188,7 +188,7 @@ impl Header {
         match self.refresh {
             RefreshState::Ready => "Refresh usage".into(),
             RefreshState::Checking => "Checking usage…".into(),
-            RefreshState::Wait(secs) => format!("Can check again in {}", wait_text(secs)),
+            RefreshState::Wait(secs) => format!("Check again in {}", wait_text(secs)),
             RefreshState::Paused(until) => clawdmeter_core::usage::paused_message_by(
                 self.provider,
                 until,
@@ -398,7 +398,7 @@ mod tests {
         let h = |r| Header::new(&snap(), Path::new("/home/u"), false, false, r, NOW);
         assert_eq!(h(RefreshState::Ready).refresh_tip(), "Refresh usage");
         assert_eq!(h(RefreshState::Checking).refresh_tip(), "Checking usage…");
-        assert_eq!(h(RefreshState::Wait(100)).refresh_tip(), "Can check again in 1 min 40 s");
+        assert_eq!(h(RefreshState::Wait(100)).refresh_tip(), "Check again in 1 min 40 s");
         assert_eq!(h(RefreshState::Ready).age.as_deref(), Some("updated 6 min ago"));
         let paused = h(RefreshState::Paused(NOW + 600));
         assert!(paused.refresh_tip().starts_with("Usage paused by Anthropic until "));

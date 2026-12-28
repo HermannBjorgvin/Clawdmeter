@@ -77,9 +77,9 @@ impl std::fmt::Display for DeviceError {
             ),
             DeviceError::PermissionDenied { port } => write!(f, "Permission denied for {port}."),
             DeviceError::Busy { port } => {
-                write!(f, "{port} is in use. Close the serial monitor or other app using it, then retry.")
+                write!(f, "{port} is in use by another app, such as a serial monitor.")
             }
-            DeviceError::Disconnected => write!(f, "The board disconnected. Reconnect USB and retry."),
+            DeviceError::Disconnected => write!(f, "The board disconnected."),
             DeviceError::NoBootloader(_) => {
                 write!(f, "The board didn't respond. Unplug it, then hold BOOT while you plug it back in.")
             }
