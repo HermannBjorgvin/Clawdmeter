@@ -2,7 +2,7 @@
 
 You need a supported board, a USB data cable, Bluetooth, and Claude Code
 installed and signed in to an account that reports usage limits.
-See the [supported boards](../README.md#supported-boards).
+The README lists the [supported boards](../README.md#board-support).
 
 ## Installation
 
