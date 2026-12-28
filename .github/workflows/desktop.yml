@@ -75,5 +75,18 @@ jobs:
         with:
           workspaces: desktop
       - run: cargo test -p clawdmeter-core --locked
+      # Temporary, removed again before the merge: the bar tests on Windows
+      # (#349), with the fix and then without it, when they have to fail.
+      - if: matrix.os == 'windows-latest'
+        shell: bash
+        run: |
+          cargo test -p clawdmeter-app --lib --locked -- the_progress_bar_fills the_meters_fill
+          perl -0pi -e 's/^ +\.flex\(\)\r?\n( +\.h\(px\(8\.\)\))/$1/m' crates/clawdmeter-app/src/ui/widgets.rs
+          perl -0pi -e 's/^ +\.flex\(\)\r?\n( +\.mt\(px\(10\.\)\)\r?\n +\.h\(px\(14\.\)\))/$1/m' crates/clawdmeter-app/src/ui/overview.rs
+          git diff --stat
+          git diff | grep -c '^- *\.flex()'
+          if cargo test -p clawdmeter-app --lib --locked -- the_progress_bar_fills the_meters_fill; then
+            echo "the tests passed without the fix"; exit 1
+          fi
       - if: matrix.lint
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
