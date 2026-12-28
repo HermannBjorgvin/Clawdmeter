@@ -93,11 +93,9 @@ impl std::fmt::Display for DeviceError {
             DeviceError::Serial(e) => write!(f, "Couldn't talk to the board ({e})."),
             DeviceError::Flash(e) => write!(f, "Flashing stopped ({e}). Unplug the board, plug it back in and retry."),
             DeviceError::NotUsb(p) => write!(f, "{p} isn't a USB serial port."),
-            DeviceError::NotConfirmed { found: None, .. } => write!(
-                f,
-                "The firmware was written, but the board didn't answer. Unplugging it and plugging it back in should \
-                 start it; if not, flash it again."
-            ),
+            DeviceError::NotConfirmed { found: None, .. } => {
+                write!(f, "Firmware written, but the board didn't answer. Unplug it and plug it back in.")
+            }
             DeviceError::NotConfirmed { expected, found: Some(info) } => write!(
                 f,
                 "The board restarted, but it reports {} firmware instead of {expected}. Flash it again.",
@@ -946,8 +944,7 @@ mod tests {
     #[test]
     fn unconfirmed_flash_copy() {
         let e = DeviceError::NotConfirmed { expected: "waveshare_amoled_216".into(), found: None };
-        assert!(e.to_string().starts_with("The firmware was written, but the board didn't answer"));
-        assert!(e.to_string().contains("plugging it back in should start it"));
+        assert_eq!(e.to_string(), "Firmware written, but the board didn't answer. Unplug it and plug it back in.");
         let info = FirmwareInfo {
             env: "waveshare_amoled_18".into(),
             ver: "1.0".into(),
