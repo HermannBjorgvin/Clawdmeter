@@ -288,7 +288,8 @@ pub fn fable_color(dark: bool) -> u32 {
 /// What the (i) beside the Fable number explains on hover: why its strip
 /// stops at the middle of the Weekly bar. The Overview only: the macOS tray
 /// panel shows the number with no hover text.
-const FABLE_TIP: &str = "Fable has its own weekly limit, half of your weekly limit.\nIts purple strip reaches the middle of the bar when it's used up.";
+const FABLE_TIP: &str =
+    "Fable's limit is half of your weekly one.\nUsed up, its purple strip reaches the middle of the bar.";
 // FABLE_TIP says "half".
 const _: () = assert!(FABLE_WEEKLY_SHARE_PCT == 50);
 
@@ -749,7 +750,7 @@ impl Render for OverviewView {
             // A connected board whose firmware takes updates over Bluetooth
             // needs no cable.
             let how = if self.snap.as_ref().is_some_and(|s| s.link == "connected" && s.device_ota == Some(true)) {
-                "It can be installed over Bluetooth."
+                "Install it over Bluetooth."
             } else {
                 "Connect USB to update."
             };
@@ -800,7 +801,7 @@ impl OverviewView {
         let state = refresh_state(s, self.refreshing.is_some(), now);
         let note: Option<SharedString> = match &state {
             RefreshState::Checking => Some("Checking…".into()),
-            RefreshState::Wait(secs) => Some(format!("Can check again in {}", wait_text(*secs)).into()),
+            RefreshState::Wait(secs) => Some(format!("Again in {}", wait_text(*secs)).into()),
             RefreshState::Paused(until) => Some(
                 clawdmeter_core::usage::paused_message(*until, clawdmeter_core::platform::utc_offset_secs())
                     .trim_end_matches('.')

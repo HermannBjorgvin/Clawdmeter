@@ -217,7 +217,7 @@ fn fake_status(paths: &Paths, searching: bool, retrying: bool, refresh: Option<S
         let errors = if retrying {
             vec![ipc::AccountError {
                 dir: work.display().to_string(),
-                message: "Usage requests are temporarily limited. Trying again in about 10 minutes.".into(),
+                message: "Usage requests are limited. Trying again in about 10 minutes.".into(),
                 retrying: true,
             }]
         } else {

@@ -373,7 +373,7 @@ impl UsageError {
             UsageError::NoUsageLines(_) => format!("Codex didn't report a usage limit for this account. {again}"),
             UsageError::TokenExpired => "Codex's sign-in has expired. Running Codex renews it.".into(),
             UsageError::TokenRejected => {
-                format!("OpenAI refused Codex's sign-in. Running Codex or codex login renews it. {again}")
+                format!("OpenAI refused Codex's sign-in. Run Codex or codex login. {again}")
             }
             UsageError::Offline(_) => format!("Couldn't reach OpenAI. {again}"),
             e => e.user_message(retry_in),
@@ -395,7 +395,7 @@ impl UsageError {
             UsageError::NotSubscription => "This account doesn't report subscription usage limits.".into(),
             UsageError::NoUsageLines(_) => format!("No usage data was returned. {again}"),
             UsageError::RateLimited { .. } | UsageError::Throttled { .. } => {
-                format!("Usage requests are temporarily limited. {again}")
+                format!("Usage requests are limited. {again}")
             }
             UsageError::TokenExpired | UsageError::TokenRejected => {
                 "Waiting for Claude Code to renew its sign-in. Using Claude Code or the Claude desktop app renews it."
@@ -1397,7 +1397,7 @@ mod tests {
         assert_eq!(rl.user_message(Some(590)), "No usage data was returned. Trying again in about 10 minutes.");
         assert_eq!(
             UsageError::RateLimited { retry_after_secs: 30 }.user_message(Some(45)),
-            "Usage requests are temporarily limited. Trying again in about 1 minute."
+            "Usage requests are limited. Trying again in about 1 minute."
         );
         assert_eq!(rl.user_message(None), "No usage data was returned. Retrying.");
         assert_eq!(

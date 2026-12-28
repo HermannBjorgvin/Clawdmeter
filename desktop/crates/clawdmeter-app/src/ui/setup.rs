@@ -243,8 +243,8 @@ impl SetupView {
             )))
             .child(div().max_w(px(460.)).text_center().child(para(
                 t,
-                "Connect your board with a USB data cable. Setup installs firmware, pairs Bluetooth, and optionally \
-                 adds Claude Code hooks. Claude Code, or the Claude desktop app, must be installed and signed in.",
+                "Setup installs the firmware over USB, pairs Bluetooth and can add hooks. Sign in to \
+                 Claude Code or the Claude desktop app first.",
             )))
             .child(match &self.claude {
                 Some(c) => div()
@@ -257,8 +257,8 @@ impl SetupView {
                 None => notice(
                     t,
                     Tone::Plain,
-                    "Claude Code wasn't found, so usage will update every 12 minutes. Install Claude Code or the \
-                     Claude desktop app for updates while you work.",
+                    "Claude Code wasn't found, so usage will update only every 12 minutes. Install it or the Claude \
+                     desktop app for more.",
                 )
                 .max_w(px(460.))
                 .into_any_element(),
@@ -267,23 +267,21 @@ impl SetupView {
 
     fn pair(&self, t: &Theme, cx: &Context<Self>) -> gpui::Div {
         let how = if cfg!(target_os = "macos") {
-            "Open System Settings → Bluetooth and click Connect next to Clawdmeter."
+            "In System Settings → Bluetooth, click Connect next to Clawdmeter."
         } else if cfg!(windows) {
-            "Open Settings → Bluetooth & devices → Add device → Bluetooth, and choose Clawdmeter."
+            "Settings → Bluetooth & devices → Add device → Bluetooth → Clawdmeter."
         } else {
-            "Open your desktop's Bluetooth settings and pair Clawdmeter. From a terminal: bluetoothctl, then \
-             scan on, pair <address> and trust <address>."
+            "Pair Clawdmeter in your desktop's Bluetooth settings. In a terminal: bluetoothctl, then scan on, \
+             pair <address> and trust <address>."
         };
         let status = match (self.running, self.connected) {
             (_, true) => pill(t, "Connected", Tone::Ok).into_any_element(),
             (true, false) => pill(t, "Waiting for Bluetooth connection", Tone::Accent).into_any_element(),
-            (false, false) => notice(
-                t,
-                Tone::Plain,
-                "The background process isn't running. Pair the device, then start Clawdmeter to check the connection.",
-            )
-            .w(px(520.))
-            .into_any_element(),
+            (false, false) => {
+                notice(t, Tone::Plain, "Clawdmeter isn't running. Pair the board, then start the app to connect.")
+                    .w(px(520.))
+                    .into_any_element()
+            }
         };
         div()
             .flex()
@@ -292,11 +290,12 @@ impl SetupView {
             .gap(px(16.))
             .pt(px(12.))
             .child(Self::title("Pair over Bluetooth"))
-            .child(div().max_w(px(500.)).text_center().child(para(
-                t,
-                "Pair Clawdmeter in your computer's Bluetooth settings. It appears as a keyboard so its buttons can \
-                 send key presses.",
-            )))
+            .child(
+                div()
+                    .max_w(px(500.))
+                    .text_center()
+                    .child(para(t, "Clawdmeter shows up as a keyboard, so its buttons can press keys.")),
+            )
             .child(
                 card(t).w(px(520.)).child(div().text_size(px(14.)).line_height(px(21.)).child(how)).child(
                     div()
@@ -317,8 +316,8 @@ impl SetupView {
         let mut d = div().flex().flex_col().gap(px(16.)).pt(px(12.)).child(Self::title("Add Claude Code hooks")).child(
             div().flex().justify_center().child(div().max_w(px(520.)).text_center().child(para(
                 t,
-                "Hooks let Clawd react to activity and show alerts. They store event metadata locally, plus \
-                     notification or question text for alerts.",
+                "Hooks let Clawd react to activity and show alerts. Event details and alert texts are saved on \
+                 this computer.",
             ))),
         );
         // Only every account installed skips the list; an unreadable one
@@ -341,9 +340,7 @@ impl SetupView {
         let board = match self.board {
             Some(BoardOutcome::Flashed) => ("Latest firmware installed", Tone::Ok),
             Some(BoardOutcome::UpToDate) => ("Firmware up to date", Tone::Ok),
-            Some(BoardOutcome::Skipped) | None => {
-                ("Firmware not installed in this setup. Use Flash to install it.", Tone::Plain)
-            }
+            Some(BoardOutcome::Skipped) | None => ("Firmware skipped. Install it from Flash.", Tone::Plain),
         };
         let link = if self.connected {
             ("Bluetooth connected", Tone::Ok)
@@ -375,7 +372,7 @@ impl SetupView {
         let after = match (self.running, self.windowed) {
             (false, _) => None,
             (true, true) => Some("Keep this window open to update usage."),
-            (true, false) => Some("Clawdmeter keeps running in the tray. Open it there to view usage or settings."),
+            (true, false) => Some("Clawdmeter keeps running in the tray. Open it from there."),
         };
         div()
             .flex()
@@ -394,18 +391,13 @@ impl SetupView {
 fn unpair_hint(board: Option<&crate::boards::BoardInfo>) -> &'static str {
     match board {
         Some(b) if clawdmeter_flash::diy::is_custom(b.env) => {
-            "To clear the pairing, hold BOOT for 3 seconds and release."
+            "Won't pair? To clear all pairings, hold BOOT for 3 seconds, then release."
         }
-        Some(b) if b.pwr_button => {
-            "Paired with another computer before? Hold PWR for 3 seconds, then release to clear the old pairing."
-        }
-        Some(_) => {
-            "Paired with another computer before? While the screen shows the pairing hint, hold a finger on it \
-             for 5 seconds to clear the old pairing."
-        }
+        Some(b) if b.pwr_button => "Won't pair? To clear all pairings, hold PWR for 3 seconds, then release.",
+        Some(_) => "Won't pair? To clear all pairings, hold a finger on the pairing hint for 5 seconds.",
         None => {
-            "Paired with another computer before? Hold PWR for 3 seconds, then release to clear the old \
-             pairing. On boards without a PWR button, hold the screen for 5 seconds while it shows the pairing hint."
+            "Won't pair? To clear all pairings, hold PWR for 3 seconds, then release. Without a PWR button, hold \
+             a finger on the board's pairing hint for 5 seconds."
         }
     }
 }
@@ -551,9 +543,9 @@ mod tests {
     fn unpair_advice_follows_the_board() {
         let lcd4 = crate::boards::board("waveshare_lcd_4");
         let amoled = crate::boards::board("waveshare_amoled_216");
-        assert!(unpair_hint(lcd4).contains("hold a finger on it"));
+        assert!(unpair_hint(lcd4).contains("hold a finger on"));
         assert!(!unpair_hint(lcd4).contains("PWR"), "the LCD-4's PWR key is a reset");
-        assert!(unpair_hint(amoled).contains("Hold PWR for 3 seconds"));
-        assert!(unpair_hint(None).contains("without a PWR button"));
+        assert!(unpair_hint(amoled).contains("hold PWR for 3 seconds"));
+        assert!(unpair_hint(None).contains("Without a PWR button"));
     }
 }
