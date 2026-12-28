@@ -22,13 +22,13 @@ Everything is developed and tested on these two first.
 
 ### Custom board
 
-<img src="desktop/crates/clawdmeter-app/assets/boards/diy_esp32.svg" height="90" alt="">
-
-You can also wire your own SPI or QSPI display to an ESP32, ESP32-S3 or
+<img src="desktop/crates/clawdmeter-app/assets/boards/diy_esp32.svg" height="90" align="left" hspace="12" alt=""> You can also wire your own SPI or QSPI display to an ESP32, ESP32-S3 or
 ESP32-C6. In the app, **Flash → Set up a custom board** asks for the
 controller, the screen and the pins. Custom boards have no touch and update
 over USB. The user guide lists the screens and the steps:
 [Wire your own display](docs/user-guide.md#wire-your-own-display).
+
+<br clear="left">
 
 Using a different board? See [alternative board support](#alternative-board-support).
 
@@ -72,7 +72,7 @@ portable archives, and Nix setup.
 
 ## Swamped
 
-Pull requests into this repository go through a custom GitHub Action workflow. This helps me deal with the incoming features and fixes which otherwise would sit unattended. I appreciate everyone's patience in going through the PR process.
+Pull requests into this repository go through a custom GitHub Action workflow. This helps me deal with the incoming features and fixes which otherwise would sit unattended. I appreciate everyone's patience in getting code merged.
 
 <a href="https://github.com/HermannBjorgvin/swamped">
   <img alt="Swamped — pull request triage for open source maintainers" src="https://raw.githubusercontent.com/HermannBjorgvin/swamped/main/assets/banner.svg" width="100%">
@@ -83,8 +83,7 @@ Pull requests into this repository go through a custom GitHub Action workflow. T
 Many of these ports come from the community and may have rough edges, such
 as a layout that isn't ideal for the panel. Reports are welcome in the
 [Board support reports](https://github.com/HermannBjorgvin/Clawdmeter/discussions/222)
-discussion, whether a board works or not, and so are fixes. Waveshare boards
-come first, then the other makers.
+discussion, whether a board works or not, and so are fixes.
 
 | &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | Board | |
 | :---: | --- | --- |
