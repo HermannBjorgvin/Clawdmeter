@@ -4,13 +4,46 @@
 // strings and layout.cpp sizes the screen for the widest of them, so a
 // rewording here is checked by test_layout on every panel size.
 
+// What the pairing hint shows: how to pair, or how a hold is going.
+enum PairHint {
+    PAIR_HINT_NORMAL,    // how to pair on this board
+    PAIR_HINT_HOLDING,   // a hold toward clearing the pairing is running
+    PAIR_HINT_RELEASE,   // the button has been held long enough: letting go clears it
+    PAIR_HINT_CLEARED,   // bonds were just cleared: ready to pair (reverts by itself)
+    PAIR_HINT_EARLY,     // the button was let go too early, nothing cleared (reverts too)
+    PAIR_HINT_LATE,      // the button was held too long, nothing cleared (reverts too)
+    PAIR_HINT_COUNT
+};
+
 // Pairing hint: heading, two steps, and a note line, per board kind / state
-// (ui.cpp apply_pair_text).
+// (pair_text).
 static const char* const PAIR_TEXT_PWR[3]     = { "To pair", "hold the power button", "for 3 seconds, then release" };
 static const char* const PAIR_TEXT_BOOT[3]    = { "To pair", "hold the BOOT button", "for 3 seconds, then release" };
 static const char* const PAIR_TEXT_TOUCH[3]   = { "To pair", "touch and hold here", "for 5 seconds" };
+static const char* const PAIR_TEXT_RELEASE[3] = { "Release now", "to start pairing", "" };
 static const char* const PAIR_TEXT_CLEARED[3] = { "Ready to pair", "choose Clawdmeter", "on your computer" };
-static const char* const PAIR_TEXT_HOLDING    = "keep holding...";
+static const char* const PAIR_NOTE_HOLDING    = "keep holding...";
+static const char* const PAIR_NOTE_EARLY      = "released too early";
+static const char* const PAIR_NOTE_LATE       = "held too long";
+
+struct PairText {
+    const char* const* lines;   // heading, two steps
+    const char*        note;
+};
+
+// `pwr`: the board has a PWR-role button; `boot`: it is labelled BOOT. After a
+// hold that missed, the steps stay up beside the note: they're what to do again.
+inline PairText pair_text(PairHint hint, bool pwr, bool boot) {
+    const char* const* how = !pwr ? PAIR_TEXT_TOUCH : boot ? PAIR_TEXT_BOOT : PAIR_TEXT_PWR;
+    switch (hint) {
+    case PAIR_HINT_HOLDING: return { how, PAIR_NOTE_HOLDING };
+    case PAIR_HINT_RELEASE: return { PAIR_TEXT_RELEASE, "" };
+    case PAIR_HINT_CLEARED: return { PAIR_TEXT_CLEARED, "" };
+    case PAIR_HINT_EARLY:   return { how, PAIR_NOTE_EARLY };
+    case PAIR_HINT_LATE:    return { how, PAIR_NOTE_LATE };
+    default:                return { how, "" };
+    }
+}
 
 // Card pills: session, weekly, then the spend-capped account's spending and
 // period, then a Codex account's main meter. The short set is for panels

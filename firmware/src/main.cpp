@@ -439,7 +439,10 @@ static void pair_tick(void) {
     // The update screen takes the button: clearing the bonds under it would
     // end the update. Drain the edges so a hold doesn't arm once it's gone.
     if (ota_ui_visible()) {
-        if (pair_state != PAIR_IDLE) device_console().println("Pair: cancelled, a firmware update is on screen");
+        if (pair_state != PAIR_IDLE) {
+            device_console().println("Pair: cancelled, a firmware update is on screen");
+            ui_set_pair_hint(PAIR_HINT_NORMAL);
+        }
         pair_state = PAIR_IDLE;
         (void)power_hal_pwr_long_pressed();
         (void)power_hal_pwr_released();
@@ -450,6 +453,10 @@ static void pair_tick(void) {
         pair_long_seen_ms = millis();
         (void)power_hal_pwr_released();  // drain any stale release edge
         device_console().println("PWR long-press: hold to ~3s then release to pair");
+        ui_set_pair_hint(PAIR_HINT_HOLDING);
+        // Bring the hint into view: light a dark panel, send the face away.
+        (void)idle_consume_wake_press();
+        director_show_meters();
         return;
     }
     if (pair_state == PAIR_IDLE) return;
@@ -459,6 +466,7 @@ static void pair_tick(void) {
             clear_pairing("PWR hold");
         } else {
             device_console().println("Pair: released too early — cancelled");
+            ui_set_pair_hint(PAIR_HINT_EARLY);
         }
         pair_state = PAIR_IDLE;
         return;
@@ -468,9 +476,11 @@ static void pair_tick(void) {
     if (pair_state == PAIR_PENDING && held >= PAIR_ARM_AFTER_LONG_MS) {
         pair_state = PAIR_ARMED;
         device_console().println("Pair: armed — release to pair");
+        ui_set_pair_hint(PAIR_HINT_RELEASE);
     } else if (pair_state == PAIR_ARMED && held >= PAIR_DISARM_AFTER_LONG_MS) {
         pair_state = PAIR_IDLE;  // power-off territory; don't pair
         device_console().println("Pair: disarmed (holding toward power-off)");
+        ui_set_pair_hint(PAIR_HINT_LATE);
     }
 }
 
