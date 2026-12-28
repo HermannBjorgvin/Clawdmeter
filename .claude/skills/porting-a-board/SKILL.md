@@ -53,7 +53,7 @@ Port progress:
 - [ ] Family build and native tests pass. Record application size and remaining slot space.
 - [ ] desktop/crates/clawdmeter-app/assets/boards/<env>.svg (original art)
 - [ ] boards.rs matches chip, dimensions, controls and orientation. Register SVG in ui/mod.rs
-- [ ] README "Experimental" row
+- [ ] README "Alternative board support" row, and the board count under "Board support"
 - [ ] DISPLAY_NAMES in tools/ci/make_manifest.py and expected counts in tools/ci/tests/test_ci_scripts.py
 - [ ] UI checked at the panel's native size (verifying-firmware-ui skill)
 - [ ] PR body: buy link, photo or "no photo", exact hardware tested
@@ -93,10 +93,8 @@ Port progress:
 - `desktop/crates/clawdmeter-app/src/boards.rs`: display name and buy link.
   Register the SVG in `desktop/crates/clawdmeter-app/src/ui/mod.rs`.
   `boards::tests` fails if an env, its art or its shop link is missing.
-- README **Experimental** table, under **Other supported boards**: the same
-  display name and buy link. A board moves to Stable once someone reports it
-  working in the "Board support reports" discussion (env name, firmware
-  version, a photo).
+- README **Alternative board support** table: the same display name and buy
+  link, next to the maker's other boards.
 - Keep `tools/ci/make_manifest.py`'s `DISPLAY_NAMES` in sync with the registry.
   A missing or extra ID fails catalog generation. Keep the legacy catalog
   and the three-family count unchanged.

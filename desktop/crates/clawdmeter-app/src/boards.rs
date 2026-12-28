@@ -554,7 +554,7 @@ pub const BOARDS: [BoardInfo; 33] = [
         product: "Waveshare ESP32-S3-Touch-AMOLED-1.75C",
         width: 466,
         height: 466,
-        buy_url: "https://www.waveshare.com/esp32-s3-touch-amoled-1.75c.htm?aff_id=149786",
+        buy_url: "https://www.waveshare.com/product/esp32-s3-touch-amoled-1.75c.htm?aff_id=149786",
         summary: "466×466 · round",
         chip: "ESP32-S3",
         pwr_button: true,
