@@ -366,7 +366,8 @@ Per account (`probe.rs`, `oauth.rs`):
   allows it only when the last known five-hour reset is more than 5 min away,
   or a prompt/tool event from that account came after it, within 5 h
   (events.log carries the config dir, from the hook input's
-  `transcript_path`). A window that ends with no activity since becomes
+  `transcript_path`). While the account is signed out such an event doesn't
+  count: the prompt failed. A window that ends with no activity since becomes
   "not started" with no call. Anything uncertain (first run, unattributed
   activity, near a reset) uses the idle source, which sends no message.
   Spend-capped accounts always use the idle source, and so do accounts with

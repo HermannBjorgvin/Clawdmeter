@@ -98,6 +98,12 @@ pub fn choose_source(st: &AccountState, unattributed: Option<i64>, now: i64) -> 
             return Source::Usage;
         }
     }
+    // Signed out: a prompt reached nobody and started nothing, and someone may
+    // have signed in again since. Only the idle source can tell without
+    // sending a message.
+    if matches!(st.last_error, Some(UsageError::NotLoggedIn(_))) {
+        return Source::Usage;
+    }
     if let Some(first) = st.first_activity {
         // That activity started a window; it runs WINDOW_SECS from there.
         // A probe that keeps missing on that inference alone stops: the
@@ -648,6 +654,27 @@ mod tests {
         // The endpoint's own answer ends it at once.
         st.record_polled(T0 + 2000, Ok(week()).into());
         assert_eq!((st.backoff.until(), st.backoff.strikes()), (None, 0));
+    }
+
+    #[test]
+    fn a_prompt_while_signed_out_starts_no_window() {
+        for session in [None, Some((30, Some(T0 - 60)))] {
+            let mut st = state(reading(session, None), T0 - 600);
+            st.record(T0, Err(UsageError::NotLoggedIn("x".into())));
+            assert_eq!(choose_source(&st, None, T0 + 60), Source::Usage, "an ended window isn't news either");
+            st.note_activity(T0 + 60);
+            assert_eq!(choose_source(&st, None, T0 + 60), Source::Usage);
+            // Signed in again: the failed prompt doesn't count, a new one does.
+            st.last_attempt_at = Some(T0 + 600);
+            st.record(T0 + 600, Ok(reading(None, None)));
+            assert_eq!(choose_source(&st, None, T0 + 660), Source::Usage);
+            st.note_activity(T0 + 700);
+            assert_eq!(choose_source(&st, None, T0 + 700), Source::Probe);
+        }
+        // The probe can't start a window that is known to be running.
+        let mut st = state(reading(Some((30, Some(T0 + 3600))), None), T0 - 600);
+        st.record(T0, Err(UsageError::NotLoggedIn("x".into())));
+        assert_eq!(choose_source(&st, None, T0 + 60), Source::Probe);
     }
 
     #[test]
