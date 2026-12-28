@@ -489,9 +489,13 @@ static void pair_tick(void) {
 static PairHold touch_hold = { PAIR_HOLD_UP, false, 0 };
 
 static void touch_pair_tick(void) {
-    if (board_caps().has_pwr_button) return;
-    // Taps on the hint don't make Clawd peek (the face would cover it).
-    director_set_pairing_touch(ui_pair_hint_visible());
+    const bool pwr = board_caps().has_pwr_button;
+    // Taps don't make Clawd peek (the face would cover the hint) while the
+    // hint is the control, or while a PWR hold runs and the hint says how it
+    // went.
+    director_set_pairing_touch(pair_state != PAIR_IDLE ||
+                               (ui_pair_hint_visible() && (!pwr || ui_pair_hint_answering())));
+    if (pwr) return;
     const bool enabled = ui_pair_hint_visible() && director_room() == ROOM_METERS && !idle_is_asleep() &&
                          !ota_ui_visible();   // the update screen covers the hint
     switch (pair_hold_step(&touch_hold, enabled, touch_down, millis())) {

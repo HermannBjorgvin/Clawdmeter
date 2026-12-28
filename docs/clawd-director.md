@@ -400,7 +400,9 @@ a board capability, with no NVS override, desktop setting, or serial toggle.
 - PWR short press: runs its action (`k3`, default cycle brightness) and
   counts as engagement (waking the screensaver, face or calm dip). A hold
   to pair (1.5 s in) also sends a peek's face away
-  (`director_show_meters`), so the pairing hint can say how the hold is going.
+  (`director_show_meters`), so the pairing hint can say how the hold is going;
+  until the hint is back to normal, a tap doesn't bring the face up
+  (`director_set_pairing_touch`).
 - Shows are earned rather than opened by a button or a tap.
 
 ## Tunables

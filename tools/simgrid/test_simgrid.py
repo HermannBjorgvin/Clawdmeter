@@ -122,6 +122,18 @@ class RunTest(unittest.TestCase):
                     self.assertEqual(len(set(seen.values())), len(seen), board)
                     e.step(9000)
                     self.assertEqual(hint(), seen["how to pair"], board)
+
+                    # A touch on the glass doesn't bring the face up over it.
+                    e.button(board, "pwr", True)
+                    e.step(1900)
+                    e.tap(board, 120, 150, hold_ms=50)
+                    e.step(1600)
+                    self.assertEqual(hint(), seen["release now"], board)
+                    e.button(board, "pwr", False)
+                    e.step(200)
+                    e.tap(board, 120, 150, hold_ms=50)
+                    e.step(3000)
+                    self.assertEqual(hint(), seen["ready to pair"], board)
             finally:
                 e.close()
 

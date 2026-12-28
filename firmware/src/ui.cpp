@@ -704,6 +704,7 @@ static void build_pair_group(lv_obj_t* parent) {
 }
 
 bool ui_pair_hint_visible(void) { return view_state == 0; }
+bool ui_pair_hint_answering(void) { return pair_hint != PAIR_HINT_NORMAL; }
 
 void ui_set_pair_hint(PairHint hint) {
     if (hint == pair_hint) return;
