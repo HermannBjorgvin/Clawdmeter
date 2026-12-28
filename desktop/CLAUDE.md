@@ -348,6 +348,13 @@ Per account (`probe.rs`, `oauth.rs`):
   a Keychain token; an expired or refused one stays that error (a refused one
   backs off), and none reads as signed out. A relative folder in the config
   is under home.
+- **`/usage` with no limits after that** (`probe::ask_cli`) is judged by the
+  sign-in it leaves behind, since a dead sign-in and being offline print
+  nearly the same. Claude Code empties a sign-in whose renewal is refused, so
+  none left is `NotLoggedIn` ("sign in" on every surface, `{"ok":false}` to
+  the device, no backoff); so is "Unknown skill: usage" (older versions
+  without a subscription sign-in). A token still expired is `NotRenewed`
+  (offline: backs off), a good one an ordinary `NoUsageLines`.
 - **The probe must never start a window** (owner's rule). `choose_source`
   allows it only when the last known five-hour reset is more than 5 min away,
   or a prompt/tool event from that account came after it, within 5 h

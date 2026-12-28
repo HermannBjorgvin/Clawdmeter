@@ -693,7 +693,8 @@ Two sources are used per account:
   stored (the macOS Keychain, or `.credentials.json` in the account folder).
   Clawdmeter only reads that token; it never refreshes it. When it has
   expired or is refused, Clawdmeter runs `claude -p /usage` instead, which
-  renews it and sends no message. A rate-limited answer pauses that
+  renews it and sends no message. When it can't be renewed any more, the app
+  asks you to sign in: run `claude` in a terminal, then `/login`. A rate-limited answer pauses that
   account's checks until exactly when the server says, across restarts and
   whatever asks (Refresh now included), because asking during the pause
   makes it longer; the app shows "Usage paused by Anthropic until HH:MM".

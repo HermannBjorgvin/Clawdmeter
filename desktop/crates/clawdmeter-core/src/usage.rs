@@ -295,6 +295,9 @@ pub enum UsageError {
     /// The account's OAuth token has expired; Claude Code refreshes it, we
     /// don't.
     TokenExpired,
+    /// `/usage` printed no limits and left the expired token as it was:
+    /// Claude Code couldn't renew it, as when it's offline.
+    NotRenewed,
     /// The usage endpoint refused the token (401 / 403).
     TokenRejected,
     /// The usage endpoint couldn't be reached.
@@ -316,6 +319,7 @@ impl std::fmt::Display for UsageError {
             UsageError::Throttled { retry_after_secs: Some(s) } => write!(f, "usage endpoint 429, retry-after {s}s"),
             UsageError::Throttled { retry_after_secs: None } => write!(f, "usage endpoint 429"),
             UsageError::TokenExpired => write!(f, "OAuth token expired; waiting for Claude Code to refresh it"),
+            UsageError::NotRenewed => write!(f, "claude /usage didn't renew the expired OAuth token"),
             UsageError::TokenRejected => write!(f, "usage endpoint refused the OAuth token"),
             UsageError::Offline(e) => write!(f, "usage endpoint unreachable: {e}"),
         }
@@ -341,6 +345,7 @@ impl UsageError {
             UsageError::Timeout
                 | UsageError::BadOutput(_)
                 | UsageError::NoUsageLines(_)
+                | UsageError::NotRenewed
                 | UsageError::RateLimited { .. }
                 | UsageError::Throttled { .. }
                 | UsageError::Offline(_)
@@ -400,6 +405,9 @@ impl UsageError {
             UsageError::TokenExpired | UsageError::TokenRejected => {
                 "Waiting for Claude Code to renew its sign-in. Using Claude Code or the Claude desktop app renews it."
                     .into()
+            }
+            UsageError::NotRenewed => {
+                format!("Claude Code couldn't renew its sign-in. {again} If this keeps up, sign in to it again.")
             }
             UsageError::Offline(_) => format!("Couldn't reach Claude. {again}"),
         }

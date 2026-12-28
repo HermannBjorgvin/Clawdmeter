@@ -275,14 +275,36 @@ pub fn poll_idle(
                 return Err(e);
             }
             log::info!("{}: {e}; asking claude /usage", config_dir.display());
-            usage::poll_account(c, config_dir, home, now)
+            ask_cli(c, config_dir, home, now)
         }
         (Some(r), _) => r,
         (None, Some(c)) => {
             cli_may_run(config_dir, home)?;
-            usage::poll_account(c, config_dir, home, now)
+            ask_cli(c, config_dir, home, now)
         }
         (None, None) => Err(UsageError::Spawn("no Claude Code sign-in or claude CLI found".into())),
+    }
+}
+
+/// `claude -p /usage`, whose answer without limits doesn't say why. The
+/// sign-in it leaves behind does: Claude Code empties one it may not renew,
+/// so with none stored the account needs `/login`, unless the answer says a
+/// subscription is in use (a sign-in only Claude Code can read). A token that
+/// is still expired wasn't renewed; a good one leaves an ordinary miss.
+fn ask_cli(claude: &Path, config_dir: &Path, home: &Path, now: DateTime<Utc>) -> Result<UsageReading, UsageError> {
+    let answer = usage::poll_account(claude, config_dir, home, now);
+    let Err(UsageError::NoUsageLines(text)) = &answer else { return answer };
+    match crate::oauth::read_token(config_dir, home, now.timestamp()) {
+        None if !text.contains("using your ") => {
+            Err(UsageError::NotLoggedIn("Claude Code has no sign-in stored for this folder".into()))
+        }
+        // Older versions have no `/usage` without a subscription sign-in.
+        Some(t) if t.expired(now.timestamp()) => Err(if text.contains("Unknown skill: usage") {
+            UsageError::NotLoggedIn(text.clone())
+        } else {
+            UsageError::NotRenewed
+        }),
+        _ => answer,
     }
 }
 
@@ -424,6 +446,64 @@ mod tests {
         let probed = poll(Some(&fake), &missing, &dir, &dir, &Plan::Probe { usage_fallback: true }, now);
         assert!(probed.idle && matches!(probed.result, Err(UsageError::NotLoggedIn(_))), "{probed:?}");
         assert!(!missing.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // `/usage` without limits after an expired token, with stand-ins for what
+    // Claude Code 2.1.354 does. A refused renewal empties the stored sign-in
+    // and prints the cost summary; unreachable, it leaves the token as it is
+    // and prints only the header.
+    #[cfg(unix)]
+    #[test]
+    fn a_sign_in_claude_code_couldnt_renew() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("cm-signed-out-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cfg = dir.join("cfg");
+        std::fs::create_dir_all(&cfg).unwrap();
+        let creds = cfg.join(".credentials.json");
+        let fake = dir.join("claude");
+        let now = Utc::now();
+        const EXPIRED: &str = r#"{"claudeAiOauth":{"accessToken":"t","expiresAt":1000}}"#;
+        const EMPTIED: &str = r#"{"claudeAiOauth":{"accessToken":"","refreshToken":"","expiresAt":0}}"#;
+        const HEADER: &str = "You are currently using your subscription to power your Claude Code usage";
+        // One poll of a sign-in that `claude` leaves as `after`, printing `result`.
+        let ask = |before: Option<&str>, after: Option<&str>, result: &str| {
+            let _ = std::fs::remove_file(&creds);
+            if let Some(b) = before {
+                std::fs::write(&creds, b).unwrap();
+            }
+            let store = after.map(|a| format!("printf '%s' '{a}' > '{}'\n", creds.display())).unwrap_or_default();
+            let out = serde_json::json!({"is_error": false, "result": result});
+            std::fs::write(&fake, format!("#!/bin/sh\n{store}cat <<'END'\n{out}\nEND\n")).unwrap();
+            std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+            poll_idle(Some(&fake), &cfg, &dir, now).unwrap_err()
+        };
+        let cost = "Estimated cost:        $0.0000\nTotal duration (API):  0s";
+        // Refused now, refused earlier, never signed in, and an older Claude
+        // Code beside an expired token left behind.
+        for (before, after, result) in [
+            (Some(EXPIRED), Some(EMPTIED), cost),
+            (Some(EMPTIED), None, cost),
+            (None, None, cost),
+            (Some(EXPIRED), None, "Unknown skill: usage"),
+        ] {
+            let e = ask(before, after, result);
+            assert!(matches!(e, UsageError::NotLoggedIn(_)), "{before:?} {after:?} {result}: {e:?}");
+        }
+        // Not renewed, but not refused either (offline): tried again on the
+        // ladder, with no claim that the account is signed out. The cost
+        // summary doesn't say so: spend-capped accounts get it too.
+        for result in [HEADER, cost] {
+            let e = ask(Some(EXPIRED), None, result);
+            assert!(e == UsageError::NotRenewed && e.is_transient() && !e.is_auth(), "{e:?}");
+        }
+        // Renewed, or a sign-in only Claude Code can read: a miss like any other.
+        let renewed = EXPIRED.replace("1000", &(now.timestamp_millis() + 8 * 3600 * 1000).to_string());
+        let e = ask(Some(EXPIRED), Some(&renewed), HEADER);
+        assert!(matches!(e, UsageError::NoUsageLines(_)), "{e:?}");
+        let e = ask(None, None, HEADER);
+        assert!(matches!(e, UsageError::NoUsageLines(_)), "{e:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
