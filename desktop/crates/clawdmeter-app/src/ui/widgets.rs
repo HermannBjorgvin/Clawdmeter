@@ -881,6 +881,16 @@ pub fn subheading(t: &Theme, text: impl Into<SharedString>) -> impl IntoElement 
     div().text_size(px(15.)).text_color(t.text).child(text.into())
 }
 
+/// Names a group of settings rows, above the first one.
+pub fn section_title(t: &Theme, text: &'static str) -> impl IntoElement {
+    div()
+        .debug_selector(move || format!("section-{}", text.to_lowercase()))
+        .pt(px(24.))
+        .text_size(px(12.5))
+        .text_color(t.mute)
+        .child(text.to_uppercase())
+}
+
 /// Secondary paragraph text.
 pub fn para(t: &Theme, text: impl Into<SharedString>) -> impl IntoElement {
     div().text_size(px(13.5)).line_height(px(20.)).text_color(t.dim).child(text.into())

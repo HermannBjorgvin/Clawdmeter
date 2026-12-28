@@ -31,8 +31,8 @@ use gpui::{
 use super::theme::{Theme, FONT_DISPLAY, FONT_MONO, R_ITEM, R_M, R_S};
 use super::update::UpdateView;
 use super::widgets::{
-    button, caption, card, checkbox, field, field_stacked, heading, icon, icon_button, notice, para, pill, segmented,
-    stepped_slider, subheading, toggle, update_pill, ButtonKind, Dots, Tone,
+    button, caption, card, checkbox, field, field_stacked, heading, icon, icon_button, notice, para, pill,
+    section_title, segmented, stepped_slider, subheading, toggle, update_pill, ButtonKind, Dots, Tone,
 };
 use super::{command, live_status, not_running_text, run_blocking, Navigate, REFRESH};
 use crate::boards::AutoSource;
@@ -791,6 +791,28 @@ impl SettingsView {
             .child(heading(t, "Device"))
             .child(div().pt(px(8.)).pb(px(10.)).child(card));
 
+        if let Some(buttons) = self.buttons_field(t, board, cx) {
+            pane = pane.child(section_title(t, "Buttons")).child(buttons);
+        }
+        pane = pane.child(section_title(t, "Look"));
+        pane = pane.child(self.colors_field(t, cx));
+        if let Some(mut b) = board.copied() {
+            if custom {
+                // Only the live profile identifies the panel. Keep its revision
+                // paired with the same USB or Bluetooth report as the env.
+                let rev = self
+                    .device
+                    .info
+                    .as_ref()
+                    .map(|i| i.rev.as_str())
+                    .or_else(|| live.and_then(|s| s.device_rev.as_deref()));
+                let profile = rev.and_then(|rev| diy::Profile::from_revision(b.env, rev));
+                b.orientation = boards::Orientation::fixed(profile.map_or(0, |p| p.panel.turns()));
+            }
+            if b.orientation.any() {
+                pane = pane.child(self.rotation_field(t, &b, cx));
+            }
+        }
         let me = cx.entity().downgrade();
         pane = pane.child(field(
             t,
@@ -835,6 +857,20 @@ impl SettingsView {
                 },
             ),
         ));
+        let me = cx.entity().downgrade();
+        let pace = self.settings.pace_marker;
+        pane = pane.child(field(
+            t,
+            "Pace marker",
+            "Marks how far into the session and the week you are. Bars turn amber when usage is ahead of it.",
+            toggle(t, "pace-marker", pace, true, move |_, _, cx| {
+                let _ = me.update(cx, |v, cx| {
+                    v.save(|s, _| s.pace_marker = !pace);
+                    cx.notify();
+                });
+            }),
+        ));
+        pane = pane.child(section_title(t, "Clawd"));
         let me = cx.entity().downgrade();
         let level = self.settings.liveliness;
         pane = pane.child(field_stacked(
@@ -890,6 +926,19 @@ impl SettingsView {
             ),
         ));
         let me = cx.entity().downgrade();
+        let tap = self.settings.tap_face;
+        pane = pane.child(field(
+            t,
+            "Face on tap",
+            "Tapping the meters brings Clawd's face up for a few minutes. Off, a tap leaves the meters as they are.",
+            toggle(t, "tap-face", tap, true, move |_, _, cx| {
+                let _ = me.update(cx, |v, cx| {
+                    v.save(|s, _| s.tap_face = !tap);
+                    cx.notify();
+                });
+            }),
+        ));
+        let me = cx.entity().downgrade();
         pane = pane.child(field(
             t,
             "Screensaver",
@@ -908,19 +957,7 @@ impl SettingsView {
                 },
             ),
         ));
-        let me = cx.entity().downgrade();
-        let tap = self.settings.tap_face;
-        pane = pane.child(field(
-            t,
-            "Face on tap",
-            "Tapping the meters brings Clawd's face up for a few minutes. Off, a tap leaves the meters as they are.",
-            toggle(t, "tap-face", tap, true, move |_, _, cx| {
-                let _ = me.update(cx, |v, cx| {
-                    v.save(|s, _| s.tap_face = !tap);
-                    cx.notify();
-                });
-            }),
-        ));
+        pane = pane.child(section_title(t, "Sleep"));
         let me = cx.entity().downgrade();
         pane = pane.child(field(
             t,
@@ -957,40 +994,7 @@ impl SettingsView {
                     self.time_field(t, QuietEnd::To, cx),
                 ));
         }
-        let me = cx.entity().downgrade();
-        let pace = self.settings.pace_marker;
-        pane = pane.child(field(
-            t,
-            "Pace marker",
-            "Marks how far into the session and the week you are. Bars turn amber when usage is ahead of it.",
-            toggle(t, "pace-marker", pace, true, move |_, _, cx| {
-                let _ = me.update(cx, |v, cx| {
-                    v.save(|s, _| s.pace_marker = !pace);
-                    cx.notify();
-                });
-            }),
-        ));
-        if let Some(mut b) = board.copied() {
-            if custom {
-                // Only the live profile identifies the panel. Keep its revision
-                // paired with the same USB or Bluetooth report as the env.
-                let rev = self
-                    .device
-                    .info
-                    .as_ref()
-                    .map(|i| i.rev.as_str())
-                    .or_else(|| live.and_then(|s| s.device_rev.as_deref()));
-                let profile = rev.and_then(|rev| diy::Profile::from_revision(b.env, rev));
-                b.orientation = boards::Orientation::fixed(profile.map_or(0, |p| p.panel.turns()));
-            }
-            if b.orientation.any() {
-                pane = pane.child(self.rotation_field(t, &b, cx));
-            }
-        }
-        if let Some(buttons) = self.buttons_field(t, board, cx) {
-            pane = pane.child(buttons);
-        }
-        pane = pane.child(self.colors_field(t, cx));
+        pane = pane.child(section_title(t, "Sounds"));
         let (me1, me2) = (cx.entity().downgrade(), cx.entity().downgrade());
         let (alert, reset) = (self.settings.alert_chime, self.settings.reset_chime);
         pane = pane
@@ -1017,19 +1021,7 @@ impl SettingsView {
                     });
                 }),
             ));
-        let me = cx.entity().downgrade();
-        let on = self.settings.update_check;
-        pane = pane.child(field(
-            t,
-            "Check for updates",
-            "Checks GitHub every 6 hours. Firmware updates appear here and in the tray, app updates in the sidebar.",
-            toggle(t, "update-check", on, true, move |_, _, cx| {
-                let _ = me.update(cx, |v, cx| {
-                    v.save(|s, _| s.update_check = !on);
-                    cx.notify();
-                });
-            }),
-        ));
+        pane = pane.child(section_title(t, "Board"));
         let p = self.paths.clone();
         pane = pane.child(field(
             t,
@@ -2387,6 +2379,20 @@ impl SettingsView {
                 ),
             );
         }
+        let me = cx.entity().downgrade();
+        let on = self.settings.update_check;
+        pane = pane.child(field(
+            t,
+            "Check for updates",
+            "Checks GitHub every 6 hours. Firmware updates appear on the Device page and in the tray, app \
+             updates in the sidebar.",
+            toggle(t, "update-check", on, true, move |_, _, cx| {
+                let _ = me.update(cx, |v, cx| {
+                    v.save(|s, _| s.update_check = !on);
+                    cx.notify();
+                });
+            }),
+        ));
         let p = self.paths.clone();
         pane = pane.child(field(
             t,
@@ -3050,7 +3056,7 @@ mod tests {
         // Big enough for the whole Device page, Custom's editor included. On
         // its own (no app column around it) the page doesn't wrap the theme
         // cards, so it's wider than the app's.
-        cx.simulate_resize(gpui::size(px(2400.), px(1600.)));
+        cx.simulate_resize(gpui::size(px(2400.), px(2000.)));
         click(cx, "reset-chime");
         let text = std::fs::read_to_string(&paths.config_file).unwrap();
         assert!(text.starts_with("# mine\n"), "comments kept: {text}");
@@ -3195,6 +3201,8 @@ mod tests {
         assert!(text.contains("poll_interval = 300"), "{text}");
         click(cx, "poll-0"); // Automatic removes the key again.
         assert!(!std::fs::read_to_string(&paths.config_file).unwrap().contains("poll_interval"));
+        click(cx, "update-check");
+        assert!(config().contains("update_check = off"));
         let _ = std::fs::remove_dir_all(&paths.home);
     }
 
@@ -3342,6 +3350,40 @@ mod tests {
         view.read_with(cx, |v, _| assert_eq!(v.settings.rotation, Some(Rotation::Fixed(2))));
         assert!(cx.debug_bounds("rotation-pick-2").is_none());
         let _ = std::fs::remove_dir_all(&paths.home);
+    }
+
+    #[gpui::test]
+    fn device_sections_come_in_order(cx: &mut TestAppContext) {
+        // The LCD-2 has no buttons, so no Buttons section.
+        for (env, buttons) in [("waveshare_amoled_216", true), ("waveshare_lcd_2", false)] {
+            let paths = home(&format!("sections-{env}"));
+            ipc::save_firmware_record(&paths, &FirmwareRecord { env: env.into(), ver: "2.3.3".into() }).unwrap();
+            let p = paths.clone();
+            let (_, cx) = cx.add_window_view(move |_, cx| SettingsView::with_usb(p, Page::Device, false, cx));
+            cx.simulate_resize(gpui::size(px(2400.), px(1600.)));
+            cx.run_until_parked();
+            assert_eq!(cx.debug_bounds("section-buttons").is_some(), buttons, "{env}");
+            let mut order = vec![
+                "section-look",
+                "theme-system",
+                "pace-marker",
+                "section-clawd",
+                "tap-face",
+                "section-sleep",
+                "display-sleep-0",
+                "section-sounds",
+                "alert-chime",
+                "section-board",
+                "forget",
+            ];
+            if buttons {
+                order.splice(0..0, ["section-buttons", "button-primary"]);
+            }
+            let tops: Vec<_> = order.iter().map(|id| cx.debug_bounds(id).expect(id).top()).collect();
+            assert!(tops.windows(2).all(|w| w[0] < w[1]), "{env}: {tops:?}");
+            assert!(cx.debug_bounds("update-check").is_none(), "it's on the Settings page");
+            let _ = std::fs::remove_dir_all(&paths.home);
+        }
     }
 
     #[gpui::test]

@@ -498,6 +498,9 @@ runs or shows (bar the Accounts page's trial note).
   `Page::Update` has no sidebar item: the "Update available" pill
   (`widgets::update_pill`) in the footer and beside the Settings heading
   opens it.
+  The Device page groups its fields under `widgets::section_title`s: Buttons
+  (hidden on a board with none), Look, Clawd, Sleep, Sounds, Board. App-wide
+  settings such as Check for updates go on the Settings page.
   Pages are `crate::Page`; `Page::parse` also accepts the old
   `background`/`flasher`/`status`/`alerts` names.
 - The window saves settings through `ui::settings::write_settings`, which
