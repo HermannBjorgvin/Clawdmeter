@@ -390,13 +390,23 @@ fn meter_in(t: &Theme, label: &'static str, pct: Option<u32>, fable: Fable, rese
         )
         .child(
             div()
+                .debug_selector(move || format!("meter-{label}"))
                 .relative()
+                // Flex keeps the fill's width, as in `widgets::bar`.
+                .flex()
                 .mt(px(10.))
                 .h(px(14.))
                 .w_full()
                 .rounded(px(4.))
                 .bg(t.track)
-                .child(div().h_full().w(relative(frac)).rounded(px(4.)).bg(fill))
+                .child(
+                    div()
+                        .debug_selector(move || format!("meter-fill-{label}"))
+                        .h_full()
+                        .w(relative(frac))
+                        .rounded(px(4.))
+                        .bg(fill),
+                )
                 .children(fable),
         )
         .child(
