@@ -13,7 +13,7 @@ Clawdmeter shows your Claude Code usage limits on an [ESP32 development board](#
 
 ### Reference
 
-Everything is developed and tested on these two first.
+These two boards are ones I own and am able to test myself. 31 other boards are also supported, see the [alternative board section](#alternative-board-support).
 
 | &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | Board | |
 | :---: | --- | --- |
@@ -29,8 +29,6 @@ over USB. The user guide lists the screens and the steps:
 [Wire your own display](docs/user-guide.md#wire-your-own-display).
 
 <br clear="left">
-
-Using a different board? See [alternative board support](#alternative-board-support).
 
 ## Install
 

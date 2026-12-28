@@ -53,7 +53,7 @@ Port progress:
 - [ ] Family build and native tests pass. Record application size and remaining slot space.
 - [ ] desktop/crates/clawdmeter-app/assets/boards/<env>.svg (original art)
 - [ ] boards.rs matches chip, dimensions, controls and orientation. Register SVG in ui/mod.rs
-- [ ] README "Alternative board support" row
+- [ ] README "Alternative board support" row, and the board count under "Reference"
 - [ ] DISPLAY_NAMES in tools/ci/make_manifest.py and expected counts in tools/ci/tests/test_ci_scripts.py
 - [ ] UI checked at the panel's native size (verifying-firmware-ui skill)
 - [ ] PR body: buy link, photo or "no photo", exact hardware tested

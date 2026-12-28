@@ -233,6 +233,7 @@ A new port must include:
   button roles and supported orientations to the firmware capabilities.
 - An entry with the display name and buy link in the README's
   **Alternative board support** table, next to the maker's other boards.
+  Raise the number of other boards under **Reference** by one.
   Waveshare product links must include
   `?aff_id=149786` (or `&aff_id=149786` when a query already exists).
   Other vendors use a plain product link to the maker's own store. When
