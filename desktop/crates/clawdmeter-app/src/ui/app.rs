@@ -573,7 +573,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("cm-app-meters-{}", std::process::id()));
         let claude = root.join(".claude");
         let config = format!("config_dirs = {}\ncodex_dirs =\n", claude.display());
-        let (paths, _view, _overview, cx) = overview_window(cx, &root, &config, &claude);
+        let (paths, _view, overview, cx) = overview_window(cx, &root, &config, &claude);
         let snap = ipc::StatusSnapshot {
             updated_at: clawdmeter_core::unix_now(),
             account: Some(claude.display().to_string()),
@@ -581,7 +581,8 @@ mod tests {
             session_pct: Some(34),
             week_pct: Some(62),
             window_started: true,
-            latest_firmware: Some("3.0.0".into()),
+            // The longest one the notice takes, so it wraps whatever else it says.
+            latest_firmware: Some("3.0.0-ci.0123456789abcdef0123456789abcde".into()),
             device_firmware: Some("2.9.1".into()),
             device_env: Some("waveshare_amoled_216".into()),
             device_ver: Some("v2.9.1".into()),
@@ -593,6 +594,7 @@ mod tests {
             cx.simulate_resize(gpui::size(px(width), px(640.)));
             cx.executor().advance_clock(REFRESH * 2);
             cx.run_until_parked();
+            assert!(overview.read_with(cx, |o, _| o.update_available()), "the notice is there");
             for (track, fill, share) in
                 [("meter-Session", "meter-fill-Session", 0.34), ("meter-Weekly", "meter-fill-Weekly", 0.62)]
             {
