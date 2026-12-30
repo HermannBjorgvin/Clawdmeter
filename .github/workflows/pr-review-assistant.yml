@@ -37,10 +37,11 @@ jobs:
       discussions: read
       checks: read
       statuses: read
-    uses: HermannBjorgvin/swamped/.github/workflows/intake.yml@a8fcc4fe6e8d431e647ac95a84b243e12461c1e5
+    uses: HermannBjorgvin/swamped/.github/workflows/intake.yml@412f936aec984ae5d39ef9a1f96c4081023a08ba
     with:
       triage: ${{ vars.SWAMPED_TRIAGE != 'false' }}
       auto_review_authors: ${{ vars.SWAMPED_AUTO_REVIEW_AUTHORS }}
+      auto_scope: true
       skip_feature_approval_for: ${{ vars.SWAMPED_SKIP_FEATURE_APPROVAL_FOR }}
       auto_review_all_prs: ${{ vars.CLAWDMETER_AUTO_REVIEW == 'true' }}
       excluded_prs: "136,191,242"
