@@ -131,6 +131,16 @@ static void check_title(const char* text) {
     check_apart("title vs battery", t, battery());
 }
 
+static Box host() { return { L.host_x, L.host_y, L.host_w, L.host_w }; }
+static void check_host_title(const char* text) {
+    const lv_font_t* f = L.host_title_font[title_fmt];
+    const int w = text_w(f, text);
+    const Box t = { L.title_cx - w / 2, L.host_title_y[title_fmt], w, line_h(f) };
+    check_on_glass("title beside the number", t);
+    check_apart("title vs corner Clawd", t, logo_art());
+    check_apart("title vs number", t, host());
+}
+
 static void check_resets_card(void);
 
 // The Fable label beside a reset line, as ui.cpp places it: for every reset
@@ -173,6 +183,17 @@ static void check_panel(const Panel& p) {
     for (title_fmt = 0; title_fmt < 2; title_fmt++)
         if (L.title_font[title_fmt]) each_title(title_fmt == 1, check_title);
     if (p.w >= 200 && !L.title_font[0]) fail("no room for the title", { 0, 0, p.w, 0 });
+
+    // The followed computer's number.
+    const Box number = host();
+    check_on_glass("number", number);
+    check_apart("number vs battery", number, battery());
+    check_apart("number vs corner Clawd", number, logo_art());
+    check_apart("number vs card", number, card(0));
+    check_apart("number vs lone card", number, { layout_lone_card_x(L), layout_lone_card_y(L), L.card[0].w, L.card[0].h });
+    for (title_fmt = 0; title_fmt < 2; title_fmt++)
+        if (L.host_title_font[title_fmt]) each_title(title_fmt == 1, check_host_title);
+    if (p.w >= 200 && !L.host_title_font[0]) fail("no room for the title beside the number", { 0, 0, p.w, 0 });
 
     // Cards: on the glass, apart, below the header, above the status line.
     for (int i = 0; i < 2; i++) {
@@ -236,7 +257,7 @@ static void check_panel(const Panel& p) {
 
     // Pairing hint: every variant's lines on the glass, apart, under the
     // header and over the status line.
-    static const char* const* const SETS[] = { PAIR_TEXT_PWR, PAIR_TEXT_BOOT, PAIR_TEXT_TOUCH, PAIR_TEXT_CLEARED };
+    static const char* const* const SETS[] = { PAIR_TEXT_PWR, PAIR_TEXT_BOOT, PAIR_TEXT_TOUCH, PAIR_TEXT_READY, PAIR_TEXT_FULL };
     const Box status = status_box(STATUS_TEXT_REQUIRED[0]);
     for (const char* const* set : SETS) {
         Box prev = { 0, 0, 0, 0 };

@@ -10,6 +10,27 @@ to firmware with an older report map get a Service Changed indication when
 they next connect (`GATT_REVISION` in `firmware/src/ble.cpp`); a host that
 keeps its cached map needs the board forgotten and paired again.
 
+## Several computers
+
+Up to three computers can be paired and connected at once
+(`firmware/src/hosts.h`). The first pairs freely, further ones while pairing is
+open on the board; a fourth is refused before keys are exchanged. The board
+follows one of them. Control moves to a computer that sends a new `es` with
+`e` `p` or `b` (unless a chosen Codex account is shown there: `pv` without
+`al`), an alert (`m` or `b`), or an `an`, `al` or device setting that changed on
+this connection (not `qs`/`qe`, which count down), not with `e` `s`. The first
+`es` from a computer counts as new only when an earlier payload from it had
+none; a payload without `es` starts the count over. When the
+followed computer disconnects, has sent no numbers since it connected or
+nothing for 150 seconds (the OS can keep the link without the app),
+another connected one takes over; the one followed last goes first.
+
+Writes from the other computers are acknowledged and otherwise ignored, settings
+included, apart from the `x` of the computer whose alert is up. A switch starts
+the rate history over, so it is never a reset or a rise. Acks go to the writer,
+`{"dismiss":true}` to the computer the alert came from, `{"next":true}` and the
+HID reports to the followed one.
+
 ## Service and characteristics
 
 The device advertises a custom GATT service next to the standard HID keyboard service:
@@ -106,10 +127,9 @@ over Bluetooth). On every connect the app
 records `env` and `ver` for its update nudge. Firmware without INFO predates
 Bluetooth updates.
 
-Only the owner, over an encrypted link, may write OTA: the characteristic
-requires encryption, and the firmware drops writes from anyone else. They
-never claim ownership the way a first RX write does. The owner is the
-bonded identity address and pairing is Just Works, and images aren't
+Only a paired computer, over an encrypted link, may write OTA: the characteristic
+requires encryption, and the firmware drops writes from anyone else. A paired
+computer is a bonded identity address and pairing is Just Works, and images aren't
 signed, so the board doesn't rely on either: every update also needs a tap
 or button press on the board itself (step 1).
 Frames are binary, integers little-endian, the first byte the op:
@@ -172,7 +192,7 @@ The exchange:
    restarts.
 4. The app reconnects to the same peripheral, checks the expected preset
    and version in INFO and sends ACCEPT. The board accepts that frame
-   only from its encrypted owner and checks the preset again. The app
+   only from a paired computer over an encrypted link and checks the preset again. The app
    waits for ACCEPTED. It can repeat ACCEPT on the same boot if a
    notification was lost. A rollback to an identical version cannot
    acknowledge a new install.
@@ -231,7 +251,7 @@ inversion enabled and GPIOs 18, 23, 15, 2, 4 and 32.
 
 ## Screenshots
 
-The owner's app can fetch what the board shows, for checking UI on hardware
+A paired computer's app can fetch what the board shows, for checking UI on hardware
 without a USB cable: the same RGB565 snapshot the serial `screenshot`
 command dumps (`firmware/src/screenshot.cpp`). `clawdmeter screenshot
 [out.png]` asks the running app, which saves the PNG in its state dir
@@ -240,8 +260,8 @@ clawdmeter-ble --example shot` does it with the app quit.
 The firmware's half is `firmware/src/shot.cpp` and `shot_proto.h`, the app's
 `clawdmeter-ble`'s `shot.rs` and `Shooter`.
 
-The request is one frame on the OTA characteristic, so only the owner, over
-an encrypted link, can ask, and the GATT table is unchanged:
+The request is one frame on the OTA characteristic, so only a paired computer,
+over an encrypted link, can ask, and the GATT table is unchanged:
 
 | Frame | Layout | Written |
 | --- | --- | --- |

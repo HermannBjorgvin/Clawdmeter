@@ -23,7 +23,8 @@ pins and hardware gotchas, which loads when you work in that folder.
   SDL2 simulator (HAL against SDL2, Arduino shims in `shim/`, BLE playback
   from `firmware/sim/*.jsonl`).
 - **Data path** (`main.cpp`): BLE payload → `payload.cpp` (JSON → `UsageData`)
-  → `signals.cpp` (fast clock: activity, events, sessions; feeds
+  → `hosts.cpp` (up to three paired computers: who may pair, and whose payload
+  counts; the others' stop here) → `signals.cpp` (fast clock: activity, events, sessions; feeds
   `usage_rate.cpp`, the slow clock that turns a 15-min window of real samples
   into Idle/Normal/Active/Heavy) → the director. Buttons and serial commands
   are in `main.cpp` too.
@@ -66,19 +67,19 @@ pins and hardware gotchas, which loads when you work in that folder.
   then does the flash work on
   the loop task (the BLE callback only fills the ring and asks for resends)
   and overrides `verifyRollbackLater`, so a new image stays pending until the
-  owner's computer checks the board ID and version and sends ACCEPT
+  computer that sent it checks the board ID and version and sends ACCEPT
   within three minutes; `ota_ui.cpp` is the progress screen on
   `lv_layer_top` (serial `ota_ui <pct>|confirm|off` shows it, `ota_allow`
   allows a waiting update; in the sim too, which
   stubs `ota.h` in `boards/sim/ota_sim.cpp`). While the screen is up it
-  takes every tap and button press (the director, both re-pair holds and
+  takes every tap and button press (the director, both pairing holds and
   the button actions skip them), stays
   in front of the screensaver face (`ota_ui_tick`) and keeps the panel lit
   through display sleep. `BoardCaps::rgb_panel` boards report no update slot
   (USB only) until one has been tested. Protocol: `docs/protocol.md`.
   A change to the GATT table bumps `GATT_REVISION` in `ble.cpp`.
 - **Screenshots**: `screenshot.cpp` takes the snapshot for both the serial
-  `screenshot` and Bluetooth. Over Bluetooth, the owner's SHOT frame on the
+  `screenshot` and Bluetooth. Over Bluetooth, a paired computer's SHOT frame on the
   OTA characteristic (`ble.cpp` routes `shot_is_op` frames) reaches
   `shot.cpp`, which encodes it (`shot_proto.cpp`, pure, native `test_shot`)
   and streams it from `shot_tick()` on the loop, adding no frame once

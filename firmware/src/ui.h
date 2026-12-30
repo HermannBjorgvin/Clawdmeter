@@ -24,13 +24,17 @@ void ui_update_battery(int percent, bool charging, bool usb_power);  // percent 
 // the pairing hint or the stale-data idle view.
 bool ui_meters_live(void);
 
-// The pairing hint (shown while disconnected) is on screen.
+// The followed computer's number beside the battery; 0 hides it.
+void ui_set_host(int number);
+
+// The pairing hint (shown while disconnected or pairing) is on screen.
 bool ui_pair_hint_visible(void);
 
 enum PairHint {
     PAIR_HINT_NORMAL,    // how to pair on this board
-    PAIR_HINT_HOLDING,   // a touch hold toward clearing the pairing is running
-    PAIR_HINT_CLEARED,   // bonds were just cleared: ready to pair (reverts by itself)
+    PAIR_HINT_HOLDING,   // a touch hold toward pairing is running
+    PAIR_HINT_READY,     // another computer can pair; covers the meters
+    PAIR_HINT_FULL,      // no place left; covers the meters (reverts by itself)
 };
 void ui_set_pair_hint(PairHint hint);
 

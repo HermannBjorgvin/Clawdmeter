@@ -87,7 +87,7 @@ COM ports or multiple devices. If
 | --- | --- |
 | `info` | JSON with `env`, `ver`, `rev` and `link`. DIY reports `setup` until wiring is valid. |
 | `profile <value>` | DIY only. Persists wiring and restarts on success. Prefer the desktop wiring editor. |
-| `ble` | Link state, bonds, owner, peers |
+| `ble` | Link state, bonds, paired computers, peers |
 | `perf` | Redraw cost of the last face rise / settle / drop / performance |
 | `clawd <show\|screensaver\|attention\|joy\|lurk\|home>` | Force a director beat |
 | `clawd peek <x>` | The peek beat, as a tap at x would |

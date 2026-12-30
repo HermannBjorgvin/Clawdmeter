@@ -11,7 +11,8 @@
 //   hello                    ok <w> <h> <round> <buttons> <pwr> <minimal>
 //   advance <ms>             ok <now_ms> <frame_version>
 //   frame                    frame <w> <h> <brightness> <version> <bytes>\n + RGB565 LE
-//   payload <json>           ok      (delivered as the app's next BLE write)
+//   payload <1-3> <json>     ok      (delivered as that computer's next BLE write)
+//   host <1-3> <0|1>         ok      (that computer connected / disconnected)
 //   link <0|1>               ok      (BLE connected / disconnected)
 //   cmd <serial line>        ok      (typed into the serial console)
 //   touch <x> <y> <0|1>      ok      (finger down at x,y / up)
@@ -23,6 +24,7 @@
 #include "../../hal/board_caps.h"
 #include "../../hal/input_hal.h"
 #include "../../display_geometry.h"
+#include "../../hosts.h"
 #include <Arduino.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -133,7 +135,16 @@ static void handle(char* req) {
         reply("frame %d %d %u %u %zu", g.width, g.height, b, (unsigned)v, bytes);
         write_all(px, bytes);
     } else if (!strcmp(req, "payload")) {
-        sim_ble_push(arg);
+        const int n = atoi(arg);
+        const char* json = strchr(arg, ' ');
+        if (n < 1 || n > HOST_SLOTS || !json) { reply("err payload <1-%d> <json>", HOST_SLOTS); return; }
+        sim_ble_push(n - 1, json + 1);
+        reply("ok");
+    } else if (!strcmp(req, "host")) {
+        int n = 0, on = 0;
+        sscanf(arg, "%d %d", &n, &on);
+        if (n < 1 || n > HOST_SLOTS) { reply("err host <1-%d> <0|1>", HOST_SLOTS); return; }
+        sim_ble_set_host(n - 1, on != 0);
         reply("ok");
     } else if (!strcmp(req, "link")) {
         sim_ble_set_link(atoi(arg) != 0);

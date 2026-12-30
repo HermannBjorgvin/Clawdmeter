@@ -26,6 +26,7 @@
 #include "clawd_prefs.h"
 #include "perf.h"
 #include "pair_hold.h"
+#include "hosts.h"
 #include "ota.h"
 #include "ota_ui.h"
 #include "display_geometry.h"
@@ -133,14 +134,37 @@ static bool parse_json(const char* json, UsageData* out) {
     return true;
 }
 
-// Forget every bonded host and advertise again, so another computer (or
-// this one, after removing the device) can pair. The PWR hold gesture, the
-// touch hold on boards without PWR, and the `unpair` serial command all end
-// here.
-static void clear_pairing(const char* why) {
-    device_console().printf("Pair: clearing bonds (%s), advertising\n", why);
+static HostControl hosts = { HOST_NONE };
+static UsageData host_data[HOST_SLOTS];   // each computer's last numbers
+static uint32_t host_data_ms[HOST_SLOTS];  // when each last sent anything
+static bool ready_shown = false;          // "Ready to pair" covers the meters
+
+// The `unpair` serial command: forget every bonded host and advertise again,
+// so another computer (or this one, after removing the device) can pair.
+static void clear_pairing(void) {
+    device_console().println("Pair: clearing bonds, advertising");
     ble_clear_bonds();
-    ui_set_pair_hint(PAIR_HINT_CLEARED);
+    host_control_clear(&hosts);
+    for (UsageData& d : host_data) d.ok = false;
+    ble_open_pairing();
+    ready_shown = true;
+    ui_set_pair_hint(PAIR_HINT_READY);
+}
+
+// The PWR hold gesture, and the touch hold on boards without PWR: let one more
+// computer pair, or close that again.
+static void toggle_pairing(const char* why) {
+    idle_consume_wake_press();
+    director_show_meters();
+    if (ble_pairing_open()) {
+        device_console().printf("Pair: closed (%s)\n", why);
+        ble_close_pairing();
+        return;
+    }
+    const bool open = ble_open_pairing();
+    ready_shown = open;
+    device_console().printf("Pair: %s (%s)\n", open ? "open" : "no place left", why);
+    ui_set_pair_hint(open ? PAIR_HINT_READY : PAIR_HINT_FULL);
 }
 
 // ---- Serial command buffer ----
@@ -206,7 +230,7 @@ static void check_serial_cmd() {
             else if (strcmp(cmd_buf, "ble") == 0) ble_print_status();
             else if (strcmp(cmd_buf, "disconnect") == 0) ble_disconnect_all();
             else if (strcmp(cmd_buf, "unpair") == 0) {
-                clear_pairing("serial");
+                clear_pairing();
                 device_console().println("{\"unpair\":true}");
             }
             else if (strcmp(cmd_buf, "liveliness") == 0 || strncmp(cmd_buf, "liveliness ", 11) == 0) {
@@ -419,16 +443,17 @@ void setup() {
 
 static ble_state_t last_ble_state = BLE_STATE_INIT;
 static int shown_group = 0;   // mood group last logged
+static int alert_host = HOST_NONE;   // whose alert is up
 
-// Hold-to-pair gesture: hold the PWR button ~3s, then RELEASE → clear all BLE
-// bonds and re-advertise. Clearing on *release* (not while held) is deliberate:
-// holding to power the device OFF (AXP hardware shutdown at 8s) must not wipe
-// the bond — a power-off hold never releases before shutdown. To stop a
-// "chicken-out" release just before 8s from pairing, the gesture disarms at 6s.
+// Hold-to-pair gesture: hold the PWR button ~3s, then RELEASE → open pairing.
+// Opening on *release* (not while held) is deliberate: holding to power the
+// device OFF (AXP hardware shutdown at 8s) must not open it — a power-off hold
+// never releases before shutdown. To stop a "chicken-out" release just before
+// 8s from pairing, the gesture disarms at 6s.
 //
 //   ~1.5s long-press edge → PENDING
-//   3.0s (+1500)          → ARMED   (release from here clears bonds)
-//   6.0s (+4500)          → DISARMED (no clear; AXP powers off at 8s)
+//   3.0s (+1500)          → ARMED   (release from here opens pairing)
+//   6.0s (+4500)          → DISARMED (AXP powers off at 8s)
 #define PAIR_ARM_AFTER_LONG_MS    1500   // 3.0s total
 #define PAIR_DISARM_AFTER_LONG_MS 4500   // 6.0s total
 enum pair_state_t { PAIR_IDLE, PAIR_PENDING, PAIR_ARMED };
@@ -436,8 +461,8 @@ static pair_state_t pair_state        = PAIR_IDLE;
 static uint32_t     pair_long_seen_ms = 0;
 
 static void pair_tick(void) {
-    // The update screen takes the button: clearing the bonds under it would
-    // end the update. Drain the edges so a hold doesn't arm once it's gone.
+    // The update screen takes the button. Drain the edges so a hold doesn't
+    // arm once it's gone.
     if (ota_ui_visible()) {
         if (pair_state != PAIR_IDLE) device_console().println("Pair: cancelled, a firmware update is on screen");
         pair_state = PAIR_IDLE;
@@ -456,7 +481,7 @@ static void pair_tick(void) {
 
     if (power_hal_pwr_released()) {
         if (pair_state == PAIR_ARMED) {
-            clear_pairing("PWR hold");
+            toggle_pairing("PWR hold");
         } else {
             device_console().println("Pair: released too early — cancelled");
         }
@@ -474,8 +499,8 @@ static void pair_tick(void) {
     }
 }
 
-// Boards without a PWR button: a 5 s touch hold on the pairing hint clears
-// the bonds (pair_hold.h). Only counts while the hint is what you see.
+// Boards without a PWR button: a 5 s touch hold on the pairing hint does the
+// same (pair_hold.h). Only counts while the hint is what you see.
 static PairHold touch_hold = { PAIR_HOLD_UP, false, 0 };
 
 static void touch_pair_tick(void) {
@@ -486,19 +511,26 @@ static void touch_pair_tick(void) {
                          !ota_ui_visible();   // the update screen covers the hint
     switch (pair_hold_step(&touch_hold, enabled, touch_down, millis())) {
     case PAIR_HOLD_HOLDING:
-        device_console().println("Pair: touch hold, keep holding to clear the pairing");
+        device_console().println("Pair: touch hold, keep holding to pair");
         ui_set_pair_hint(PAIR_HINT_HOLDING);
         break;
     case PAIR_HOLD_CANCEL:
         device_console().println("Pair: touch hold released early, cancelled");
-        ui_set_pair_hint(PAIR_HINT_NORMAL);
+        ui_set_pair_hint(ble_pairing_open() ? PAIR_HINT_READY : PAIR_HINT_NORMAL);
         break;
     case PAIR_HOLD_FIRE:
-        clear_pairing("touch hold");
+        toggle_pairing("touch hold");
         break;
     case PAIR_HOLD_NONE:
         break;
     }
+}
+
+// Back to the meters once a computer has paired, or pairing timed out or was closed.
+static void pair_hint_tick(void) {
+    if (!ready_shown || ble_pairing_open()) return;
+    ready_shown = false;
+    ui_set_pair_hint(PAIR_HINT_NORMAL);
 }
 
 // A button's configured action (button_action.h). On press it taps the keys,
@@ -517,6 +549,8 @@ static void kb_send(uint8_t extra_mods, uint8_t extra_key) {
     keyboard_report(&kb_held, extra_mods, extra_key, report);
     ble_keyboard_report(report);
 }
+
+static ButtonRun primary_run = {}, secondary_run = {};
 
 static void button_run_press(ButtonSlot slot, ButtonRun* r, int32_t action, bool can_hold) {
     const ButtonBinding b = button_action_decode(action);
@@ -573,6 +607,74 @@ static void button_run_release(ButtonSlot slot, ButtonRun* r) {
     *r = ButtonRun{};
 }
 
+static void follow_host(const HostSeq& seq) {
+    device_console().printf("Following computer %d\n", hosts.active + 1);
+    signals_host_changed(seq.have, seq.last);
+    ble_set_host(hosts.active);
+    kb_held = {};
+    primary_run = secondary_run = {};
+}
+
+// A payload to show again once control falls back to its computer: what
+// happened back then stays out, and its clock has moved on since.
+static void make_replay(UsageData* d, uint32_t age_ms) {
+    const int mins = (age_ms + 30000) / 60000;
+    d->replay = true;
+    d->beep = d->alert_clear = d->has_event_seq = false;
+    d->alert_msg[0] = '\0';
+    if (d->activity > 0) d->activity = 0;
+    d->quiet_hours = {};
+    if (d->clock_epoch > 0) d->clock_epoch += age_ms / 1000;
+    if (d->reset_epoch > 0) d->reset_epoch += age_ms / 1000;
+    for (int* left : { &d->session_reset_mins, &d->weekly_reset_mins })
+        if (*left > 0) *left = *left > mins ? *left - mins : 0;
+}
+
+// Reads the next payload and settles which computer the board follows. Returns
+// whether `out` now holds that computer's numbers to show.
+static bool next_payload(UsageData* out) {
+    static UsageData d;
+    static bool replay_due = false;
+    const int from = ble_data_host();
+    int before = hosts.active;
+    host_control_links(&hosts, ble_linked_hosts());
+    if (hosts.active != before) {
+        follow_host(hosts.host[hosts.active].seq);
+        replay_due = before != HOST_NONE;
+    }
+    if (from == HOST_NONE) {
+        if (!replay_due) return false;
+        replay_due = false;
+        if (hosts.active == HOST_NONE) return false;
+        const uint32_t age = millis() - host_data_ms[hosts.active];
+        if (!host_data[hosts.active].ok || age >= HOST_QUIET_MS) return parse_json("{\"ok\":false}", out);
+        *out = host_data[hosts.active];
+        make_replay(out, age);
+        return true;
+    }
+    if (!parse_json(ble_get_data(from), &d)) {
+        ble_send_nack(from);
+        return false;
+    }
+    ble_send_ack(from);
+    before = hosts.active;
+    if (before != HOST_NONE && millis() - host_data_ms[before] >= HOST_QUIET_MS) host_control_quiet(&hosts);
+    const HostSeq seq = hosts.host[from].seq;
+    const bool active = host_control_payload(&hosts, from, &d);
+    if (d.ok) host_data[from] = d;
+    else host_data[from].ok = false;
+    host_data_ms[from] = millis();
+    if (hosts.active != before) follow_host(seq);
+    if (from != alert_host) d.alert_clear = false;
+    if (!active) {
+        if (d.alert_clear) director_alert_clear();
+        return false;
+    }
+    replay_due = false;
+    *out = d;
+    return true;
+}
+
 void loop() {
     idle_tick();
     ota_ui_tick();   // before drawing: back over anything raised since (the screensaver face)
@@ -587,7 +689,7 @@ void loop() {
     performer_tick();
     mascot_tick();
     director_tick();
-    if (director_take_dismissed()) ble_send_dismiss();
+    if (director_take_dismissed()) ble_send_dismiss(alert_host);
     // Rotation transition (blank + ramp) would fight the idle fade — skip
     // ticks while the panel is dark. A rotation that happens during sleep
     // is detected by the next tick after wake and ramped in then.
@@ -609,7 +711,6 @@ void loop() {
     {
         static bool primary_was = false;
         static bool primary_wake_swallowed = false;
-        static ButtonRun primary_run = {};
         bool primary_now = input_hal_is_held(INPUT_BTN_PRIMARY);
         if (primary_now != primary_was) {
             if (primary_now) {
@@ -634,7 +735,6 @@ void loop() {
         if (board_caps().button_count >= 2) {
             static bool secondary_was = false;
             static bool secondary_wake_swallowed = false;
-            static ButtonRun secondary_run = {};
             bool secondary_now = input_hal_is_held(INPUT_BTN_SECONDARY);
             if (secondary_now != secondary_was) {
                 if (secondary_now) {
@@ -673,6 +773,7 @@ void loop() {
 
         pair_tick();
         touch_pair_tick();
+        pair_hint_tick();
     }
 
     ble_state_t bs = ble_get_state();
@@ -698,72 +799,71 @@ void loop() {
 
     check_serial_cmd();
 
-    if (ble_has_data()) {
-        if (parse_json(ble_get_data(), &usage)) {
-            // Fast + slow clock bookkeeping: rate sample (replays skipped),
-            // hook activity lift, event dedupe. See signals.h.
-            const SignalsUpdate sig = signals_ingest(&usage);
-            // The account on the device; another one (a button, the app's
-            // choice, its most recent account changing) is named for a moment.
-            ui_set_account(usage.account, usage.account_auto, sig.account_switched);
-            const bool session_reset = sig.session_reset;
-            const int g_before = sig.group_before;
-            const int g_after  = sig.group_after;
-            shown_group = g_after;
-            if (sig.event_fired)
-                device_console().printf("[%lu] hook event '%c' (#%lu)\n", (unsigned long)millis(),
-                              sig.event ? sig.event : '?', (unsigned long)sig.event_seq);
-            // Display sleep first: the quiet hours this payload brings also
-            // decide whether its own chimes sound.
-            if (usage.display_sleep >= 0) display_sleep_set((DisplaySleepMode)usage.display_sleep);
-            if (usage.quiet_hours.begins_in_min) idle_set_quiet_hours(usage.quiet_hours);
-            // 5-hour session limit refilled → ding so the user knows they can
-            // use Claude again (no-op on boards without sound). Gated on the
-            // app's opt-in `c` (reset_chime); the `chime` serial cmd ignores it.
-            if (session_reset && usage.chime && !idle_in_quiet_hours()) {
-                device_console().println("session reset detected — chime");
-                sound_hal_chime();
-            }
-            // Claude Code hook fired on the host: the same ding. Not gated on
-            // `c`: the app only sets `b` when its alert chime is on.
-            if (usage.beep && !idle_in_quiet_hours()) {
-                device_console().println("attention — chime");
-                sound_hal_chime();
-            }
-            if (usage.pace_marker >= 0) pace_marker_set(usage.pace_marker != 0);
-            if (usage.reset_time >= 0)  reset_time_set((ResetTimeMode)usage.reset_time);
-            if (usage.screensaver >= 0) screensaver_set(usage.screensaver);
-            if (usage.tap_face >= 0)    tap_face_set(usage.tap_face != 0);
-            if (usage.rotation >= -1)     rotation_set(usage.rotation);
-            if (usage.btn_primary >= 0)   button_action_set(BTN_SLOT_PRIMARY, usage.btn_primary);
-            if (usage.btn_secondary >= 0) button_action_set(BTN_SLOT_SECONDARY, usage.btn_secondary);
-            if (usage.btn_pwr >= 0)       button_action_set(BTN_SLOT_PWR, usage.btn_pwr);
-            if (usage.has_theme) theme_set(usage.theme);
-            if (usage.has_fable_color) fable_color_set(usage.fable_color);
-            ui_update(&usage);
-            // A prompt (or you're back after a gap): you're at the computer,
-            // so a dimmed or dark panel wakes before Clawd notices you. A
-            // Stop or tool activity doesn't: Claude working alone isn't you.
-            // Display sleep keeps the panel dark through it (display_sleep.h).
-            if (sig.event_fired && (sig.event == 'p' || sig.event == 'b'))
-                idle_note_activity();
-            if (usage.liveliness > 0) liveliness_set(usage.liveliness);
-            if (usage.attn_anim_s >= 0) attn_anim_set(usage.attn_anim_s);
-            director_on_payload(&usage, &sig);
-            if (usage.alert_msg[0]) {
-                device_console().println("attention — mascot");
-                idle_note_activity();
-                director_alert(usage.alert_msg);
-            }
-            if (usage.alert_clear) director_alert_clear();
-            if (g_after != g_before)
-                device_console().printf("usage rate: group %d -> %d (s=%.2f%%)\n",
-                    g_before, g_after, usage.session_pct);
-            ble_send_ack();
-        } else {
-            ble_send_nack();
+    if (next_payload(&usage)) {
+        // Fast + slow clock bookkeeping: rate sample (replays skipped),
+        // hook activity lift, event dedupe. See signals.h.
+        const SignalsUpdate sig = signals_ingest(&usage);
+        // The account on the device; another one (a button, the app's
+        // choice, its most recent account changing) is named for a moment.
+        ui_set_account(usage.account, usage.account_auto, sig.account_switched);
+        const bool session_reset = sig.session_reset;
+        const int g_before = sig.group_before;
+        const int g_after  = sig.group_after;
+        shown_group = g_after;
+        if (sig.event_fired)
+            device_console().printf("[%lu] hook event '%c' (#%lu)\n", (unsigned long)millis(),
+                          sig.event ? sig.event : '?', (unsigned long)sig.event_seq);
+        // Display sleep first: the quiet hours this payload brings also
+        // decide whether its own chimes sound.
+        if (usage.display_sleep >= 0) display_sleep_set((DisplaySleepMode)usage.display_sleep);
+        if (usage.quiet_hours.begins_in_min) idle_set_quiet_hours(usage.quiet_hours);
+        // 5-hour session limit refilled → ding so the user knows they can
+        // use Claude again (no-op on boards without sound). Gated on the
+        // app's opt-in `c` (reset_chime); the `chime` serial cmd ignores it.
+        if (session_reset && usage.chime && !idle_in_quiet_hours()) {
+            device_console().println("session reset detected — chime");
+            sound_hal_chime();
         }
+        // Claude Code hook fired on the host: the same ding. Not gated on
+        // `c`: the app only sets `b` when its alert chime is on.
+        if (usage.beep && !idle_in_quiet_hours()) {
+            device_console().println("attention — chime");
+            sound_hal_chime();
+        }
+        if (usage.pace_marker >= 0) pace_marker_set(usage.pace_marker != 0);
+        if (usage.reset_time >= 0)  reset_time_set((ResetTimeMode)usage.reset_time);
+        if (usage.screensaver >= 0) screensaver_set(usage.screensaver);
+        if (usage.tap_face >= 0)    tap_face_set(usage.tap_face != 0);
+        if (usage.rotation >= -1)     rotation_set(usage.rotation);
+        if (usage.btn_primary >= 0)   button_action_set(BTN_SLOT_PRIMARY, usage.btn_primary);
+        if (usage.btn_secondary >= 0) button_action_set(BTN_SLOT_SECONDARY, usage.btn_secondary);
+        if (usage.btn_pwr >= 0)       button_action_set(BTN_SLOT_PWR, usage.btn_pwr);
+        if (usage.has_theme) theme_set(usage.theme);
+        if (usage.has_fable_color) fable_color_set(usage.fable_color);
+        ui_update(&usage);
+        // A prompt (or you're back after a gap): you're at the computer,
+        // so a dimmed or dark panel wakes before Clawd notices you. A
+        // Stop or tool activity doesn't: Claude working alone isn't you.
+        // Display sleep keeps the panel dark through it (display_sleep.h).
+        if (sig.event_fired && (sig.event == 'p' || sig.event == 'b'))
+            idle_note_activity();
+        if (usage.liveliness > 0) liveliness_set(usage.liveliness);
+        if (usage.attn_anim_s >= 0) attn_anim_set(usage.attn_anim_s);
+        director_on_payload(&usage, &sig);
+        if (usage.alert_msg[0]) {
+            device_console().println("attention — mascot");
+            idle_note_activity();
+            if (director_take_dismissed()) ble_send_dismiss(alert_host);
+            director_alert(usage.alert_msg);
+            alert_host = hosts.active;
+        }
+        if (usage.alert_clear) director_alert_clear();
+        if (g_after != g_before)
+            device_console().printf("usage rate: group %d -> %d (s=%.2f%%)\n",
+                g_before, g_after, usage.session_pct);
     }
+    const uint8_t linked = ble_linked_hosts();
+    ui_set_host(linked & (linked - 1) ? hosts.active + 1 : 0);   // two or more
 
     // The mood group also moves without a payload: the 15-min window decays
     // to Idle on its own and a hook activity lift expires. Nothing needs to

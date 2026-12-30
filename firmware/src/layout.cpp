@@ -109,6 +109,7 @@ struct Chrome {
     int16_t batt;                  // battery icon size: LAYOUT_BATT_W, _MID or _SMALL
     int8_t  title_font;            // first TITLE_FONTS entry tried
     const lv_font_t* title_first;  // tried before it, when set
+    const lv_font_t* host_font;    // the followed computer's number
     const lv_font_t* status_font;
     int16_t status_inset;          // status line's distance from the bottom
     int16_t band_min, band_max;    // space between the cards and the status line
@@ -117,11 +118,13 @@ struct Chrome {
 static const Chrome CHROME_LARGE = {
     .margin = 20, .logo_y = 20, .title_y = 30, .batt_y = 30, .title_nudge = 16,
     .small_icons = false, .batt = LAYOUT_BATT_W, .title_font = 0,
+    .host_font = &font_styrene_16,
     .status_font = &font_mono_32, .status_inset = 15, .band_min = 12, .band_max = 48,
 };
 static const Chrome CHROME_SMALL = {
     .margin = 8, .logo_y = 2, .title_y = 4, .batt_y = 10, .title_nudge = 8,
     .small_icons = true, .batt = LAYOUT_BATT_W_SMALL, .title_font = 1,
+    .host_font = &font_styrene_12,
     .status_font = &font_mono_18, .status_inset = 10, .band_min = 6, .band_max = 24,
 };
 // The large Clawd over the medium cards; the clock (Tiempos 44), the battery
@@ -133,6 +136,7 @@ static const Chrome CHROME_MEDIUM = {
     .margin = 8, .logo_y = 20, .title_y = 4, .batt_y = 7, .title_nudge = 1,
     .small_icons = false, .batt = LAYOUT_BATT_W_MID, .title_font = 1,
     .title_first = &font_tiempos_44,
+    .host_font = &font_styrene_16,
     .status_font = &font_mono_24, .status_inset = 15, .band_min = 12, .band_max = 16,
 };
 
@@ -294,6 +298,23 @@ static void fit_title(Layout& L, const Chrome& c) {
     }
 }
 
+// The followed computer's number in its ring, left of the battery and centred
+// on it. The title is fitted again for the room that leaves.
+static void fit_host(Layout& L, const Chrome& c) {
+    L.host_font = c.host_font;
+    L.host_border = c.small_icons ? 1 : 2;
+    L.host_w = line_h(L.host_font) + 2 * L.host_border;
+    L.host_x = L.batt_x - 2 * L.host_border - L.host_w;
+    L.host_y = L.batt_y + (batt_w(L) - L.host_w) / 2;
+    Layout beside = L;
+    beside.batt_x = L.host_x;
+    fit_title(beside, c);
+    for (int fmt = 0; fmt < 2; fmt++) {
+        L.host_title_font[fmt] = beside.title_font[fmt];
+        L.host_title_y[fmt] = beside.title_y[fmt];
+    }
+}
+
 // Lines `text` wraps to at width `w`, breaking at spaces like LVGL.
 static int wrapped_lines(const lv_font_t* f, const char* text, int16_t w) {
     if (layout_text_width(f, text) <= w) return 1;
@@ -323,7 +344,7 @@ static int wrapped_lines(const lv_font_t* f, const char* text, int16_t w) {
 // offsets below the first card's top, lower where a wrapped line above
 // needs the room.
 static void fit_pairing(Layout& L, const Design& d) {
-    static const char* const* const SETS[] = { PAIR_TEXT_PWR, PAIR_TEXT_BOOT, PAIR_TEXT_TOUCH, PAIR_TEXT_CLEARED };
+    static const char* const* const SETS[] = { PAIR_TEXT_PWR, PAIR_TEXT_BOOT, PAIR_TEXT_TOUCH, PAIR_TEXT_READY, PAIR_TEXT_FULL };
     int t = 0;
     for (; t + 2 < TEXT_FONT_COUNT; t++) {
         int16_t w = 0;
@@ -667,6 +688,7 @@ Layout layout_compute(const LayoutShape& shape) {
         fit_height(L, *c);
     }
     fit_title(L, *c);
+    fit_host(L, *c);
     fit_pairing(L, *d);
     fit_period(L);
     fit_resets(L);

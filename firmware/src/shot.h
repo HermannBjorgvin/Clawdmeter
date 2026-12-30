@@ -1,5 +1,5 @@
 #pragma once
-// Screenshots over Bluetooth (docs/protocol.md, "Screenshots"). The owner's
+// Screenshots over Bluetooth (docs/protocol.md, "Screenshots"). A paired computer's
 // SHOT frame on the OTA characteristic (ble.cpp) asks for one; the loop takes
 // the same snapshot as the serial `screenshot` (screenshot.h), encodes it
 // (shot_proto.h) and sends it on TX to that connection alone, a few

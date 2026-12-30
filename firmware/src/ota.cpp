@@ -20,7 +20,7 @@
 
 // Arduino marks a freshly installed image as good during boot unless this
 // says to wait (initArduino in esp32-hal-misc.c). Waiting leaves the image
-// pending until ota_tick() confirms it, after the owner's computer has
+// pending until ota_tick() confirms it, after the desktop app has
 // reconnected over it; the bootloader rolls back an image that resets before
 // then. A USB flash leaves no pending state, so this changes nothing there.
 extern "C" bool verifyRollbackLater(void) { return true; }
@@ -209,16 +209,16 @@ void ota_on_frame(const uint8_t* data, size_t len, uint16_t conn, uint16_t mtu) 
     }
     case OTA_OP_END:
         portENTER_CRITICAL(&lock);
-        req_end = true;
-        pending_conn = conn;
+        if (ota_conn == NO_CONN && !req_begin) pending_conn = conn;
+        if (ota_conn == NO_CONN || conn == ota_conn) req_end = true;
         portEXIT_CRITICAL(&lock);
         return;
     case OTA_OP_ABORT:
         portENTER_CRITICAL(&lock);
-        req_abort = true;
+        if (conn == ota_conn || (ota_conn == NO_CONN && conn == pending_conn)) req_abort = true;
         // A BEGIN the loop hasn't taken yet is cancelled too (the loop
         // handles ABORT before BEGIN, so it would start after it).
-        req_begin = false;
+        if (conn == pending_conn) req_begin = false;
         portEXIT_CRITICAL(&lock);
         return;
     default:
@@ -410,7 +410,7 @@ static void finish(uint16_t conn) {
 }
 
 void ota_tick(void) {
-    // Only an encrypted owner write after the desktop checked INFO can
+    // Only an encrypted write from a paired computer after the desktop checked INFO can
     // accept a pending boot. HID reconnects and normal payloads do not.
     if (pending_verify && millis() - verify_since >= ACCEPT_TIMEOUT_MS) profile_store_rollback();
 
@@ -527,7 +527,7 @@ void ota_tick(void) {
     }
     if (end) {
         if (state == RECEIVING) {
-            finish(conn);
+            finish(ota_conn);
         } else if (state == IDLE) {
             reply_error(OTA_ERR_NOT_STARTED, conn);
         }

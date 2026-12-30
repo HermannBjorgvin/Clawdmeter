@@ -50,6 +50,9 @@ void director_set_pairing_touch(bool on);
 // then skips the button's normal action, push to talk or brightness);
 // otherwise false.
 bool director_button(bool main_button);
+// Drops the face or a show for something the meters' place is needed for (the
+// pairing screens). An alert stays.
+void director_show_meters(void);
 // Apply a liveliness level (clawd_policy.h) now: the tuning changes, and
 // what the new level rules out (a show, the screensaver, idle acts, a
 // pending reaction) stops.

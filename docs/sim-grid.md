@@ -60,6 +60,7 @@ alert "Bash: rm -rf build"
 tap round 233 300 hold_ms=5000   # one board, in its panel's pixels
 press lcd4 boot hold_ms=150      # one board's button: boot, secondary, pwr
 link false                 # BLE down on every board (the pairing hint)
+computer 2                 # computer 2 connects and sends the payloads; `event p` or `alert` moves the boards to it
 liveliness 5
 shot /path/grid.png scale=0.5    # board=<id> for one panel
 record /path/clip.gif fps=15 scale=0.4

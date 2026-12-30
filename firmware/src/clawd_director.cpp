@@ -284,6 +284,12 @@ bool director_button(bool main_button) {
     return false;
 }
 
+void director_show_meters(void) {
+    if (minimal || attention_on) return;
+    resume_screensaver = false;
+    to_meters(false);
+}
+
 void director_set_attn_anim(int seconds) {
     clawd_set_attn_anim(seconds);             // a running alert follows it on the next tick
 }

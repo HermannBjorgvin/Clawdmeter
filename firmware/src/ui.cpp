@@ -46,7 +46,7 @@ static_assert(LAYOUT_BATT_W == ICON_BATTERY_W && LAYOUT_BATT_W_MID == ICON_BATTE
 // Colours set once when a widget is built are registered here, so a new
 // palette from the app (ui_apply_theme) repaints them in place. Colours that
 // follow the data (bar fills, the pace text) are recomputed instead.
-enum ThemedPart : uint8_t { PART_BG, PART_TEXT, PART_IMAGE };
+enum ThemedPart : uint8_t { PART_BG, PART_TEXT, PART_IMAGE, PART_BORDER };
 struct Themed { lv_obj_t* obj; ThemeColor tok; ThemedPart part; lv_style_selector_t sel; };
 static Themed themed[40];
 static int    n_themed = 0;
@@ -56,6 +56,7 @@ static void paint(const Themed& t) {
     case PART_TEXT:  lv_obj_set_style_text_color(t.obj, theme_color(t.tok), t.sel); break;
     case PART_BG:    lv_obj_set_style_bg_color(t.obj, theme_color(t.tok), t.sel); break;
     case PART_IMAGE: lv_obj_set_style_image_recolor(t.obj, theme_color(t.tok), t.sel); break;
+    case PART_BORDER: lv_obj_set_style_border_color(t.obj, theme_color(t.tok), t.sel); break;
     }
 }
 static void themed_color(lv_obj_t* obj, ThemeColor tok, ThemedPart part, lv_style_selector_t sel) {
@@ -85,7 +86,7 @@ static lv_obj_t* pair_group;    // pairing hint — shown when disconnected
 static lv_obj_t* pair_lines[4]; // its lines: heading, two steps, the hold note
 static PairHint  pair_hint = PAIR_HINT_NORMAL;
 static uint32_t  pair_hint_since = 0;
-#define PAIR_CLEARED_SHOW_MS 8000   // "Ready to pair" stays this long
+#define PAIR_FULL_SHOW_MS 8000
 static lv_obj_t* bar_session;
 static lv_obj_t* lbl_session_pct;
 static lv_obj_t* lbl_session_label;
@@ -116,6 +117,8 @@ static lv_image_dsc_t ticket_dsc;
 
 // ---- Battery indicator (shared, on top) ----
 static lv_obj_t* battery_img;
+static lv_obj_t* lbl_host;      // the followed computer's number
+static int       host_number = 0;
 static lv_obj_t* logo_img;
 static lv_image_dsc_t battery_dscs[6];  // empty, low, medium, full, charging, plug-zap (no battery)
 
@@ -660,16 +663,15 @@ static lv_obj_t* make_usage_panel(lv_obj_t* parent, const LayoutRect& r, const c
 // Pairing hint — shown when disconnected so the screen isn't empty and the
 // user knows how to (re)pair. Boards with a PWR button name the 3-second
 // release gesture (main.cpp pair_tick); boards without one (LCD-4) name the
-// 5 s touch hold on this hint that clears an old pairing (pair_hold.h), and
-// only those lines change while the hold runs and after a clear.
+// 5 s touch hold on this hint (pair_hold.h).
 static void apply_pair_text(void) {
     if (!pair_lines[0]) return;
     const bool pwr = board_caps().has_pwr_button;
     const char* const* lines = pwr ? (board_caps().pwr_button_is_boot ? PAIR_TEXT_BOOT : PAIR_TEXT_PWR) : PAIR_TEXT_TOUCH;
     const char* note = "";
-    // Only the touch hold talks back; the PWR hint stays as it is.
-    if (!pwr && pair_hint == PAIR_HINT_HOLDING) note = PAIR_TEXT_HOLDING;
-    else if (!pwr && pair_hint == PAIR_HINT_CLEARED) lines = PAIR_TEXT_CLEARED;
+    if (pair_hint == PAIR_HINT_HOLDING) note = PAIR_TEXT_HOLDING;
+    else if (pair_hint == PAIR_HINT_READY) lines = PAIR_TEXT_READY;
+    else if (pair_hint == PAIR_HINT_FULL) lines = PAIR_TEXT_FULL;
     for (int i = 0; i < 3; i++) lv_label_set_text(pair_lines[i], lines[i]);
     lv_label_set_text(pair_lines[3], note);
     lv_obj_set_style_text_color(pair_lines[3], pair_hint == PAIR_HINT_NORMAL ? COL_DIM : COL_ACCENT, 0);
@@ -710,25 +712,48 @@ static void build_pair_group(lv_obj_t* parent) {
 
 bool ui_pair_hint_visible(void) { return view_state == 0; }
 
+static void update_view_state(void);
+
 void ui_set_pair_hint(PairHint hint) {
     if (hint == pair_hint) return;
     pair_hint = hint;
     pair_hint_since = lv_tick_get();
     apply_pair_text();
+    update_view_state();
 }
 
 // The title's font follows the clock format (a 12-hour clock may need a
 // smaller one); hidden where the header has no room for it at all.
 static void apply_title_font(void) {
     const int fmt = clock_base_epoch > 0 && clock_fmt == 12 ? 1 : 0;
-    const lv_font_t* f = L.title_font[fmt];
+    const bool beside_host = host_number && battery_img;
+    const lv_font_t* f = beside_host ? L.host_title_font[fmt] : L.title_font[fmt];
     if (!f) {
         lv_obj_add_flag(lbl_title, LV_OBJ_FLAG_HIDDEN);
         return;
     }
     lv_obj_set_style_text_font(lbl_title, f, 0);
-    lv_obj_align(lbl_title, LV_ALIGN_TOP_MID, L.title_cx - L.w / 2, L.title_y[fmt]);
+    lv_obj_align(lbl_title, LV_ALIGN_TOP_MID, L.title_cx - L.w / 2,
+                 beside_host ? L.host_title_y[fmt] : L.title_y[fmt]);
     lv_obj_clear_flag(lbl_title, LV_OBJ_FLAG_HIDDEN);
+}
+
+// Boards without a battery show the number in its place.
+static void apply_host(void) {
+    if (host_number) {
+        lv_label_set_text_fmt(lbl_host, "%d", host_number);
+        lv_obj_set_pos(lbl_host, battery_img ? L.host_x : L.batt_x + L.batt_w - L.host_w, L.host_y);
+        lv_obj_clear_flag(lbl_host, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_add_flag(lbl_host, LV_OBJ_FLAG_HIDDEN);
+    }
+    apply_title_font();
+}
+
+void ui_set_host(int number) {
+    if (number == host_number) return;
+    host_number = number;
+    apply_host();
 }
 
 // A bare object for the Resets card: no theme styles, not clickable (a tap
@@ -912,6 +937,15 @@ void ui_init(void) {
     } else {
         themed_icon(battery_img, TH_TEXT);   // white by default; readable on a light theme
     }
+    lbl_host = lv_label_create(scr);
+    lv_obj_set_size(lbl_host, L.host_w, L.host_w);
+    lv_obj_set_style_radius(lbl_host, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_border_width(lbl_host, L.host_border, 0);
+    lv_obj_set_style_text_align(lbl_host, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_text_font(lbl_host, L.host_font, 0);
+    themed_text(lbl_host, TH_DIM);
+    themed_color(lbl_host, TH_DIM, PART_BORDER, 0);
+    apply_host();
 
     // Corner mascot in the old logo slot. The still Clawd is shorter than the
     // 80/40 px slot the spark logo used; center it vertically in that slot.
@@ -1258,14 +1292,14 @@ static void show_data(const UsageData* data, lv_anim_enable_t anim) {
     draw_fable_label(data);
 }
 
-// Pick the usage-view sub-screen: pairing hint (BLE down), stale meters
+// Pick the usage-view sub-screen: pairing hint (BLE down or pairing), stale meters
 // (connected but data has gone stale: dimmed, last values kept), or the live
 // meters. Only restyles on an actual change. The animated status line stays
 // visible everywhere and names the state.
 static void update_view_state(void) {
     if (!usage_group || !pair_group) return;
     int v;
-    if (!s_ble_connected) {
+    if (!s_ble_connected || pair_hint != PAIR_HINT_NORMAL) {
         v = 0;  // pairing hint
     } else if (data_received && data_ok && (lv_tick_get() - last_data_ms) < DATA_FRESH_MS) {
         v = 2;  // live usage
@@ -1292,7 +1326,7 @@ bool ui_meters_live(void) { return view_state == 2; }
 
 void ui_tick_anim(void) {
     update_view_state();
-    if (pair_hint == PAIR_HINT_CLEARED && lv_tick_get() - pair_hint_since >= PAIR_CLEARED_SHOW_MS)
+    if (pair_hint == PAIR_HINT_FULL && lv_tick_get() - pair_hint_since >= PAIR_FULL_SHOW_MS)
         ui_set_pair_hint(PAIR_HINT_NORMAL);
     const bool still = minimal_mode();   // minimal: nothing moves but the numbers
 

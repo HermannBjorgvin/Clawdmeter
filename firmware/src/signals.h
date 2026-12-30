@@ -47,6 +47,10 @@ struct SignalsUpdate {
 void          signals_clear(void);   // boot state; for tests
 SignalsUpdate signals_ingest_at(const UsageData* d, uint32_t now_ms);
 
+// The board follows another computer from the next payload on: its numbers
+// aren't comparable, and `have_seq`/`seq` is the last `es` it sent.
+void          signals_host_changed(bool have_seq, uint32_t seq);
+
 // True once any fast-clock field (a, e/es, n) has arrived since boot, i.e.
 // the daemon is hook-aware and the hooks are installed. Shows / screensaver /
 // "you're back" should only run when this is true; without it Clawd runs on
