@@ -26,9 +26,9 @@ pub struct BoardInfo {
     pub chip: &'static str,
     /// Has a PWR button the firmware reads (`BoardCaps::has_pwr_button`):
     /// a short press runs its action (`k3`, default brightness); hold 3 s
-    /// and release to clear the pairing. The LCD-4's KEY/PWR is a hardware
-    /// reset; it clears the pairing with a 5 s hold on the screen while the
-    /// pairing hint shows.
+    /// and release to pair another computer. The LCD-4's KEY/PWR is a hardware
+    /// reset; it does that with a 5 s hold on the screen while the pairing
+    /// hint shows.
     pub pwr_button: bool,
     /// The buttons the app can remap, in the order they sit on the board (left
     /// to right, or top to bottom), each with the name the Device page gives

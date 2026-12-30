@@ -303,7 +303,7 @@ impl SetupView {
                         .text_size(px(12.5))
                         .text_color(t.mute)
                         .line_height(px(18.))
-                        .child(unpair_hint(self.board_info(cx))),
+                        .child(pair_hint(self.board_info(cx))),
                 ),
             )
             .child(status)
@@ -390,22 +390,23 @@ impl SetupView {
     }
 }
 
-/// How to clear a pairing to another computer, for the board at hand.
-fn unpair_hint(board: Option<&crate::boards::BoardInfo>) -> &'static str {
+/// How to pair a board that already has a computer, for the board at hand.
+fn pair_hint(board: Option<&crate::boards::BoardInfo>) -> &'static str {
     match board {
         Some(b) if clawdmeter_flash::diy::is_custom(b.env) => {
-            "To clear the pairing, hold BOOT for 3 seconds and release."
+            "Paired with another computer before? Hold BOOT for 3 seconds, then release to pair this one."
         }
         Some(b) if b.pwr_button => {
-            "Paired with another computer before? Hold PWR for 3 seconds, then release to clear the old pairing."
+            "Paired with another computer before? Hold PWR for 3 seconds, then release to pair this one."
         }
         Some(_) => {
-            "Paired with another computer before? While the screen shows the pairing hint, hold a finger on it \
-             for 5 seconds to clear the old pairing."
+            "Paired with another computer before? Turn off Bluetooth there for a moment. While the screen \
+             shows the pairing hint, hold a finger on it for 5 seconds to pair this one."
         }
         None => {
-            "Paired with another computer before? Hold PWR for 3 seconds, then release to clear the old \
-             pairing. On boards without a PWR button, hold the screen for 5 seconds while it shows the pairing hint."
+            "Paired with another computer before? Hold PWR for 3 seconds, then release to pair this one. \
+             On boards without a PWR button, turn off Bluetooth on the other computer for a moment, then hold the \
+             screen for 5 seconds while it shows the pairing hint."
         }
     }
 }
@@ -548,12 +549,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn unpair_advice_follows_the_board() {
+    fn pair_advice_follows_the_board() {
         let lcd4 = crate::boards::board("waveshare_lcd_4");
         let amoled = crate::boards::board("waveshare_amoled_216");
-        assert!(unpair_hint(lcd4).contains("hold a finger on it"));
-        assert!(!unpair_hint(lcd4).contains("PWR"), "the LCD-4's PWR key is a reset");
-        assert!(unpair_hint(amoled).contains("Hold PWR for 3 seconds"));
-        assert!(unpair_hint(None).contains("without a PWR button"));
+        assert!(pair_hint(lcd4).contains("hold a finger on it"));
+        assert!(!pair_hint(lcd4).contains("PWR"), "the LCD-4's PWR key is a reset");
+        assert!(pair_hint(amoled).contains("Hold PWR for 3 seconds"));
+        assert!(pair_hint(None).contains("without a PWR button"));
     }
 }

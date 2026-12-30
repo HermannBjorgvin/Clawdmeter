@@ -10,6 +10,7 @@
 #include "host/ble_hs.h"
 #endif
 #include <Preferences.h>
+#include <esp_heap_caps.h>
 
 #include "build_info.h"
 #include "hal/board_info_hal.h"
@@ -516,7 +517,10 @@ class RxCallbacks : public NimBLECharacteristicCallbacks {
             return;
         }
         int host = host_of(info.getConnHandle());
-        if (host == HOST_NONE) host = host_find(&hosts, info.getIdAddress().toString().c_str());
+        if (host == HOST_NONE) {
+            host = host_find(&hosts, info.getIdAddress().toString().c_str());
+            if (Link* l = link_of(info.getConnHandle())) l->host = host;
+        }
         if (host == HOST_NONE) {
             device_console().println("BLE: dropping RX write from an unknown computer");
             return;
@@ -849,6 +853,9 @@ void ble_print_status(void) {
         device_console().printf("BLE status: computer=%d id=%s linked=%d active=%d\n",
             i + 1, hosts.addr[i], (linked >> i) & 1, i == key_host ? 1 : 0);
     }
+    device_console().printf("BLE status: internal_free=%u largest_block=%u\n",
+        (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+        (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
     if (!server) return;
     for (const Link& l : links) {
         if (l.conn == CONN_HANDLE_NONE) continue;

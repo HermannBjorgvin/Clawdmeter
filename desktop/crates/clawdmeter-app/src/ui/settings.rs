@@ -1044,8 +1044,6 @@ impl SettingsView {
             "Clear the board's pairing",
             if needs_setup {
                 "Finish display setup in Flash before clearing the board’s pairing."
-            } else if !on_usb && custom {
-                "Hold BOOT for 3 seconds and release to clear the board’s pairing."
             } else if on_usb {
                 "Makes the board forget every computer it was paired with, so it can pair again."
             } else {
