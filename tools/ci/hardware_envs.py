@@ -3,7 +3,7 @@
 
     python3 tools/ci/hardware_envs.py             # hardware envs
     python3 tools/ci/hardware_envs.py --native    # host envs instead
-    python3 tools/ci/hardware_envs.py --matrix    # one job per chip
+    python3 tools/ci/hardware_envs.py --matrix    # one job per family
 """
 
 import argparse
@@ -39,19 +39,19 @@ def board_id(cp: configparser.ConfigParser, section: str) -> str | None:
 
 
 def presets(path: Path = DEFAULT_INI.parent / "src/board_presets.def") -> dict[str, tuple[str, int]]:
-    """Public board ID -> (chip, minimum flash in MiB)."""
+    """Public board ID -> (family, minimum flash in MiB)."""
     boards = {}
     for line in path.read_text().splitlines():
         line = line.partition("//")[0].strip()
         if not line or line.startswith("#"):
             continue
-        match = re.fullmatch(r"PRESET\(\s*(esp32(?:s3|c6)?),\s*([a-z0-9_]+),\s*(4|8|16|32)\s*\)", line)
+        match = re.fullmatch(r"PRESET\(\s*(esp32(?:s3(?:_quad)?|c6)?),\s*([a-z0-9_]+),\s*(4|8|16|32)\s*\)", line)
         if not match:
             raise ValueError(f"invalid preset: {line}")
-        chip, env, size = match.groups()
+        family, env, size = match.groups()
         if env in boards:
             raise ValueError(f"duplicate preset: {env}")
-        boards[env] = (chip, int(size))
+        boards[env] = (family, int(size))
     return boards
 
 

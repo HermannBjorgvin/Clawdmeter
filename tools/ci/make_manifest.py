@@ -11,7 +11,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 from hardware_envs import presets
-from merge_firmware import APP_OFFSET, CHIP_IDS, check_app, profile_data, profile_offset
+from merge_firmware import APP_OFFSET, CHIP_IDS, check_app, chip_name, profile_data, profile_offset
 from package_firmware import catalog_name
 
 # Stable IDs from firmware/src/board_presets.def -> names in the board picker.
@@ -44,6 +44,7 @@ DISPLAY_NAMES = {
     "m5sticks3": "M5Stack M5StickS3",
     "m5stack_fire": "M5Stack FIRE",
     "m5stack_core2": "M5Stack Core2",
+    "m5stack_cores3": "M5Stack CoreS3 SE",
     "lilygo_t_display_s3": "LILYGO T-Display S3",
     "waveshare_lcd_2": "Waveshare ESP32-S3 Touch LCD 2\"",
     "waveshare_epaper_154": "Waveshare ESP32-S3 ePaper 1.54\"",
@@ -59,9 +60,9 @@ def load_boards(dist: Path, version: str) -> Iterator[dict]:
     catalog = presets()
     if set(catalog) != set(DISPLAY_NAMES):
         raise ValueError(f"preset and display names disagree: {sorted(set(catalog) ^ set(DISPLAY_NAMES))}")
-    for chip in CHIP_IDS:
+    for family in CHIP_IDS:
         assets = {}
-        sidecar = dist / f"shared_{chip}-{version}.json"
+        sidecar = dist / f"shared_{family}-{version}.json"
         hashes = json.loads(sidecar.read_text())
 
         def asset(stem: str, offset: int) -> dict:
@@ -74,17 +75,17 @@ def load_boards(dist: Path, version: str) -> Iterator[dict]:
                 assets[name] = dict(file=name, offset=offset, size=len(data), sha256=digest)
             return assets[name]
 
-        boards = {env: mb for env, (family, mb) in catalog.items() if family == chip}
-        app = asset(f"shared_{chip}", APP_OFFSET)
-        check_app((dist / app["file"]).read_bytes(), chip, min(boards.values()))
+        boards = {env: mb for env, (owner, mb) in catalog.items() if owner == family}
+        app = asset(f"shared_{family}", APP_OFFSET)
+        check_app((dist / app["file"]).read_bytes(), family)
         for env, mb in boards.items():
             flash_size = f"{mb}MB"
-            prefix = asset(f"boot_{chip}_{flash_size}", 0)
+            prefix = asset(f"boot_{family}_{flash_size}", 0)
             profile = asset(f"preset_{env}", profile_offset(mb))
             expected = hashlib.sha256(profile_data(env)).hexdigest()
             if prefix["size"] != APP_OFFSET or profile["sha256"] != expected:
                 raise ValueError(f"invalid USB assets for {env}")
-            yield dict(env=env, chip=chip, flash_size=flash_size, display_name=DISPLAY_NAMES[env],
+            yield dict(env=env, chip=chip_name(family), flash_size=flash_size, display_name=DISPLAY_NAMES[env],
                        **app, usb=[prefix, profile])
 
 

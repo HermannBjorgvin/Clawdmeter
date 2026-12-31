@@ -24,13 +24,13 @@ schematic, exact chip, flash, PSRAM, screen bus and USB route. Search
 
 ## Flash budget and update path
 
-Each chip family has one application. Use `shared_esp32`, `shared_esp32s3`
-or `shared_esp32c6` with PlatformIO. Use the stable preset ID as `env`
+Each family has one application. Use `shared_esp32`, `shared_esp32s3`,
+`shared_esp32s3_quad` (S3 with quad PSRAM) or `shared_esp32c6` with PlatformIO. Use the stable preset ID as `env`
 in the registry, USB packaging and desktop. Review the
 [layout table](../../../docs/porting/adding-a-board.md#flash-and-bluetooth-updates)
 before choosing the preset size.
 
-Every family must fit its smallest **3 MiB app slot**. Compare the raw
+Every family must fit a **3 MiB app slot**. Compare the raw
 application size and RAM use before and after the change. Document any
 need for another binary and discuss the tradeoff before splitting a family.
 A 4 MiB layout has a single slot. DIY and RGB parallel panels also update

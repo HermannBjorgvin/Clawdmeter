@@ -63,7 +63,7 @@ PROFILES = (
     Profile("round143", 466, 466, ("AMOLED-1.43",), round=True, pwr=False),
     Profile("lcd21", 480, 480, ("LCD-2.1", "LCD-2.8C"), round=True, pwr=False),
     Profile("t4s3", 450, 600, ("LilyGO T4-S3",), pwr=False),
-    Profile("cyd", 320, 240, ("ESP32-2432S028R", "ESP32-2432S024C")),
+    Profile("cyd", 320, 240, ("ESP32-2432S028R", "ESP32-2432S024C", "M5Stack CoreS3 SE")),
     Profile("fire", 320, 240, ("M5Stack FIRE",), buttons=2, touch=False),
     Profile("cydp", 240, 320, ("CYD portrait",)),
     Profile("lcd2", 240, 320, ("Waveshare LCD-2",), pwr=False, buttons=0),

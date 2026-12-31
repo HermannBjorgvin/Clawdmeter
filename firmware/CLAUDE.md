@@ -14,7 +14,8 @@ pins and hardware gotchas, which loads when you work in that folder.
 - **Board folders** hold `board.h` (pins, I2C addresses, `BOARD_HAS_*`),
   `board_init.cpp` (Wire, IO expanders, power rails), the HAL sources,
   `caps.cpp` (the `BoardCaps` instance), private drivers and `CLAUDE.md`.
-  Each chip builds all its presets from `src/board_presets.def` into one app.
+  Each chip builds all its presets from `src/board_presets.def` into one app;
+  S3 boards with quad PSRAM have a second (`shared_esp32s3_quad`).
   `hardware_profile.py` assigns a namespace per HAL. `profile_store.cpp` and
   `board_registry.cpp` select the preset before hardware initialization. See
   [the porting guide](../docs/porting/adding-a-board.md). Use
@@ -51,8 +52,7 @@ pins and hardware gotchas, which loads when you work in that folder.
   `ui.cpp` (white bars, "Codex" pill); the Resets card is all in
   `draw_resets_card()`, its grid sized by `layout.cpp` `fit_resets()`. `signals` treats its numbers as a replay, so Clawd
   never reacts to them.
-- **Flash budget**. The shared app must fit the family's smallest slot
-  (3 MiB). A 4 MiB layout has one slot. DIY uses that layout on every
+- **Flash budget**. Every shared app must fit a 3 MiB slot. A 4 MiB layout has one slot. DIY uses that layout on every
   controller. RGB panels disable Bluetooth updates even with two slots.
   Read [flash and Bluetooth limits](../docs/porting/adding-a-board.md#flash-and-bluetooth-updates)
   before changing a partition table or adding a driver. Use the packaged

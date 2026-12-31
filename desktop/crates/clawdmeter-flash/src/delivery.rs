@@ -20,8 +20,10 @@ const PROFILE_SIZE: u32 = 4096;
 pub struct Preset {
     /// Persistent board identifier on USB and Bluetooth.
     pub env: &'static str,
-    /// Family application name suffix.
+    /// Chip name as detected over USB.
     pub chip: &'static str,
+    /// Family application name suffix: the chip, or a memory variant of it.
+    pub family: &'static str,
     /// Minimum flash capacity in MiB.
     pub flash_mb: u32,
     migrate: bool,
@@ -111,7 +113,7 @@ pub fn can_update(env: &str, installed: &str, target: &str, slot: u32, size: usi
 /// Check the ESP image header and application descriptor, including chip ID.
 pub fn matches_app(env: &str, data: &[u8]) -> bool {
     let Some(p) = PRESETS.iter().find(|p| p.env == env) else { return false };
-    let marker = format!("CM-SHARED-1:{}\0", p.chip);
+    let marker = format!("CM-SHARED-1:{}\0", p.family);
     let id = format!("{env}\0");
     p.matches_header(data)
         && data.get(32..36) == Some(&[0x32, 0x54, 0xcd, 0xab])
@@ -145,8 +147,8 @@ fn validate(manifest: &Manifest) -> Result<(), ReleaseError> {
         if !seen.insert(&b.env)
             || b.chip_id() != p.chip
             || b.flash_mb() != Some(p.flash_mb)
-            || b.app.file != format!("shared_{}-v{version}.bin", p.chip)
-            || boot.file != format!("boot_{}_{}MB-v{version}.bin", p.chip, p.flash_mb)
+            || b.app.file != format!("shared_{}-v{version}.bin", p.family)
+            || boot.file != format!("boot_{}_{}MB-v{version}.bin", p.family, p.flash_mb)
             || profile.file != format!("preset_{}-v{version}.bin", p.env)
             || b.app.offset != Some(APP_OFFSET)
             || !matches!(b.app.size, Some(n) if (68..=p.slot()).contains(&n))
@@ -300,6 +302,25 @@ mod tests {
     }
 
     #[test]
+    fn quad_psram_boards_take_only_their_own_application() {
+        let app = |family: &str| {
+            let mut data = vec![0u8; 4096];
+            data[0] = 0xe9;
+            data[12..14].copy_from_slice(&Chip::Esp32s3.id().to_le_bytes());
+            data[23] = 1;
+            data[32..36].copy_from_slice(&[0x32, 0x54, 0xcd, 0xab]);
+            let ids = format!("CM-SHARED-1:{family}\0m5stack_cores3\0waveshare_amoled_18\0");
+            data[100..100 + ids.len()].copy_from_slice(ids.as_bytes());
+            let sha = Sha256::digest(&data[..4064]);
+            data[4064..].copy_from_slice(&sha);
+            data
+        };
+        let (quad, octal) = (app("esp32s3_quad"), app("esp32s3"));
+        assert!(matches_app("m5stack_cores3", &quad) && !matches_app("m5stack_cores3", &octal));
+        assert!(matches_app("waveshare_amoled_18", &octal) && !matches_app("waveshare_amoled_18", &quad));
+    }
+
+    #[test]
     fn catalog_updates_cannot_move_usb_segments_or_substitute_another_family() {
         let mut catalog = crate::release::shared_manifest();
         let mut unknown = catalog.boards[0].clone();
@@ -320,6 +341,7 @@ mod tests {
         reject(|b| b.app.offset = Some(0));
         reject(|b| b.app.size = Some(0x640001));
         reject(|b| b.app.file = "shared_esp32c6-v3.0.0.bin".into());
+        reject(|b| b.app.file = "shared_esp32s3_quad-v3.0.0.bin".into());
         reject(|b| b.usb.as_mut().unwrap()[1].offset = Some(0x9000));
         reject(|b| b.usb.as_mut().unwrap()[1].file = "preset_waveshare_amoled_216-v3.0.0.bin".into());
         reject(|b| b.usb = None);

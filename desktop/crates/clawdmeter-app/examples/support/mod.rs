@@ -9,7 +9,7 @@ pub fn catalog(dir: &Path, envs: &[&str]) -> PathBuf {
     let mut boards = Vec::new();
     for &env in envs {
         let preset = PRESETS.iter().find(|p| p.env == env).unwrap();
-        let chip = preset.chip;
+        let (chip, family) = (preset.chip, preset.family);
         let mb = preset.flash_mb;
         let id: u16 = match chip {
             "esp32" => 0,
@@ -29,10 +29,10 @@ pub fn catalog(dir: &Path, envs: &[&str]) -> PathBuf {
         app[0] = 0xe9;
         app[12..14].copy_from_slice(&id.to_le_bytes());
         app[32..36].copy_from_slice(&[0x32, 0x54, 0xcd, 0xab]);
-        let tag = format!("CM-SHARED-1:{chip}\0");
+        let tag = format!("CM-SHARED-1:{family}\0");
         app[100..100 + tag.len()].copy_from_slice(tag.as_bytes());
         let mut pos = 256;
-        for p in PRESETS.iter().filter(|p| p.chip == chip) {
+        for p in PRESETS.iter().filter(|p| p.family == family) {
             app[pos..pos + p.env.len()].copy_from_slice(p.env.as_bytes());
             pos += p.env.len() + 1;
         }
@@ -68,13 +68,13 @@ pub fn catalog(dir: &Path, envs: &[&str]) -> PathBuf {
             std::fs::write(dir.join(&file), data).unwrap();
             json!({"file":file,"size":data.len(),"offset":offset,"sha256":sha256_hex(data)})
         };
-        let mut row = asset(format!("shared_{chip}"), 0x10000, &app);
+        let mut row = asset(format!("shared_{family}"), 0x10000, &app);
         row["env"] = json!(env);
         row["chip"] = json!(chip);
         row["flash_size"] = json!(format!("{mb}MB"));
         row["display_name"] = json!(env);
         row["usb"] = json!([
-            asset(format!("boot_{chip}_{mb}MB"), 0, &boot),
+            asset(format!("boot_{family}_{mb}MB"), 0, &boot),
             asset(format!("preset_{env}"), offset, &preset.profile())
         ]);
         boards.push(row);
