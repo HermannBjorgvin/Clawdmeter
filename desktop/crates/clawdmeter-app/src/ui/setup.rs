@@ -297,15 +297,9 @@ impl SetupView {
                 "Pair Clawdmeter in your computer's Bluetooth settings. It appears as a keyboard so its buttons can \
                  send key presses.",
             )))
-            .child(
-                card(t).w(px(520.)).child(div().text_size(px(14.)).line_height(px(21.)).child(how)).child(
-                    div()
-                        .text_size(px(12.5))
-                        .text_color(t.mute)
-                        .line_height(px(18.))
-                        .child(pair_hint(self.board_info(cx))),
-                ),
-            )
+            .child(card(t).w(px(520.)).child(div().text_size(px(14.)).line_height(px(21.)).child(how)).child(
+                div().text_size(px(12.5)).text_color(t.mute).line_height(px(18.)).child(pair_hint(self.board_info(cx))),
+            ))
             .child(status)
     }
 
