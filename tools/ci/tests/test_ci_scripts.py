@@ -258,24 +258,24 @@ class LayoutTest(unittest.TestCase):
 class ApplicationTest(unittest.TestCase):
     def test_smallest_layout_limits_every_shared_app(self):
         for family in merge_firmware.CHIP_IDS:
-            merge_firmware.check_app(fake_app(family, 0x300000), family, 4)
+            merge_firmware.check_app(fake_app(family, 0x300000), family)
             with self.assertRaisesRegex(ValueError, "exceeds"):
-                merge_firmware.check_app(fake_app(family, 0x300001), family, 4)
+                merge_firmware.check_app(fake_app(family, 0x300001), family)
 
     def test_wrong_marker_and_missing_id_fail_even_with_valid_digest(self):
         for field, reason in [(b"CM-SHARED-1:esp32", "marker"), (b"m5stack_core2", "preset ID")]:
             data = fake_app("esp32")[:-32].replace(field, b"-" * len(field))
             with self.assertRaisesRegex(ValueError, reason):
-                merge_firmware.check_app(data + hashlib.sha256(data).digest(), "esp32", 4)
+                merge_firmware.check_app(data + hashlib.sha256(data).digest(), "esp32")
 
     def test_wrong_chip_and_corrupt_digest_fail(self):
         with self.assertRaisesRegex(ValueError, "marker"):
-            merge_firmware.check_app(fake_app("esp32s3"), "esp32s3_quad", 4)
+            merge_firmware.check_app(fake_app("esp32s3"), "esp32s3_quad")
         app = fake_app("esp32")
         with self.assertRaisesRegex(ValueError, "esp32c6"):
-            merge_firmware.check_app(app, "esp32c6", 4)
+            merge_firmware.check_app(app, "esp32c6")
         with self.assertRaisesRegex(ValueError, "digest"):
-            merge_firmware.check_app(app[:-1], "esp32", 4)
+            merge_firmware.check_app(app[:-1], "esp32")
 
 
 if __name__ == "__main__":

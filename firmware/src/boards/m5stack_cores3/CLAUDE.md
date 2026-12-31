@@ -2,7 +2,7 @@
 
 Hardware notes for this board. Shared firmware rules are in `firmware/CLAUDE.md`.
 
-ESP32-S3, 16 MB flash, 8 MB quad PSRAM, the Core2's ILI9342 320×240 panel and FT6336U touch. USB is the S3's own. Tested on a CoreS3 SE (ILI9342C): picture, touch, power button, pairing and chime. The plain CoreS3 has not been run.
+ESP32-S3, 16 MB flash, 8 MB quad PSRAM, the Core2's ILI9342 320×240 panel and FT6336U touch. USB is the S3's own. Tested on a CoreS3 SE (ILI9342C): picture, touch, power button, pairing, chime, and a Bluetooth update with rollback.
 
 - **Quad PSRAM**, so it builds as `shared_esp32s3_quad`. The `shared_esp32s3` app (octal) can't detect it.
 - **Resets are on the AW9523B (0x58)**: P0_0 touch, P0_2 speaker amplifier, P1_0 camera, P1_1 panel. `board_init()` releases them before `display_hal_init()`. P0_1, P0_5 and P1_7 switch 5 V rails and are left alone.

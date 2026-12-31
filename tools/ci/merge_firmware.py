@@ -73,10 +73,11 @@ def check_chip(data: bytes, family: str) -> None:
         raise ValueError(f"expected an ESP image for {family}")
 
 
-def check_app(app: bytes, family: str, mb: int) -> None:
+def check_app(app: bytes, family: str) -> None:
     check_chip(app, family)
-    if len(app) > SLOT_SIZES[mb]:
-        raise ValueError(f"{family} application ({len(app)} bytes) exceeds {mb}MB layout's app slot")
+    # Every family keeps to the smallest slot, whatever presets it has now.
+    if len(app) > SLOT_SIZES[4]:
+        raise ValueError(f"{family} application ({len(app)} bytes) exceeds the {SLOT_SIZES[4]} byte limit")
     if app[23] != 1 or hashlib.sha256(app[:-32]).digest() != app[-32:]:
         raise ValueError(f"invalid {family} application digest")
     if f"CM-SHARED-1:{family}\0".encode() not in app:
@@ -118,7 +119,7 @@ def package_family(family: str, version: str, build: Path, dist: Path, generator
     factory = (build / "firmware.factory.bin").read_bytes()
     if factory[APP_OFFSET:] != app:
         raise ValueError(f"factory image does not contain this build at {APP_OFFSET:#x}")
-    check_app(app, family, min(boards.values()))
+    check_app(app, family)
     dist.mkdir(parents=True, exist_ok=True)
     hashes = {}
 

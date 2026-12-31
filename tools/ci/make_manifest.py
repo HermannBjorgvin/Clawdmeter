@@ -77,7 +77,7 @@ def load_boards(dist: Path, version: str) -> Iterator[dict]:
 
         boards = {env: mb for env, (owner, mb) in catalog.items() if owner == family}
         app = asset(f"shared_{family}", APP_OFFSET)
-        check_app((dist / app["file"]).read_bytes(), family, min(boards.values()))
+        check_app((dist / app["file"]).read_bytes(), family)
         for env, mb in boards.items():
             flash_size = f"{mb}MB"
             prefix = asset(f"boot_{family}_{flash_size}", 0)
