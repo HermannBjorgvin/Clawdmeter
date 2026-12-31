@@ -20,11 +20,13 @@ PRESETS = re.findall(r"^PRESET\((\w+), (\w+), (\d+)\)$",
 LEGACY = re.findall(r'LEGACY\((\w+), "([0-9a-f]{64})"\)', (SRC / "legacy_boards.def").read_text())
 
 
-def check(chip: str, out: Path) -> None:
-    boards = [(board, size) for family, board, size in PRESETS if family == chip]
-    foreign = next(board for family, board, _ in PRESETS if family != chip)
+def check(family: str, out: Path) -> None:
+    chip, _, quad = family.partition("_")
+    boards = [(board, size) for f, board, size in PRESETS if f == family]
+    foreign = next(board for f, board, _ in PRESETS if f != family)
     (out / "sdkconfig.h").write_text(
         f'#define CONFIG_IDF_TARGET "{chip}"\n#define CONFIG_IDF_TARGET_{chip.upper()} 1\n'
+        + ('#define CONFIG_SPIRAM_MODE_QUAD 1\n' if quad else '')
     )
     (out / "mbedtls").mkdir(exist_ok=True)
     for header in ("Preferences.h", "Arduino.h", "esp_ota_ops.h", "esp_partition.h", "mbedtls/sha256.h"):
@@ -37,7 +39,7 @@ def check(chip: str, out: Path) -> None:
         subprocess.run([*cxx, f"-DCLAWD_BOARD={board}", "-c", SRC / "boards" / folder / "caps.cpp",
                         "-o", obj], check=True)
         objects.append(obj)
-    app = out / chip
+    app = out / family
     subprocess.run([*cxx, SRC / "board_registry.cpp", SRC / "build_info.cpp",
                     SRC / "profile_store.cpp", HERE / "smoke.cpp",
                     *objects, "-o", app], check=True)
@@ -58,7 +60,7 @@ def check(chip: str, out: Path) -> None:
         name = result.decode().strip()
         assert name and name not in names, (board, name)
         names.add(name)
-        print(f"{chip} / {board} -> {name}")
+        print(f"{family} / {board} -> {name}")
 
 
 if __name__ == "__main__":
@@ -68,5 +70,5 @@ if __name__ == "__main__":
     assert counts.keys() <= {board for _, board, _ in PRESETS}
     assert len({digest for _, digest in LEGACY}) == len(LEGACY)
     with tempfile.TemporaryDirectory() as folder:
-        for family in ("esp32", "esp32s3", "esp32c6"):
+        for family in ("esp32", "esp32s3", "esp32s3_quad", "esp32c6"):
             check(family, Path(folder))

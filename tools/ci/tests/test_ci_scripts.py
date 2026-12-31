@@ -72,24 +72,26 @@ class RestorePioBuildScriptsTest(unittest.TestCase):
 
 
 class HardwareEnvsTest(unittest.TestCase):
-    def test_three_builds_cover_every_preset(self):
+    def test_four_builds_cover_every_preset(self):
         cp = hardware_envs.read_ini(hardware_envs.DEFAULT_INI)
         matrix = json.loads(run("hardware_envs.py", "--matrix").stdout)
         self.assertEqual({row["env"]: row["board"] for row in matrix}, {
             "shared_esp32": "esp32dev",
             "shared_esp32s3": "esp32-s3-devkitc-1",
+            "shared_esp32s3_quad": "esp32-s3-devkitc-1",
             "shared_esp32c6": "esp32-c6-devkitc-1",
         })
-        self.assertEqual(len(matrix), 3)
+        self.assertEqual(len(matrix), 4)
         boards = hardware_envs.presets()
         self.assertEqual(set(boards), set(make_manifest.DISPLAY_NAMES))
-        self.assertEqual(len(boards), 36)
-        self.assertEqual({chip for chip, _ in boards.values()}, set(merge_firmware.CHIP_IDS))
+        self.assertEqual(len(boards), 37)
+        self.assertEqual({family for family, _ in boards.values()}, set(merge_firmware.CHIP_IDS))
         for env in boards:
             folder = "diy_esp32" if env.startswith("diy_") else env
             self.assertTrue((REPO / "firmware/src/boards" / folder).is_dir(), env)
-        for chip in merge_firmware.CHIP_IDS:
+        for chip in ("esp32", "esp32s3", "esp32c6"):
             self.assertEqual(boards[f"diy_{chip}"], (chip, 4))
+        self.assertEqual(boards["m5stack_cores3"], ("esp32s3_quad", 16))
 
     def test_native_envs_are_excluded_from_the_hardware_matrix(self):
         ini = ("[env:board_a]\nplatform = https://x/p.zip ; comment\nboard = esp32-s3-devkitc-1\n\n"
@@ -106,22 +108,22 @@ class HardwareEnvsTest(unittest.TestCase):
                              [{"env": "board_a", "board": "esp32-s3-devkitc-1"}])
 
 
-def fake_app(chip, length=4096):
+def fake_app(family, length=4096):
     data = bytearray(length - 32)
     data[0] = 0xE9
-    struct.pack_into("<H", data, 12, merge_firmware.CHIP_IDS[chip])
+    struct.pack_into("<H", data, 12, merge_firmware.CHIP_IDS[family])
     data[23] = 1
-    ids = b"".join(env.encode() + b"\0" for env, (family, _) in hardware_envs.presets().items()
-                   if family == chip)
-    ids += f"CM-SHARED-1:{chip}\0".encode()
+    ids = b"".join(env.encode() + b"\0" for env, (owner, _) in hardware_envs.presets().items()
+                   if owner == family)
+    ids += f"CM-SHARED-1:{family}\0".encode()
     data[24:24 + len(ids)] = ids
     return bytes(data) + hashlib.sha256(data).digest()
 
 
-def fake_prefix(factory, chip, mb, generator):
+def fake_prefix(factory, family, mb, generator):
     # Only the partition generator and esptool are external to these tests.
     data = bytearray(b"\xff" * 0x10000)
-    data[0] = merge_firmware.CHIP_IDS[chip]
+    data[0] = list(merge_firmware.CHIP_IDS).index(family)
     data[1] = mb
     struct.pack_into("<HBBII16sI", data, 0x8000, 0x50AA, 1, 2, 0x9000, 0x5000, b"nvs", 0)
     return bytes(data)
@@ -136,11 +138,11 @@ class SharedCatalogTest(unittest.TestCase):
         build = Path(tmp.name)
         self.dist = build / "dist"
         with patch("merge_firmware.boot_prefix", side_effect=fake_prefix), patch("builtins.print"):
-            for chip in merge_firmware.CHIP_IDS:
-                app = fake_app(chip)
+            for family in merge_firmware.CHIP_IDS:
+                app = fake_app(family)
                 (build / "firmware.bin").write_bytes(app)
                 (build / "firmware.factory.bin").write_bytes(bytes(65536) + app)
-                merge_firmware.package_family(chip, self.version, build, self.dist, Path("unused"))
+                merge_firmware.package_family(family, self.version, build, self.dist, Path("unused"))
 
     def catalog(self):
         result = run("make_manifest.py", "--version", self.version, "--dist", str(self.dist))
@@ -150,20 +152,22 @@ class SharedCatalogTest(unittest.TestCase):
         self.assertEqual((manifest["version"], manifest["schema"]), (self.version, 2))
         return manifest["boards"]
 
-    def test_three_raw_apps_and_one_profile_per_board(self):
+    def test_four_raw_apps_and_one_profile_per_board(self):
         boards = self.catalog()
         self.assertCountEqual([b["env"] for b in boards], hardware_envs.presets().keys())
-        self.assertEqual(len({b["sha256"] for b in boards}), 3)
-        self.assertEqual(len(list(self.dist.glob("shared_*.bin"))), 3)
-        self.assertEqual(len(list(self.dist.glob("boot_*.bin"))), 9)
-        self.assertEqual(len(list(self.dist.glob("preset_*.bin"))), 36)
+        self.assertEqual(len({b["sha256"] for b in boards}), 4)
+        self.assertEqual(len(list(self.dist.glob("shared_*.bin"))), 4)
+        self.assertEqual(len(list(self.dist.glob("boot_*.bin"))), 10)
+        self.assertEqual(len(list(self.dist.glob("preset_*.bin"))), 37)
         offsets = {"4MB": 0x310000, "8MB": 0x670000, "16MB": 0xC90000, "32MB": 0x1910000}
         for b in boards:
-            chip, env = b["chip"], b["env"]
+            env = b["env"]
+            family, _ = hardware_envs.presets()[env]
+            self.assertEqual(b["chip"], family.removesuffix("_quad"))
             prefix, profile = b["usb"]
-            self.assertEqual(b["file"], f"shared_{chip}-{self.version}.bin")
+            self.assertEqual(b["file"], f"shared_{family}-{self.version}.bin")
             self.assertEqual(b["offset"], 65536)
-            self.assertEqual((self.dist / b["file"]).read_bytes(), fake_app(chip))
+            self.assertEqual((self.dist / b["file"]).read_bytes(), fake_app(family))
             self.assertEqual((prefix["offset"], prefix["size"]), (0, 65536))
             self.assertEqual((profile["offset"], profile["size"]), (offsets[b["flash_size"]], 4096))
             body = f"CM-PROFILE-1\n{env}\n".encode().ljust(64, b"\0")
@@ -178,9 +182,9 @@ class SharedCatalogTest(unittest.TestCase):
         boards = self.catalog()
         result = run("make_webtools_manifest.py", "--dist", str(self.dist))
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(len(list(self.dist.glob("webtools-*.json"))), 33)
-        # The 4 MiB S3 layout is DIY only, so just eight prefixes need splitting.
-        self.assertEqual(len(list(self.dist.glob("*.part*.bin"))), 16)
+        self.assertEqual(len(list(self.dist.glob("webtools-*.json"))), 34)
+        # The 4 MiB S3 layout is DIY only, so just nine prefixes need splitting.
+        self.assertEqual(len(list(self.dist.glob("*.part*.bin"))), 18)
         for b in boards:
             path = self.dist / f"webtools-{b['env']}.json"
             if b["env"].startswith("diy_"):
@@ -253,10 +257,10 @@ class LayoutTest(unittest.TestCase):
 
 class ApplicationTest(unittest.TestCase):
     def test_smallest_layout_limits_every_shared_app(self):
-        for chip in merge_firmware.CHIP_IDS:
-            merge_firmware.check_app(fake_app(chip, 0x300000), chip, 4)
+        for family in merge_firmware.CHIP_IDS:
+            merge_firmware.check_app(fake_app(family, 0x300000), family, 4)
             with self.assertRaisesRegex(ValueError, "exceeds"):
-                merge_firmware.check_app(fake_app(chip, 0x300001), chip, 4)
+                merge_firmware.check_app(fake_app(family, 0x300001), family, 4)
 
     def test_wrong_marker_and_missing_id_fail_even_with_valid_digest(self):
         for field, reason in [(b"CM-SHARED-1:esp32", "marker"), (b"m5stack_core2", "preset ID")]:
@@ -265,6 +269,8 @@ class ApplicationTest(unittest.TestCase):
                 merge_firmware.check_app(data + hashlib.sha256(data).digest(), "esp32", 4)
 
     def test_wrong_chip_and_corrupt_digest_fail(self):
+        with self.assertRaisesRegex(ValueError, "marker"):
+            merge_firmware.check_app(fake_app("esp32s3"), "esp32s3_quad", 4)
         app = fake_app("esp32")
         with self.assertRaisesRegex(ValueError, "esp32c6"):
             merge_firmware.check_app(app, "esp32c6", 4)

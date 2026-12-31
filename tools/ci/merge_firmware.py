@@ -21,12 +21,17 @@ import tempfile
 
 from hardware_envs import DEFAULT_INI, presets
 
-CHIP_IDS = {"esp32": 0x00, "esp32s3": 0x09, "esp32c6": 0x0D}
+# Application family -> image chip ID. A suffix names a memory variant of a chip.
+CHIP_IDS = {"esp32": 0x00, "esp32s3": 0x09, "esp32s3_quad": 0x09, "esp32c6": 0x0D}
 APP_OFFSET = 0x10000
 PROFILE_SIZE = 0x1000
 # Match v2.9.x exactly through the end of the last app slot. USB allocates
 # one sector of the unused SPIFFS space to a profile, leaving NVS intact.
 SLOT_SIZES = {4: 0x300000, 8: 0x330000, 16: 0x640000, 32: 0xC80000}
+
+
+def chip_name(family: str) -> str:
+    return family.partition("_")[0]
 
 
 def profile_offset(mb: int) -> int:
@@ -63,28 +68,29 @@ def partition_csv(mb: int) -> str:
     return "\n".join(rows) + "\n"
 
 
-def check_chip(data: bytes, chip: str) -> None:
-    if len(data) < 24 or data[0] != 0xE9 or struct.unpack_from("<H", data, 12)[0] != CHIP_IDS[chip]:
-        raise ValueError(f"expected an ESP image for {chip}")
+def check_chip(data: bytes, family: str) -> None:
+    if len(data) < 24 or data[0] != 0xE9 or struct.unpack_from("<H", data, 12)[0] != CHIP_IDS[family]:
+        raise ValueError(f"expected an ESP image for {family}")
 
 
-def check_app(app: bytes, chip: str, mb: int) -> None:
-    check_chip(app, chip)
+def check_app(app: bytes, family: str, mb: int) -> None:
+    check_chip(app, family)
     if len(app) > SLOT_SIZES[mb]:
-        raise ValueError(f"{chip} application ({len(app)} bytes) exceeds {mb}MB layout's app slot")
+        raise ValueError(f"{family} application ({len(app)} bytes) exceeds {mb}MB layout's app slot")
     if app[23] != 1 or hashlib.sha256(app[:-32]).digest() != app[-32:]:
-        raise ValueError(f"invalid {chip} application digest")
-    if f"CM-SHARED-1:{chip}\0".encode() not in app:
-        raise ValueError(f"missing shared application marker for {chip}")
-    for env, (family, _) in presets().items():
-        if family == chip and env.encode() + b"\0" not in app:
-            raise ValueError(f"missing preset ID {env} in {chip} application")
+        raise ValueError(f"invalid {family} application digest")
+    if f"CM-SHARED-1:{family}\0".encode() not in app:
+        raise ValueError(f"missing shared application marker for {family}")
+    for env, (owner, _) in presets().items():
+        if owner == family and env.encode() + b"\0" not in app:
+            raise ValueError(f"missing preset ID {env} in {family} application")
 
 
-def boot_prefix(factory: bytes, chip: str, mb: int, generator: Path) -> bytes:
+def boot_prefix(factory: bytes, family: str, mb: int, generator: Path) -> bytes:
     """Retain PlatformIO's flash mode, frequency and OTA selection image."""
+    chip = chip_name(family)
     start = 0x1000 if chip == "esp32" else 0
-    check_chip(factory[start:0x8000], chip)
+    check_chip(factory[start:0x8000], family)
     with tempfile.TemporaryDirectory() as tmp:
         src = Path(tmp) / "partitions.csv"
         table = Path(tmp) / "partitions.bin"
@@ -102,17 +108,17 @@ def boot_prefix(factory: bytes, chip: str, mb: int, generator: Path) -> bytes:
                        check=True)
         data = out.read_bytes()
     if len(data) != APP_OFFSET or data[start + 3] >> 4 != mb.bit_length() - 1:
-        raise ValueError(f"incorrect bootloader flash size for {chip} {mb}MB")
+        raise ValueError(f"incorrect bootloader flash size for {family} {mb}MB")
     return data
 
 
-def package_family(chip: str, version: str, build: Path, dist: Path, generator: Path) -> None:
-    boards = {env: mb for env, (family, mb) in presets().items() if family == chip}
+def package_family(family: str, version: str, build: Path, dist: Path, generator: Path) -> None:
+    boards = {env: mb for env, (owner, mb) in presets().items() if owner == family}
     app = (build / "firmware.bin").read_bytes()
     factory = (build / "firmware.factory.bin").read_bytes()
     if factory[APP_OFFSET:] != app:
         raise ValueError(f"factory image does not contain this build at {APP_OFFSET:#x}")
-    check_app(app, chip, min(boards.values()))
+    check_app(app, family, min(boards.values()))
     dist.mkdir(parents=True, exist_ok=True)
     hashes = {}
 
@@ -121,42 +127,42 @@ def package_family(chip: str, version: str, build: Path, dist: Path, generator: 
         (dist / name).write_bytes(data)
         hashes[name] = hashlib.sha256(data).hexdigest()
 
-    emit(f"shared_{chip}", app)
+    emit(f"shared_{family}", app)
     for mb in sorted(set(boards.values())):
-        emit(f"boot_{chip}_{mb}MB", boot_prefix(factory, chip, mb, generator))
+        emit(f"boot_{family}_{mb}MB", boot_prefix(factory, family, mb, generator))
     for env in boards:
         emit(f"preset_{env}", profile_data(env))
-    (dist / f"shared_{chip}-{version}.json").write_text(json.dumps(hashes, indent=2) + "\n")
-    print(f"{chip}: {len(app)} application bytes, {len(boards)} presets")
+    (dist / f"shared_{family}-{version}.json").write_text(json.dumps(hashes, indent=2) + "\n")
+    print(f"{family}: {len(app)} application bytes, {len(boards)} presets")
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--env", required=True, choices=[f"shared_{chip}" for chip in CHIP_IDS])
+    parser.add_argument("--env", required=True, choices=[f"shared_{family}" for family in CHIP_IDS])
     parser.add_argument("--version", required=True)
     parser.add_argument("--out-dir", type=Path, default=Path("dist"))
     parser.add_argument("--usb-preset", help="also print a local USB flash command for this preset")
     args = parser.parse_args()
-    chip = args.env.removeprefix("shared_")
-    if args.usb_preset and presets().get(args.usb_preset, (None,))[0] != chip:
+    family = args.env.removeprefix("shared_")
+    if args.usb_preset and presets().get(args.usb_preset, (None,))[0] != family:
         parser.error("USB preset must belong to the selected family")
     core = Path(os.environ.get("PLATFORMIO_CORE_DIR", Path.home() / ".platformio"))
     packages = Path(os.environ.get("PLATFORMIO_PACKAGES_DIR", core / "packages"))
     workspace = Path(os.environ.get("PLATFORMIO_WORKSPACE_DIR", DEFAULT_INI.parent / ".pio"))
     build = Path(os.environ.get("PLATFORMIO_BUILD_DIR", workspace / "build"))
-    package_family(chip, args.version, build / args.env, args.out_dir,
+    package_family(family, args.version, build / args.env, args.out_dir,
                    packages / "framework-arduinoespressif32/tools/gen_esp32part.py")
     if args.usb_preset:
         from make_webtools_manifest import split_image
 
         mb = presets()[args.usb_preset][1]
         suffix = f"-{args.version}.bin"
-        parts = split_image(args.out_dir, f"boot_{chip}_{mb}MB{suffix}", 0)
+        parts = split_image(args.out_dir, f"boot_{family}_{mb}MB{suffix}", 0)
         parts.extend([
-            {"offset": APP_OFFSET, "path": f"shared_{chip}{suffix}"},
+            {"offset": APP_OFFSET, "path": f"shared_{family}{suffix}"},
             {"offset": profile_offset(mb), "path": f"preset_{args.usb_preset}{suffix}"},
         ])
-        command = ["python", "-m", "esptool", "--chip", chip, "--port", "PORT", "write-flash"]
+        command = ["python", "-m", "esptool", "--chip", chip_name(family), "--port", "PORT", "write-flash"]
         for part in parts:
             command.extend([hex(part["offset"]), str(args.out_dir / part["path"])])
         print(shlex.join(command))

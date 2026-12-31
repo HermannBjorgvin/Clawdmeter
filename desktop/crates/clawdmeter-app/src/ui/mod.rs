@@ -90,6 +90,7 @@ const ASSETS: &[(&str, &[u8])] = bundled![
         "m5sticks3",
         "m5stack_fire",
         "m5stack_core2",
+        "m5stack_cores3",
         "lilygo_t_display_s3",
         "waveshare_lcd_2",
         "waveshare_epaper_154",

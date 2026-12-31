@@ -4,8 +4,9 @@ Run commands from the repository root unless shown otherwise.
 
 ## Build from source
 
-Each chip family has one PlatformIO environment. Choose `shared_esp32`,
-`shared_esp32s3` or `shared_esp32c6` and the exact board ID from
+Each firmware family has one PlatformIO environment. Choose `shared_esp32`,
+`shared_esp32s3` or `shared_esp32c6` (`shared_esp32s3_quad` for an S3 with
+quad PSRAM) and the exact board ID from
 [board_presets.def](../firmware/src/board_presets.def). For example, for
 the Waveshare AMOLED 2.16 with an S3, use the same Python environment as
 [firmware CI](../.github/actions/setup-pio/action.yml).
@@ -71,9 +72,9 @@ Desktop reference images are in
 
 The [release workflow](../.github/workflows/release.yml) accepts tags in the
 form `vMAJOR.MINOR.PATCH` from major 3, with an optional prerelease suffix. It packages
-one application per chip, USB assets, desktop archives, checksums and
+one application per family, USB assets, desktop archives, checksums and
 ESP Web Tools manifests. The v3 desktop uses `manifest-v3.json`. Each row
-names a shared application, a USB boot prefix for the chip and flash size,
+names a shared application, a USB boot prefix for the family and flash size,
 and a 4 KiB board preset. Bluetooth sends only the application.
 
 The desktop accepts firmware in its own SemVer major. The board can still
@@ -106,7 +107,7 @@ Use the frozen bundle or the v3.0.0 release for the last directory.
 See the [porting guide](porting/adding-a-board.md) for the full checklist.
 A new board needs a display-name entry in `tools/ci/make_manifest.py` as
 well as its registry entry and desktop board assets. Firmware CI builds
-three applications, verifies the catalog, exercises the host registry,
+four applications, verifies the catalog, exercises the host registry,
 runs native tests and captures the simulator. Desktop
 CI runs formatting, linting, and workspace tests on Linux, plus core tests
 on macOS and Windows.

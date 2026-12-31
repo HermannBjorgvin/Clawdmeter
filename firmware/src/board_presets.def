@@ -18,7 +18,9 @@ PRESET(esp32c6, waveshare_amoled_216_c6, 16)
 PRESET(esp32c6, waveshare_epaper_154_c6, 16)
 #endif
 
-#if CONFIG_IDF_TARGET_ESP32S3
+#if CONFIG_IDF_TARGET_ESP32S3 && CONFIG_SPIRAM_MODE_QUAD
+PRESET(esp32s3_quad, m5stack_cores3, 16)
+#elif CONFIG_IDF_TARGET_ESP32S3
 PRESET(esp32s3, diy_esp32s3, 4)
 PRESET(esp32s3, m5sticks3, 8)
 PRESET(esp32s3, sensecap_indicator_d1l, 8)
