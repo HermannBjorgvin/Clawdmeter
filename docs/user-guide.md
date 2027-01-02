@@ -592,9 +592,10 @@ and character rules.
 | Secondary, where fitted | By default, send Shift+Tab to the focused window. S3 2.16: GPIO 18; C6 2.16: GPIO 10; LCD-1.54: GPIO 5. |
 | PWR, where software-controlled | Short press: by default, brightness. Hold about 3 seconds and release: clear pairing. |
 
-Each button can do something else. **Controls** on the app's Device page
-shows your board's buttons as keys, in the order they sit on it and under
-their names there (on the 2.16: Left, PWR, Right), each with what it does.
+Each button can do something else. **Controls**, under Buttons on the app's
+Device page, shows your board's buttons as keys, in the order they sit on it
+and under their names there (on the 2.16: Left, PWR, Right), each with what
+it does.
 Click one to change it:
 
 - **Keys**: send Space, Shift+Tab, Tab, Enter or Esc. Space is held while you
@@ -677,7 +678,7 @@ seconds and preserves comments and unknown keys when saving.
 | `poll_interval` | automatic | Override working and no-hooks polling intervals, in seconds. The scheduler enforces at least 120 seconds per account. Quiet and other-account schedules still apply. |
 | `heartbeat_interval` | `60` | Resend cached readings between usage checks. This does not fetch usage. Keep the default unless diagnosing the connection. |
 | `claude_path` | found on `PATH` | Full path to the Claude Code executable, if detection fails. |
-| `update_check` | `on` | Check for firmware and app releases every 6 hours (an hour after a check that couldn't reach GitHub). |
+| `update_check` | `on` | Check for firmware and app releases every 6 hours (an hour after a check that couldn't reach GitHub). Set with **Check for updates** on the Settings page. |
 | `skipped_update` | unset | The app release you chose to skip, such as `v2.5.0`. The sidebar stops mentioning it; a later release is announced again. |
 | `skipped_firmware` | unset | The firmware release you skipped on the Overview, such as `v2.5.0`. The Overview and the Flash item stop mentioning it; the Device page and the tray menu still offer it, and a later release is announced again. |
 | `alert_on` | `permission, question, elicitation` | Which waits alert on the device and tray: `permission`, `question`, `idle`, `elicitation` (MCP input), or `none`. Set on the Hooks page. Other notification types that may need you follow `permission`. |

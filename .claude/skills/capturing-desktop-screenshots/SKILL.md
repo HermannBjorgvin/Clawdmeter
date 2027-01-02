@@ -59,7 +59,7 @@ frames.
 `desktop/docs/screenshots/` is made with this script. File names map to the
 flags (`setup-2-board-shop.png` = `--setup board --shop`,
 `overview-refresh-wait.png` = `--refresh wait`, …). `device.png` is taken
-with `--height 1300` so the settings down to Colors show.
+with `--height 1300` so the Buttons section and all of Colors show.
 `overview-gnome-header.png` is the client-drawn Adwaita header bar: run with
 `CLAWDMETER_DECORATIONS=client CLAWDMETER_BUTTON_LAYOUT=:minimize,maximize,close`
 in the environment. Without the second variable the buttons follow the
