@@ -608,6 +608,9 @@ runs or shows (bar the Accounts page's trial note).
   `porting-a-board` skill.
 - **GPUI gotcha:** don't `observe_window_appearance` on X11 (0.2.2 redraws
   inside the portal callback and panics); the root polls the appearance.
+- **GPUI gotcha:** a bar's track is `.flex()` when its fill has a
+  `relative()` width (`widgets::bar`). In a plain `div()` the fill can end
+  up 0 px wide when text on the page wraps.
 - UI work without hardware: `cargo run -p clawdmeter-app --example demo --
   --page device` opens the window with a fake board, live status and local
   release. Point `HOME`/`XDG_CACHE_HOME` at a scratch dir (it writes there).

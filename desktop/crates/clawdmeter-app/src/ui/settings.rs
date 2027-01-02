@@ -2740,6 +2740,8 @@ fn theme_board(t: &Theme, c: &Palette) -> gpui::Div {
                     // The weekly bar: the fill, and the Fable overlay over it.
                     div()
                         .relative()
+                        // Flex keeps the fill's width, as in `widgets::bar`.
+                        .flex()
                         .w_full()
                         .h(px(5.))
                         .rounded(px(2.))

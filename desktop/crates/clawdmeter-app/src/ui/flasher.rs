@@ -1777,10 +1777,6 @@ impl FlasherView {
                 t,
                 match self.via {
                     Via::Usb => "Keep the USB cable connected until installation finishes.",
-                    // As short as the USB line: a caption that wraps here
-                    // leaves the progress bar above it unpainted (GPUI 0.2
-                    // resolves the bar's relative width against the column's
-                    // text-measuring pass).
                     Via::Bluetooth => "Keep the board on and nearby until installation finishes.",
                 },
             ));
