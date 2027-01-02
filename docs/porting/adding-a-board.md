@@ -12,8 +12,10 @@ against the schematic. Check existing presets and open pull requests first.
 | Unrecognized USB device | Check the port, USB bridge, chip and serial `info` first. A blank board has no saved identity. |
 | New chip family or unsupported memory layout | Check bootloader, memory, USB detection and migration support before proposing a new binary. |
 
-A release has three applications, one each for ESP32, ESP32-S3 and ESP32-C6.
-Stock and DIY presets on the same chip run identical application bytes.
+A release has four applications, one each for ESP32, ESP32-S3, ESP32-S3 with
+quad PSRAM and ESP32-C6. The PSRAM type is fixed at build time, so check
+whether an S3 module has octal or quad PSRAM.
+Stock and DIY presets in the same family run identical application bytes.
 Keep the preset ID stable across releases. It identifies the hardware in
 serial and Bluetooth `env`, the desktop catalog and the USB preset sector.
 
@@ -31,8 +33,8 @@ alone cannot add a second slot.
 | 16 MiB | 2 | 6,400 KiB | Eligible if the checks below pass |
 | 32 MiB | 2 | 12,800 KiB | Eligible if the checks below pass |
 
-- **Build budget.** Every family supports a 4 MiB preset, so the final raw
-  `firmware.bin` must fit **3,145,728 bytes** even when adding a 32 MiB
+- **Build budget.** Every family but `esp32s3_quad` supports a 4 MiB preset, and
+  all build to that limit: the final raw `firmware.bin` must fit **3,145,728 bytes** even when adding a 32 MiB
   board. Compare actual file sizes before and after adding drivers or
   assets. Leave room for growth. The single-slot layout lets the app grow
   beyond 2 MiB. All DIY controllers use this layout, even on larger modules.
@@ -66,6 +68,7 @@ Choose a reference with the same chip, memory and display bus. Use the
 | --- | --- |
 | Classic ESP32 without PSRAM | `esp32_2432s024c`, `esp32_2432s028r` |
 | Classic ESP32 with PSRAM | `m5stack_core2`, `m5stack_fire` |
+| S3 with quad PSRAM | `m5stack_cores3` |
 | QSPI AMOLED with software rotation | `waveshare_amoled_216` |
 | Two panel revisions and an IO expander | `waveshare_amoled_18` |
 | C6 without PSRAM | `waveshare_amoled_216_c6`, `waveshare_amoled_18_c6` |
@@ -90,7 +93,8 @@ of required [HAL functions](hal-contract.md) for absent peripherals.
    sound, and capability sources. Release reset lines and enable power
    rails before initializing the display or touch controller.
 4. Add `PRESET(esp32s3, my_board, 16)` to the matching chip section of
-   `firmware/src/board_presets.def`, using the real chip and flash size in MiB.
+   `firmware/src/board_presets.def`, using the real chip and flash size in MiB
+   (`esp32s3_quad` for an S3 with quad PSRAM).
    Keep the row on its own line with the spacing shown. Register the same
    ID in [the app and release catalog](#include-the-board-in-the-app-and-docs).
 5. Run the [port checks](#verify-a-port) and package the family using the
@@ -140,7 +144,7 @@ Changes to this shared driver can affect all three chip families.
 ## Verify a port
 
 Run these checks from the repository root, replacing the build target
-with the affected family. Build all three for shared code or asset changes.
+with the affected family. Build all four for shared code or asset changes.
 
 ```bash
 pio run -d firmware -e shared_esp32s3

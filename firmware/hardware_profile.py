@@ -14,8 +14,8 @@ if any(target.startswith("upload") for target in COMMAND_LINE_TARGETS):
     )
 
 src = Path(env.subst("$PROJECT_SRC_DIR"))
-family = env.BoardConfig().get("build.mcu")
-if env["PIOENV"] != "shared_" + family:
+family = env["PIOENV"].removeprefix("shared_")
+if family.partition("_")[0] != env.BoardConfig().get("build.mcu"):
     raise ValueError(f"Unexpected hardware environment: {env['PIOENV']}")
 
 rows = (src / "board_presets.def").read_text().splitlines()

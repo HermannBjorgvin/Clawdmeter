@@ -139,7 +139,7 @@ int main(int argc, char** argv) {
     assert(argc == 5);
     const char* expected = argv[1];
     const auto mb = atoi(argv[2]);
-    assert(!strcmp(CLAWD_ENV, "shared_" CONFIG_IDF_TARGET));
+    assert(!strcmp(CLAWD_ENV, "shared_" CLAWD_FAMILY));
     assert(!board_select(nullptr) && !board_select("") && !board_select(argv[3]));
     assert(fread(record, 1, sizeof(record), stdin) == sizeof(record));
     char board[profile::MAX_ID + 1];

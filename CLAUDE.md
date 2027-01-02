@@ -24,7 +24,8 @@ Nested `CLAUDE.md` files load when you read or edit a file in their folder.
 
 ## Boards
 
-Build a chip family with `shared_esp32`, `shared_esp32s3` or `shared_esp32c6`.
+Build a chip family with `shared_esp32`, `shared_esp32s3`, `shared_esp32c6` or,
+for S3 boards with quad PSRAM, `shared_esp32s3_quad`.
 The IDs below are presets in `firmware/src/board_presets.def`. Use those IDs
 for serial and BLE `env`, desktop lookup and USB `--usb-preset`.
 Every family has a 3 MiB application limit. Single-slot layouts, DIY
@@ -60,6 +61,7 @@ before adding a board, driver or large asset.
 | `m5sticks3` | M5Stack M5StickS3 | ST7789P3 SPI 135×240, no touch, M5PM1 PMIC, ES8311 chime |
 | `m5stack_fire` | M5Stack FIRE | ESP32 (classic, no S3), ILI9342C SPI 320×240, no touch, 3 buttons, IP5306 |
 | `m5stack_core2` | M5Stack Core2 (v1.0 / v1.1) | ESP32 (classic), ILI9342C SPI 320×240, FT6336U touch + 3 touch buttons, AXP192 or AXP2101 detected at boot, NS4168 I2S speaker |
+| `m5stack_cores3` | M5Stack CoreS3 SE | ILI9342C or E SPI 320×240, FT6336U touch, AXP2101, AW9523B expander, AW88298 I2S speaker; quad PSRAM (`shared_esp32s3_quad`) |
 | `lilygo_t_display_s3` | LILYGO T-Display S3 (non-touch) | ST7789 i80 parallel 170×320, BOOT + a PWR-role key |
 | `waveshare_lcd_2` | Waveshare ESP32-S3-Touch-LCD-2 | ST7789T3 SPI 240×320, CST816D touch, no usable buttons |
 | `waveshare_epaper_154` | Waveshare ESP32-S3-ePaper-1.54 | SSD1681 e-paper 200×200, no touch, `minimal_ui` |
@@ -77,8 +79,8 @@ The latter share `firmware/src/boards/diy_esp32/catalog.def` with the desktop.
 ## Build and test
 
 ```bash
-pio run -d firmware                                  # three families and the simulator
-pio run -d firmware -e shared_esp32s3                # all S3 presets
+pio run -d firmware                                  # four families and the simulator
+pio run -d firmware -e shared_esp32s3                # all S3 presets but the quad PSRAM ones
 pio test -d firmware -e native                       # host tests; always pass -e native
 pio run -d firmware -e sim && (cd firmware && .pio/build/sim/program)   # simulator (SDL2 dev files)
 python3 firmware/test/registry/run.py                 # simulated preset selection and migration

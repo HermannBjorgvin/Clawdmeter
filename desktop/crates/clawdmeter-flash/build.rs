@@ -84,9 +84,12 @@ fn main() {
     for line in fs::read_to_string(presets).unwrap().lines().map(str::trim) {
         if let Some(args) = line.strip_prefix("PRESET(") {
             let fields = args.strip_suffix(')').unwrap().split(',').map(str::trim).collect::<Vec<_>>();
-            let [chip, env, mb] = fields.as_slice() else { panic!("bad preset {line}") };
+            let [family, env, mb] = fields.as_slice() else { panic!("bad preset {line}") };
+            let chip = family.split('_').next().unwrap();
             let migrate = migrations.contains(env);
-            rows += &format!("Preset {{ env: {env:?}, chip: {chip:?}, flash_mb: {mb}, migrate: {migrate} }},");
+            rows += &format!(
+                "Preset {{ env: {env:?}, chip: {chip:?}, family: {family:?}, flash_mb: {mb}, migrate: {migrate} }},"
+            );
         }
     }
     fs::write(out.join("presets.rs"), rows + "]").unwrap();

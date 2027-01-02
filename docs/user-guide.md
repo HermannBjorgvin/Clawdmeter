@@ -183,8 +183,8 @@ new version once the board reconnects. Expect a minute or a few, depending
 on the computer's Bluetooth. Pairing and settings are kept.
 
 - The **Device** page shows **Updates over Bluetooth** next to the
-  connection for a board that takes them; its **Update firmware** button
-  opens Flash.
+  connection for a board that takes them, unless it's plugged in over USB;
+  its **Update firmware** button opens Flash.
 - The first firmware with Bluetooth updates has to be installed over USB.
   Until then the Flash page says so under the USB prompt.
 - The two Sunton boards (ESP32-2432S024C and ESP32-2432S028R) and the
@@ -219,8 +219,12 @@ on the computer's Bluetooth. Pairing and settings are kept.
 Pair **Clawdmeter** in your computer's Bluetooth settings. It appears as a
 keyboard because its buttons send key presses.
 
-- Linux: use the desktop Bluetooth settings, or run `bluetoothctl`, then
-  `scan on`, `pair <MAC>`, and `trust <MAC>`.
+- GNOME: Settings → Bluetooth → **Clawdmeter**.
+- KDE Plasma: System Settings → Bluetooth → **Pair Device…** (**Add New
+  Device…** before 6.2) → Clawdmeter.
+- Other Linux desktops, in a terminal: `bluetoothctl`, then `scan on`,
+  `pair <address>` and `trust <address>`, with the address `scan on` shows
+  for Clawdmeter.
 - macOS: System Settings → Bluetooth → **Connect** next to Clawdmeter.
 - Windows: Settings → Bluetooth & devices → Add device → Bluetooth → Clawdmeter.
 
@@ -232,10 +236,12 @@ connecting to arbitrary nearby devices.
 Up to three computers can be paired, and all three connected at once. The first
 one pairs right away. For each further one, hold PWR for about 3 seconds and
 release: the board shows "Ready to pair" for two minutes, or until a computer
-has paired. Hold it again to go back earlier. On boards without a
-software-controlled PWR button, such as the LCD-4, turn off Bluetooth on the
-connected computers for a moment, then hold a finger on the pairing hint for
-five seconds.
+has paired. Hold it again to go back earlier. The screen follows the hold:
+**keep holding...**, then **Release now**. It also says when you let go too early
+or held too long (6 seconds or more), which changes nothing. On boards without a
+software-controlled PWR button, such as the LCD-4, whose PWR key resets the
+board, turn off Bluetooth on the connected computers for a moment, then hold a
+finger on the pairing hint for five seconds.
 
 The board follows one computer at a time: its usage, its settings, and the
 buttons go to it. A new Claude prompt, an alert, a changed device setting or a
@@ -613,9 +619,10 @@ and character rules.
 | Secondary, where fitted | By default, send Shift+Tab to the focused window. S3 2.16: GPIO 18; C6 2.16: GPIO 10; LCD-1.54: GPIO 5. |
 | PWR, where software-controlled | Short press: by default, brightness. Hold about 3 seconds and release: [pair another computer](#more-than-one-computer). |
 
-Each button can do something else. **Controls** on the app's Device page
-shows your board's buttons as keys, in the order they sit on it and under
-their names there (on the 2.16: Left, PWR, Right), each with what it does.
+Each button can do something else. **Controls**, under Buttons on the app's
+Device page, shows your board's buttons as keys, in the order they sit on it
+and under their names there (on the 2.16: Left, PWR, Right), each with what
+it does.
 Click one to change it:
 
 - **Keys**: send Space, Shift+Tab, Tab, Enter or Esc. Space is held while you
@@ -638,10 +645,10 @@ Click one to change it:
   such as Teams' Ctrl+Space; otherwise they are tapped.
 
 PWR can only tap: a short press registers when you let go, so it has no
-Hold switch, and volume doesn't repeat on it. Holding PWR to clear the
-pairing works whatever its action. On boards without a touchscreen, the
-first press of BOOT (or of PWR, if it's the only button) during an alert
-dismisses the alert instead.
+Hold switch, and volume doesn't repeat on it. Holding PWR to
+[pair another computer](#more-than-one-computer) works whatever its action.
+On boards without a touchscreen, the first press of BOOT (or of PWR, if it's
+the only button) during an alert dismisses the alert instead.
 
 The board sends key positions as on a US keyboard, and your computer reads
 them with its own layout. The app records the character a key types and
@@ -697,7 +704,7 @@ seconds and preserves comments and unknown keys when saving.
 | `poll_interval` | automatic | Override working and no-hooks polling intervals, in seconds. The scheduler enforces at least 120 seconds per account. Quiet and other-account schedules still apply. |
 | `heartbeat_interval` | `60` | Resend cached readings between usage checks. This does not fetch usage. Keep the default unless diagnosing the connection. |
 | `claude_path` | found on `PATH` | Full path to the Claude Code executable, if detection fails. |
-| `update_check` | `on` | Check for firmware and app releases every 6 hours (an hour after a check that couldn't reach GitHub). |
+| `update_check` | `on` | Check for firmware and app releases every 6 hours (an hour after a check that couldn't reach GitHub). Set with **Check for updates** on the Settings page. |
 | `skipped_update` | unset | The app release you chose to skip, such as `v2.5.0`. The sidebar stops mentioning it; a later release is announced again. |
 | `skipped_firmware` | unset | The firmware release you skipped on the Overview, such as `v2.5.0`. The Overview and the Flash item stop mentioning it; the Device page and the tray menu still offer it, and a later release is announced again. |
 | `alert_on` | `permission, question, elicitation` | Which waits alert on the device and tray: `permission`, `question`, `idle`, `elicitation` (MCP input), or `none`. Set on the Hooks page. Other notification types that may need you follow `permission`. |
@@ -720,10 +727,14 @@ Two sources are used per account:
   stored (the macOS Keychain, or `.credentials.json` in the account folder).
   Clawdmeter only reads that token; it never refreshes it. When it has
   expired or is refused, Clawdmeter runs `claude -p /usage` instead, which
-  renews it and sends no message. A rate-limited answer pauses that
-  account's checks until exactly when the server says, across restarts and
-  whatever asks (Refresh now included), because asking during the pause
-  makes it longer; the app shows "Usage paused by Anthropic until HH:MM".
+  renews it and sends no message. When it can't be renewed any more, the app
+  asks you to sign in: run `claude` in a terminal, then `/login`. A Claude
+  Code too old to report usage this way has to be updated. The app looks again
+  after 10, 20, then 30 minutes, when you use a signed-out account again (with
+  the hooks installed), or when you press Refresh. A rate-limited answer
+  pauses that account's checks until exactly when the server says, across
+  restarts and whatever asks (Refresh now included), because asking during the
+  pause makes it longer; the app shows "Usage paused by Anthropic until HH:MM".
   Other misses retry after 10, 20, then 30 minutes. Without any readable
   sign-in it falls back to `claude -p /usage`.
 
@@ -746,8 +757,8 @@ folders, then the copy the Claude desktop app downloads for itself (the newest
 version under its `claude-code` folder: `~/.config/Claude/claude-code` on
 Linux, verified; `~/Library/Application Support/Claude/claude-code` on macOS
 and `%APPDATA%\Claude\claude-code` on Windows, from the desktop app's code).
-Settings → Advanced and the Accounts page say which one is in use. Without
-Claude Code, usage still updates every 12 minutes from the usage endpoint.
+Settings → Advanced says which one is in use. Without Claude Code, usage still
+updates every 12 minutes from the usage endpoint.
 
 A Codex account is read from the endpoint the Codex CLI uses
 (`chatgpt.com/backend-api/wham/usage`) with the sign-in in its `auth.json`,

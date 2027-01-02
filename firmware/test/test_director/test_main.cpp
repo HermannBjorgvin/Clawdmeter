@@ -4,6 +4,7 @@
 //   pio test -d firmware -e native -f test_director
 #include <unity.h>
 #include "fake_world.h"
+#include <initializer_list>
 #include "../../src/clawd_director.cpp"
 
 static const uint32_t TICK_MS = 10;
@@ -299,6 +300,22 @@ static void test_tap_face_off_absorbs_the_tap_but_keeps_the_screensaver(void) {
     assert_one_clawd();
 }
 
+// A PWR hold over the pairing hint: the face leaves, whether a tap or the
+// screensaver brought it, and stays away.
+static void test_show_meters_sends_the_face_away(void) {
+    for (const char* beat : { "peek", "screensaver" }) {
+        fresh_director();
+        TEST_ASSERT_TRUE(director_debug(beat));
+        run_for(4000);
+        TEST_ASSERT_TRUE_MESSAGE(fake_on_screen().face, beat);
+        director_show_meters();
+        run_for(1500);
+        TEST_ASSERT_FALSE_MESSAGE(fake_on_screen().face, beat);
+        TEST_ASSERT_EQUAL(ROOM_METERS, director_room());
+        assert_one_clawd();
+    }
+}
+
 static void test_longer_screensaver_waits_longer(void) {
     fresh_director();
     director_set_screensaver(30);                 // 3x the fast tuning's 15 s
@@ -459,6 +476,7 @@ int main(int, char**) {
     RUN_TEST(test_fuzz_one_clawd_at_every_attention_animation);
     RUN_TEST(test_screensaver_off_keeps_the_face_away);
     RUN_TEST(test_tap_face_off_absorbs_the_tap_but_keeps_the_screensaver);
+    RUN_TEST(test_show_meters_sends_the_face_away);
     RUN_TEST(test_longer_screensaver_waits_longer);
     RUN_TEST(test_tap_face_off_mid_peek_hop);
     RUN_TEST(test_screensaver_off_during_attention_from_the_screensaver);

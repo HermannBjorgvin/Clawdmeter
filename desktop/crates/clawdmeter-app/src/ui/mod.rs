@@ -90,6 +90,7 @@ const ASSETS: &[(&str, &[u8])] = bundled![
         "m5sticks3",
         "m5stack_fire",
         "m5stack_core2",
+        "m5stack_cores3",
         "lilygo_t_display_s3",
         "waveshare_lcd_2",
         "waveshare_epaper_154",
@@ -460,7 +461,7 @@ pub fn command(paths: &Paths, cmd: AppCommand) {
 
 /// Text for "the daemon isn't running" banners.
 pub fn not_running_text() -> SharedString {
-    "Start Clawdmeter from your app menu, or run clawdmeter in a terminal.".into()
+    "Start Clawdmeter from your apps or a terminal.".into()
 }
 
 /// Run blocking work off the UI thread, then hand the result to the view.

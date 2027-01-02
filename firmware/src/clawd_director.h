@@ -39,10 +39,10 @@ bool director_take_dismissed(void);         // an alert ended on the device sinc
 // tapping the aquarium: the face comes up, curious, for a while (a tap on it
 // sends it back); anywhere else it means "show me the meters".
 void director_tap(int x);
-// While on, the panel is the pairing control (the touch-hold re-pair on
-// boards without a PWR button): a tap on the meters still counts as you
-// being here and dismisses an alert, but Clawd doesn't peek, so the hint
-// stays in view for the hold.
+// While on, the pairing hint is in use (the touch-hold re-pair on boards
+// without a PWR button; elsewhere a PWR hold and the 8 s its result shows):
+// a tap on the meters still counts as you being here and dismisses an alert,
+// but Clawd doesn't peek, so the hint stays in view.
 void director_set_pairing_touch(bool on);
 // A physical button press: you're here. `main_button` is BOOT, or the PWR
 // key on a board whose only button it is. On a board without a touchscreen
@@ -50,8 +50,8 @@ void director_set_pairing_touch(bool on);
 // then skips the button's normal action, push to talk or brightness);
 // otherwise false.
 bool director_button(bool main_button);
-// Drops the face or a show for something the meters' place is needed for (the
-// pairing screens). An alert stays.
+// "Show me the meters", or the pairing screens in their place: whatever is in
+// front of them (face, performer) leaves. An alert stays up.
 void director_show_meters(void);
 // Apply a liveliness level (clawd_policy.h) now: the tuning changes, and
 // what the new level rules out (a show, the screensaver, idle acts, a

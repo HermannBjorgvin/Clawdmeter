@@ -348,11 +348,26 @@ Per account (`probe.rs`, `oauth.rs`):
   a Keychain token; an expired or refused one stays that error (a refused one
   backs off), and none reads as signed out. A relative folder in the config
   is under home.
+- **`/usage` with no limits after that** (`probe::ask_cli`) is judged by the
+  sign-in it leaves behind. Claude Code empties one whose renewal is refused:
+  that is `NotLoggedIn` ("sign in" on every surface, `{"ok":false}` to the
+  device). A subscription's header with the token still expired is
+  `NotRenewed` (offline: backs off). Everything else stays `NoUsageLines`:
+  Bedrock and `apiKeyHelper` folders print the same cost summary as a
+  signed-out one, and an `apiKeyHelper` folder's old expired sign-in is
+  emptied too, so `other_sign_in` reads the folder's `settings.json`.
+  "Unknown skill: usage" is `TooOld`: that Claude Code (2.1.40 and 2.1.80, not
+  2.1.215) has no `/usage` with `-p`, signed in or not.
+- **Signed out or too old** (`UsageError::needs_user`): every look runs the
+  CLI, which leaves a transcript in the account folder, so `retry_at` spaces
+  them 10, 20, then 30 min. Unlike a backoff it doesn't hold back a refresh,
+  and a prompt or tool event from a signed-out account ends it.
 - **The probe must never start a window** (owner's rule). `choose_source`
   allows it only when the last known five-hour reset is more than 5 min away,
   or a prompt/tool event from that account came after it, within 5 h
   (events.log carries the config dir, from the hook input's
-  `transcript_path`). A window that ends with no activity since becomes
+  `transcript_path`). While the account is signed out such an event doesn't
+  count: the prompt failed. A window that ends with no activity since becomes
   "not started" with no call. Anything uncertain (first run, unattributed
   activity, near a reset) uses the idle source, which sends no message.
   Spend-capped accounts always use the idle source, and so do accounts with
@@ -498,6 +513,9 @@ runs or shows (bar the Accounts page's trial note).
   `Page::Update` has no sidebar item: the "Update available" pill
   (`widgets::update_pill`) in the footer and beside the Settings heading
   opens it.
+  The Device page groups its fields under `widgets::section_title`s: Buttons
+  (hidden on a board with none), Look, Clawd, Sleep, Sounds, Board. App-wide
+  settings such as Check for updates go on the Settings page.
   Pages are `crate::Page`; `Page::parse` also accepts the old
   `background`/`flasher`/`status`/`alerts` names.
 - The window saves settings through `ui::settings::write_settings`, which
@@ -573,7 +591,8 @@ runs or shows (bar the Accounts page's trial note).
   Older firmware (no INFO) gets a line
   about installing over USB once; a single-slot board, "USB only". The
   Device page names the board and version from INFO while it's connected
-  (not "last detected") and adds an "Updates over Bluetooth" pill; its
+  (not "last detected") and adds an "Updates over Bluetooth" pill, unless
+  the board is on USB; its
   Update firmware button opens the Flash page. A failed install shows its
   reason on the Flash step (USB or Bluetooth).
 - The wizard reuses the flasher (`FlashMode::Setup`: no step header,
@@ -608,6 +627,9 @@ runs or shows (bar the Accounts page's trial note).
   `porting-a-board` skill.
 - **GPUI gotcha:** don't `observe_window_appearance` on X11 (0.2.2 redraws
   inside the portal callback and panics); the root polls the appearance.
+- **GPUI gotcha:** a bar's track is `.flex()` when its fill has a
+  `relative()` width (`widgets::bar`). In a plain `div()` the fill can end
+  up 0 px wide when text on the page wraps.
 - UI work without hardware: `cargo run -p clawdmeter-app --example demo --
   --page device` opens the window with a fake board, live status and local
   release. Point `HOME`/`XDG_CACHE_HOME` at a scratch dir (it writes there).

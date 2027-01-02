@@ -58,7 +58,7 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-// ILI9342C / ILI9342E bring-up for M5Stack's Core-family panels (FIRE, Core2).
+// ILI9342C / ILI9342E bring-up for M5Stack's Core-family panels (FIRE, Core2, CoreS3 SE).
 // Include from a board's display.cpp after board.h and <Arduino_GFX_Library.h>.
 //
 // Arduino_ILI9342's own init is Adafruit's generic ILI9341 list: it never
@@ -166,6 +166,10 @@ __attribute__((unused)) static const char* ili9342_variant_name(Ili9342Variant v
 // The read is framed loosely: the 16 bits after the command are searched for
 // both expected values (low 7 bits, as M5GFX compares them) at one offset.
 
+#if CONFIG_IDF_TARGET_ESP32S3
+#include <driver/gpio.h>
+#endif
+
 static void ili_bb_byte(uint8_t v) {
     for (int i = 7; i >= 0; --i) {
         digitalWrite(LCD_MOSI, (v >> i) & 1);
@@ -194,8 +198,20 @@ static uint16_t ili_bb_read(uint8_t cmd, uint8_t index) {
     digitalWrite(LCD_DC, LOW);
     ili_bb_byte(cmd);
     digitalWrite(LCD_DC, HIGH);
-    pinMode(LCD_MOSI, INPUT);
     uint16_t v = 0;
+#if CONFIG_IDF_TARGET_ESP32S3
+    // The CoreS3 SE reads all ones with the sequence below. Turn the line
+    // round with the GPIO driver and sample before each rising edge.
+    gpio_set_direction((gpio_num_t)LCD_MOSI, GPIO_MODE_INPUT);
+    for (int i = 0; i < 16; ++i) {
+        delayMicroseconds(1);
+        v = (uint16_t)((v << 1) | (digitalRead(LCD_MOSI) ? 1 : 0));
+        digitalWrite(LCD_SCLK, HIGH);
+        delayMicroseconds(1);
+        digitalWrite(LCD_SCLK, LOW);
+    }
+#else
+    pinMode(LCD_MOSI, INPUT);
     for (int i = 0; i < 16; ++i) {
         digitalWrite(LCD_SCLK, HIGH);
         delayMicroseconds(1);
@@ -203,6 +219,7 @@ static uint16_t ili_bb_read(uint8_t cmd, uint8_t index) {
         digitalWrite(LCD_SCLK, LOW);
         delayMicroseconds(1);
     }
+#endif
     digitalWrite(LCD_CS, HIGH);
     pinMode(LCD_MOSI, OUTPUT);
     delayMicroseconds(2);

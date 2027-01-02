@@ -72,32 +72,30 @@ impl std::fmt::Display for DeviceError {
         match self {
             DeviceError::PermissionDenied { port } if cfg!(target_os = "linux") => write!(
                 f,
-                "No permission to open {port}. Add yourself to the dialout group (uucp on Arch): \
-                 sudo usermod -aG dialout $USER, then log out and back in."
+                "No permission to open {port}. Run sudo usermod -aG dialout $USER (on Arch, uucp), then log out and \
+                 back in."
             ),
             DeviceError::PermissionDenied { port } => write!(f, "Permission denied for {port}."),
             DeviceError::Busy { port } => {
-                write!(f, "{port} is in use. Close the serial monitor or other app using it, then retry.")
+                write!(f, "{port} is in use by another app, such as a serial monitor.")
             }
-            DeviceError::Disconnected => write!(f, "The board disconnected. Reconnect USB and retry."),
+            DeviceError::Disconnected => write!(f, "The board disconnected."),
             DeviceError::NoBootloader(_) => {
-                write!(f, "The board didn't respond. Unplug it, hold BOOT while you plug it back in, then try again.")
+                write!(f, "The board didn't respond. Unplug it, then hold BOOT while you plug it back in.")
             }
             DeviceError::WrongChip { found, expected } => write!(
                 f,
-                "This board has an {}, but that firmware is for an {}. Go back and pick your board again.",
-                pretty_chip(found),
-                pretty_chip(expected)
+                "That firmware is for an {}, not an {}. Go back and pick another.",
+                pretty_chip(expected),
+                pretty_chip(found)
             ),
             DeviceError::Profile(e) => f.write_str(e),
             DeviceError::Serial(e) => write!(f, "Couldn't talk to the board ({e})."),
-            DeviceError::Flash(e) => write!(f, "Flashing stopped ({e}). Unplug the board, plug it back in and retry."),
+            DeviceError::Flash(e) => write!(f, "Flashing stopped ({e}). Reconnect the board and retry."),
             DeviceError::NotUsb(p) => write!(f, "{p} isn't a USB serial port."),
-            DeviceError::NotConfirmed { found: None, .. } => write!(
-                f,
-                "The firmware was written, but the board didn't answer after restarting. Unplug it and plug it \
-                 back in; if it still doesn't come up, flash it again."
-            ),
+            DeviceError::NotConfirmed { found: None, .. } => {
+                write!(f, "Firmware written, but the board didn't answer. Unplug it and plug it back in.")
+            }
             DeviceError::NotConfirmed { expected, found: Some(info) } => write!(
                 f,
                 "The board restarted, but it reports {} firmware instead of {expected}. Flash it again.",
@@ -606,7 +604,8 @@ fn write_and_confirm(
     // NoResetNoStub: espflash's own end-of-write reset is skipped, so the
     // chip is reset exactly once, by `restart_into_app`.
     let mut f = connect(port, ResetAfterOperation::NoResetNoStub)?;
-    let got = chip_id(f.chip());
+    let chip = f.chip();
+    let got = chip_id(chip);
     if got != board.chip_id() {
         let _ = f.connection().reset();
         return Err(DeviceError::WrongChip { found: got, expected: board.chip_id() });
@@ -638,7 +637,7 @@ fn write_and_confirm(
     let mut cb = Progress { report: &mut progress, segments: table, current: (0, 0), units: 1 };
     f.write_bins_to_flash(&segments, &mut cb).map_err(|e| DeviceError::Flash(e.to_string()))?;
     progress(FlashProgress::Done);
-    restart_into_app(&mut f)?;
+    restart_into_app(f.connection(), chip)?;
     // Close the port so the restarted board's USB device is free to
     // re-enumerate (and nothing holds the old node open).
     drop(f);
@@ -673,17 +672,23 @@ const S3_FORCE_DOWNLOAD_BOOT: u32 = 0x1;
 
 /// Leave the flasher stub and boot the new app, with a single reset.
 ///
-/// The reset is the USB-Serial-JTAG hard reset: an RTS pulse with DTR low,
-/// which the chip's USB-Serial-JTAG controller turns into a chip-wide
-/// digital reset (reset reason `USB_UART_CHIP_RESET`). That is esptool's
-/// default `--after hard-reset` for both the S3 and the C6 on this port and
-/// is how the board recovers when it is reset by hand. It reinitializes the
-/// whole digital system, the Bluetooth controller and modem included; the
-/// app redoes PHY/RF calibration on boot.
+/// On the C6 that is the USB-Serial-JTAG hard reset: an RTS pulse with DTR
+/// low, which the chip's USB-Serial-JTAG controller turns into a core reset
+/// (reset reason `USB_UART_CHIP_RESET`), esptool's default
+/// `--after hard-reset`. It reinitializes the whole digital system, the
+/// Bluetooth controller and modem included; the app redoes PHY/RF
+/// calibration on boot. A USB-UART bridge pulses EN instead.
 ///
-/// Not the RTC watchdog reset (`--after watchdog-reset`): esptool only uses
-/// it on the S3 for USB-OTG, espflash doesn't support it on the C6, and
-/// esptool notes it can make the C6's USB-Serial-JTAG port disappear.
+/// A core reset doesn't read the strapping pins again, so a board plugged in
+/// with BOOT held would restart into download mode. The S3 on this port gets
+/// the RTC watchdog's system reset instead (`--after watchdog-reset`), which
+/// does read them. `can_rtc_wdt_reset` asks `GPIO_STRAP` whether GPIO0 was
+/// low, but entering download mode over USB clears that bit too, so in
+/// practice every S3 install over native USB restarts this way.
+///
+/// Not on the C6: esptool turned the watchdog reset off there because it can
+/// make the USB-Serial-JTAG port disappear. After BOOT was held, a C6 needs
+/// unplugging.
 ///
 /// Exactly once matters: `Flasher::write_bins_to_flash` with the default
 /// `ResetAfterOperation::HardReset` already pulses RTS when the write ends;
@@ -693,13 +698,22 @@ const S3_FORCE_DOWNLOAD_BOOT: u32 = 0x1;
 /// On the S3, `FORCE_DOWNLOAD_BOOT` is cleared first, as esptool's
 /// `ESP32S3ROM.hard_reset` does, so the reset can't fall back into the ROM
 /// downloader (espressif/arduino-esp32#6762).
-fn restart_into_app(f: &mut Flasher) -> Result<(), DeviceError> {
-    if f.chip() == Chip::Esp32s3 {
-        if let Err(e) = f.connection().write_reg(S3_RTC_CNTL_OPTION1, 0, Some(S3_FORCE_DOWNLOAD_BOOT)) {
+fn restart_into_app(conn: &mut Connection, chip: Chip) -> Result<(), DeviceError> {
+    if chip == Chip::Esp32s3 {
+        if let Err(e) = conn.write_reg(S3_RTC_CNTL_OPTION1, 0, Some(S3_FORCE_DOWNLOAD_BOOT)) {
             log::debug!("could not clear FORCE_DOWNLOAD_BOOT: {e}");
         }
+        if conn.usb_pid() == USB_JTAG_PID && chip.can_rtc_wdt_reset(conn).unwrap_or(false) {
+            // No USB reset after an error here: the watchdog may be running,
+            // and a second reset would land in the first boot. Waiting for
+            // the firmware tells whether it restarted.
+            if let Err(e) = chip.rtc_wdt_reset(conn) {
+                log::debug!("watchdog reset: {e}");
+            }
+            return Ok(());
+        }
     }
-    f.connection().reset().map_err(|e| DeviceError::Flash(e.to_string()))
+    conn.reset().map_err(|e| DeviceError::Flash(e.to_string()))
 }
 
 // Native USB may disappear twice, once after flashing and once after the
@@ -930,7 +944,7 @@ mod tests {
     #[test]
     fn unconfirmed_flash_copy() {
         let e = DeviceError::NotConfirmed { expected: "waveshare_amoled_216".into(), found: None };
-        assert!(e.to_string().starts_with("The firmware was written, but the board didn't answer"));
+        assert_eq!(e.to_string(), "Firmware written, but the board didn't answer. Unplug it and plug it back in.");
         let info = FirmwareInfo {
             env: "waveshare_amoled_18".into(),
             ver: "1.0".into(),
@@ -1054,6 +1068,80 @@ mod tests {
         assert!(native_port(&ports, "").is_none());
     }
 
+    /// Restart a `chip` on USB product `pid` whose `GPIO_STRAP` reads
+    /// `strap`. Its loader answers over a pseudo-terminal. Returns the
+    /// register writes, and whether the USB reset was used: a pseudo-terminal
+    /// has no RTS line, so that one fails.
+    #[cfg(unix)]
+    fn restart(chip: Chip, pid: u16, strap: u32) -> (Vec<(u32, u32)>, bool) {
+        use serialport::SerialPort as _;
+        const GPIO_STRAP: u32 = 0x6000_4038;
+        let (mut board, host) = serialport::TTYPort::pair().unwrap();
+        board.set_timeout(Duration::from_secs(5)).unwrap();
+        let loader = std::thread::spawn(move || {
+            let (mut writes, mut packet) = (Vec::new(), Vec::new());
+            let mut byte = [0];
+            while board.read_exact(&mut byte).is_ok() {
+                if byte[0] != 0xC0 {
+                    packet.push(byte[0]);
+                    continue;
+                }
+                // One SLIP frame. No register or value here needs an escape.
+                let frame = std::mem::take(&mut packet);
+                let word = |at: usize| u32::from_le_bytes(frame[at..at + 4].try_into().unwrap());
+                let value = match frame.get(1) {
+                    // READ_REG
+                    Some(0x0A) if word(8) == GPIO_STRAP => strap,
+                    Some(0x0A) => 0,
+                    // WRITE_REG
+                    Some(0x09) => {
+                        writes.push((word(8), word(12)));
+                        0
+                    }
+                    _ => continue,
+                };
+                let mut reply = vec![0xC0, 1, frame[1], 2, 0];
+                reply.extend(value.to_le_bytes());
+                reply.extend([0, 0, 0xC0]);
+                board.write_all(&reply).unwrap();
+            }
+            writes
+        });
+        let usb = UsbPortInfo { vid: ESPRESSIF_VID, pid, serial_number: None, manufacturer: None, product: None };
+        let after = ResetAfterOperation::NoResetNoStub;
+        let mut conn = Connection::new(host, usb, after, ResetBeforeOperation::DefaultReset, 115_200);
+        let usb_reset = restart_into_app(&mut conn, chip).is_err();
+        drop(conn);
+        (loader.join().unwrap(), usb_reset)
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn an_s3_in_download_mode_restarts_with_its_watchdog() {
+        // GPIO0 was low when the strapping pins were last read. An RTS reset
+        // doesn't read them again, so it would land in download mode again.
+        let (writes, usb_reset) = restart(Chip::Esp32s3, USB_JTAG_PID, 0);
+        assert!(!usb_reset, "the USB reset leaves the board in download mode");
+        let registers: Vec<u32> = writes.iter().map(|w| w.0).collect();
+        // The forced download boot is cleared, then the watchdog is unlocked,
+        // timed, started and locked again.
+        assert_eq!(registers, [S3_RTC_CNTL_OPTION1, 0x6000_80B0, 0x6000_809C, 0x6000_8098, 0x6000_80B0]);
+        // Enabled, with the chip reset that reads the strapping pins again.
+        assert_eq!(writes[3].1 & (1 << 31 | 1 << 8), 1 << 31 | 1 << 8);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn other_boards_keep_the_usb_reset() {
+        let cleared = vec![(S3_RTC_CNTL_OPTION1, 0)];
+        // BOOT read as released: the USB reset starts the app.
+        assert_eq!(restart(Chip::Esp32s3, USB_JTAG_PID, 1 << 3), (cleared.clone(), true));
+        // A USB-UART bridge resets through EN, which reads the pins again.
+        assert_eq!(restart(Chip::Esp32s3, 0x7523, 0), (cleared, true));
+        // The watchdog can take the C6's USB port down.
+        assert_eq!(restart(Chip::Esp32c6, USB_JTAG_PID, 0), (vec![], true));
+    }
+
     #[test]
     fn replacing_a_board_on_the_same_adapter_stops_the_write() {
         assert!(check_identity("aa", Some("aa")).is_ok());
@@ -1141,10 +1229,7 @@ mod tests {
         assert_eq!(pretty_chip("esp32s3"), "ESP32-S3");
         assert_eq!(pretty_chip("esp32"), "ESP32");
         let e = DeviceError::WrongChip { found: "esp32c6".into(), expected: "esp32s3".into() };
-        assert_eq!(
-            e.to_string(),
-            "This board has an ESP32-C6, but that firmware is for an ESP32-S3. Go back and pick your board again."
-        );
+        assert_eq!(e.to_string(), "That firmware is for an ESP32-S3, not an ESP32-C6. Go back and pick another.");
         let p = DeviceError::PermissionDenied { port: "/dev/ttyACM0".into() }.to_string();
         // Only Linux has a group to join; elsewhere the message names the port.
         if cfg!(target_os = "linux") {

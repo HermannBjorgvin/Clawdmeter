@@ -144,7 +144,7 @@ const CUSTOM: [BoardInfo; 3] = [
 ];
 
 /// The ready-made boards shown in the shop.
-pub const BOARDS: [BoardInfo; 33] = [
+pub const BOARDS: [BoardInfo; 34] = [
     BoardInfo {
         env: "waveshare_amoled_216",
         name: "AMOLED 2.16",
@@ -482,6 +482,19 @@ pub const BOARDS: [BoardInfo; 33] = [
         pwr_button: true,
         orientation: Orientation::NONE,
         buttons: &[(Button::Primary, "A"), (Button::Pwr, "B"), (Button::Secondary, "C")],
+    },
+    BoardInfo {
+        env: "m5stack_cores3",
+        name: "M5Stack CoreS3 SE",
+        product: "M5Stack CoreS3 SE",
+        width: 320,
+        height: 240,
+        buy_url: "https://shop.m5stack.com/products/m5stack-cores3-se-iot-controller-w-o-battery-bottom",
+        summary: "320×240 · touch · power button",
+        chip: "ESP32-S3",
+        pwr_button: true,
+        orientation: Orientation::NONE,
+        buttons: &[(Button::Pwr, "Power")],
     },
     BoardInfo {
         env: "m5sticks3",

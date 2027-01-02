@@ -137,7 +137,6 @@ static bool parse_json(const char* json, UsageData* out) {
 static HostControl hosts = { HOST_NONE };
 static UsageData host_data[HOST_SLOTS];   // each computer's last numbers
 static uint32_t host_data_ms[HOST_SLOTS];  // when each last sent anything
-static bool ready_shown = false;          // "Ready to pair" covers the meters
 
 // The `unpair` serial command: forget every bonded host and advertise again,
 // so another computer (or this one, after removing the device) can pair.
@@ -147,7 +146,6 @@ static void clear_pairing(void) {
     host_control_clear(&hosts);
     for (UsageData& d : host_data) d.ok = false;
     ble_open_pairing();
-    ready_shown = true;
     ui_set_pair_hint(PAIR_HINT_READY);
 }
 
@@ -159,10 +157,10 @@ static void toggle_pairing(const char* why) {
     if (ble_pairing_open()) {
         device_console().printf("Pair: closed (%s)\n", why);
         ble_close_pairing();
+        ui_set_pair_hint(PAIR_HINT_NORMAL);
         return;
     }
     const bool open = ble_open_pairing();
-    ready_shown = open;
     device_console().printf("Pair: %s (%s)\n", open ? "open" : "no place left", why);
     ui_set_pair_hint(open ? PAIR_HINT_READY : PAIR_HINT_FULL);
 }
@@ -460,11 +458,17 @@ enum pair_state_t { PAIR_IDLE, PAIR_PENDING, PAIR_ARMED };
 static pair_state_t pair_state        = PAIR_IDLE;
 static uint32_t     pair_long_seen_ms = 0;
 
+// What the hint goes back to when a hold comes to nothing.
+static PairHint pair_hint_rest(void) { return ble_pairing_open() ? PAIR_HINT_READY : PAIR_HINT_NORMAL; }
+
 static void pair_tick(void) {
     // The update screen takes the button. Drain the edges so a hold doesn't
     // arm once it's gone.
     if (ota_ui_visible()) {
-        if (pair_state != PAIR_IDLE) device_console().println("Pair: cancelled, a firmware update is on screen");
+        if (pair_state != PAIR_IDLE) {
+            device_console().println("Pair: cancelled, a firmware update is on screen");
+            ui_set_pair_hint(pair_hint_rest());
+        }
         pair_state = PAIR_IDLE;
         (void)power_hal_pwr_long_pressed();
         (void)power_hal_pwr_released();
@@ -475,6 +479,10 @@ static void pair_tick(void) {
         pair_long_seen_ms = millis();
         (void)power_hal_pwr_released();  // drain any stale release edge
         device_console().println("PWR long-press: hold to ~3s then release to pair");
+        ui_set_pair_hint(PAIR_HINT_HOLDING);
+        // Bring the hint into view: light a dark panel, send the face away.
+        (void)idle_consume_wake_press();
+        director_show_meters();
         return;
     }
     if (pair_state == PAIR_IDLE) return;
@@ -484,6 +492,7 @@ static void pair_tick(void) {
             toggle_pairing("PWR hold");
         } else {
             device_console().println("Pair: released too early — cancelled");
+            ui_set_pair_hint(PAIR_HINT_EARLY);
         }
         pair_state = PAIR_IDLE;
         return;
@@ -493,9 +502,11 @@ static void pair_tick(void) {
     if (pair_state == PAIR_PENDING && held >= PAIR_ARM_AFTER_LONG_MS) {
         pair_state = PAIR_ARMED;
         device_console().println("Pair: armed — release to pair");
+        ui_set_pair_hint(PAIR_HINT_RELEASE);
     } else if (pair_state == PAIR_ARMED && held >= PAIR_DISARM_AFTER_LONG_MS) {
         pair_state = PAIR_IDLE;  // power-off territory; don't pair
         device_console().println("Pair: disarmed (holding toward power-off)");
+        ui_set_pair_hint(PAIR_HINT_LATE);
     }
 }
 
@@ -504,9 +515,13 @@ static void pair_tick(void) {
 static PairHold touch_hold = { PAIR_HOLD_UP, false, 0 };
 
 static void touch_pair_tick(void) {
-    if (board_caps().has_pwr_button) return;
-    // Taps on the hint don't make Clawd peek (the face would cover it).
-    director_set_pairing_touch(ui_pair_hint_visible());
+    const bool pwr = board_caps().has_pwr_button;
+    // Taps don't make Clawd peek (the face would cover the hint) while the
+    // hint is the control, or while a PWR hold runs and the hint says how it
+    // went.
+    director_set_pairing_touch(pair_state != PAIR_IDLE ||
+                               (ui_pair_hint_visible() && (!pwr || ui_pair_hint_answering())));
+    if (pwr) return;
     const bool enabled = ui_pair_hint_visible() && director_room() == ROOM_METERS && !idle_is_asleep() &&
                          !ota_ui_visible();   // the update screen covers the hint
     switch (pair_hold_step(&touch_hold, enabled, touch_down, millis())) {
@@ -516,7 +531,7 @@ static void touch_pair_tick(void) {
         break;
     case PAIR_HOLD_CANCEL:
         device_console().println("Pair: touch hold released early, cancelled");
-        ui_set_pair_hint(ble_pairing_open() ? PAIR_HINT_READY : PAIR_HINT_NORMAL);
+        ui_set_pair_hint(pair_hint_rest());
         break;
     case PAIR_HOLD_FIRE:
         toggle_pairing("touch hold");
@@ -524,13 +539,6 @@ static void touch_pair_tick(void) {
     case PAIR_HOLD_NONE:
         break;
     }
-}
-
-// Back to the meters once a computer has paired, or pairing timed out or was closed.
-static void pair_hint_tick(void) {
-    if (!ready_shown || ble_pairing_open()) return;
-    ready_shown = false;
-    ui_set_pair_hint(PAIR_HINT_NORMAL);
 }
 
 // A button's configured action (button_action.h). On press it taps the keys,
@@ -773,7 +781,7 @@ void loop() {
 
         pair_tick();
         touch_pair_tick();
-        pair_hint_tick();
+        ui_set_pairing_open(ble_pairing_open());
     }
 
     ble_state_t bs = ble_get_state();

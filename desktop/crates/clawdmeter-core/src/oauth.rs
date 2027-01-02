@@ -141,7 +141,22 @@ pub fn read_token(config_dir: &Path, home: &Path, now: i64) -> Option<Token> {
     }
 }
 
+/// Claude Code emptied the account's stored sign-in: it does that when a
+/// renewal is refused, and only `/login` fills it again. Looks where
+/// [`read_token`] does, at the copy Claude Code uses.
+pub fn sign_in_emptied(config_dir: &Path, home: &Path) -> bool {
+    let keychain = if cfg!(target_os = "macos") { keychain_blob(config_dir, home) } else { None };
+    keychain
+        .or_else(|| std::fs::read_to_string(config_dir.join(".credentials.json")).ok())
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .is_some_and(|v| v["claudeAiOauth"]["accessToken"] == "")
+}
+
 fn keychain_token(config_dir: &Path, home: &Path) -> Option<Token> {
+    parse_credentials(&keychain_blob(config_dir, home)?)
+}
+
+fn keychain_blob(config_dir: &Path, home: &Path) -> Option<String> {
     let user = std::env::var("USER").ok().filter(|u| !u.is_empty()).unwrap_or_else(|| "claude-code-user".into());
     let out = std::process::Command::new("security")
         .args(["find-generic-password", "-a", &user, "-w", "-s", &keychain_service(config_dir, home)])
@@ -152,7 +167,7 @@ fn keychain_token(config_dir: &Path, home: &Path) -> Option<Token> {
     if !out.status.success() {
         return None;
     }
-    parse_credentials(&decode_keychain(&String::from_utf8_lossy(&out.stdout)))
+    Some(decode_keychain(&String::from_utf8_lossy(&out.stdout)))
 }
 
 fn window(v: Option<&Value>, pct_key: &str) -> Option<Window> {

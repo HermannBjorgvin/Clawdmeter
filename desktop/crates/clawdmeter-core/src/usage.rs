@@ -36,7 +36,7 @@ use std::time::{Duration, Instant};
 use chrono::{DateTime, Datelike, Duration as ChronoDuration, NaiveDate, NaiveTime, TimeZone, Utc};
 use chrono_tz::Tz;
 
-use crate::backoff::Backoff;
+use crate::backoff::{Backoff, BACKOFF_STEPS};
 
 /// One usage window (session or week).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -274,8 +274,12 @@ pub enum UsageError {
     Timeout,
     /// The CLI exited non-zero or printed something that isn't its JSON.
     BadOutput(String),
-    /// The CLI says this account needs `/login`.
+    /// This account needs `/login`: the CLI says so, or it emptied the stored
+    /// sign-in ([`crate::probe`]).
     NotLoggedIn(String),
+    /// The `claude` that was run has no `/usage` with `-p`, signed in or not
+    /// ("Unknown skill: usage": 2.1.40 and 2.1.80 say so).
+    TooOld,
     /// The account isn't on a subscription plan (API key billing).
     NotSubscription,
     /// The text had neither a session nor a week line. In practice this is
@@ -295,6 +299,9 @@ pub enum UsageError {
     /// The account's OAuth token has expired; Claude Code refreshes it, we
     /// don't.
     TokenExpired,
+    /// `/usage` printed no limits and left the expired token as it was:
+    /// Claude Code couldn't renew it, as when it's offline.
+    NotRenewed,
     /// The usage endpoint refused the token (401 / 403).
     TokenRejected,
     /// The usage endpoint couldn't be reached.
@@ -308,6 +315,7 @@ impl std::fmt::Display for UsageError {
             UsageError::Timeout => write!(f, "claude /usage timed out"),
             UsageError::BadOutput(e) => write!(f, "unexpected claude output: {e}"),
             UsageError::NotLoggedIn(e) => write!(f, "not logged in: {e}"),
+            UsageError::TooOld => write!(f, "this claude is too old for /usage with -p"),
             UsageError::NotSubscription => write!(f, "account is not on a subscription plan"),
             UsageError::NoUsageLines(e) => write!(f, "no usage lines in /usage output: {e}"),
             UsageError::RateLimited { retry_after_secs } => {
@@ -316,6 +324,7 @@ impl std::fmt::Display for UsageError {
             UsageError::Throttled { retry_after_secs: Some(s) } => write!(f, "usage endpoint 429, retry-after {s}s"),
             UsageError::Throttled { retry_after_secs: None } => write!(f, "usage endpoint 429"),
             UsageError::TokenExpired => write!(f, "OAuth token expired; waiting for Claude Code to refresh it"),
+            UsageError::NotRenewed => write!(f, "claude /usage didn't renew the expired OAuth token"),
             UsageError::TokenRejected => write!(f, "usage endpoint refused the OAuth token"),
             UsageError::Offline(e) => write!(f, "usage endpoint unreachable: {e}"),
         }
@@ -341,10 +350,18 @@ impl UsageError {
             UsageError::Timeout
                 | UsageError::BadOutput(_)
                 | UsageError::NoUsageLines(_)
+                | UsageError::NotRenewed
                 | UsageError::RateLimited { .. }
                 | UsageError::Throttled { .. }
                 | UsageError::Offline(_)
         )
+    }
+
+    /// Only the user can end it (sign in, update Claude Code): tried again on
+    /// its own ever more rarely ([`AccountState::retry_at`]), but a refresh
+    /// isn't held back as it is by a backoff.
+    pub fn needs_user(&self) -> bool {
+        self.is_auth() || *self == UsageError::TooOld
     }
 
     /// A 429 from the usage endpoint (ours, or Claude Code's).
@@ -373,7 +390,7 @@ impl UsageError {
             UsageError::NoUsageLines(_) => format!("Codex didn't report a usage limit for this account. {again}"),
             UsageError::TokenExpired => "Codex's sign-in has expired. Running Codex renews it.".into(),
             UsageError::TokenRejected => {
-                format!("OpenAI refused Codex's sign-in. Running Codex or codex login renews it. {again}")
+                format!("OpenAI refused Codex's sign-in. Run Codex or codex login. {again}")
             }
             UsageError::Offline(_) => format!("Couldn't reach OpenAI. {again}"),
             e => e.user_message(retry_in),
@@ -392,14 +409,18 @@ impl UsageError {
             UsageError::Timeout => format!("Claude Code took too long to answer. {again}"),
             UsageError::BadOutput(_) => format!("Couldn't read Claude Code's usage response. {again}"),
             UsageError::NotLoggedIn(_) => "Sign in to Claude Code for this account folder.".into(),
+            UsageError::TooOld => "This Claude Code is too old to report usage. Update it.".into(),
             UsageError::NotSubscription => "This account doesn't report subscription usage limits.".into(),
             UsageError::NoUsageLines(_) => format!("No usage data was returned. {again}"),
             UsageError::RateLimited { .. } | UsageError::Throttled { .. } => {
-                format!("Usage requests are temporarily limited. {again}")
+                format!("Usage requests are limited. {again}")
             }
             UsageError::TokenExpired | UsageError::TokenRejected => {
                 "Waiting for Claude Code to renew its sign-in. Using Claude Code or the Claude desktop app renews it."
                     .into()
+            }
+            UsageError::NotRenewed => {
+                format!("Claude Code couldn't renew its sign-in. {again} If this keeps up, sign in to it again.")
             }
             UsageError::Offline(_) => format!("Couldn't reach Claude. {again}"),
         }
@@ -455,7 +476,7 @@ pub fn parse_cli_output(stdout: &str, now: DateTime<Utc>) -> Result<UsageReading
     // Lines first: a hint like "/login" elsewhere in a good answer must not
     // turn it into an error.
     match parse_usage_text(result, now) {
-        Err(e) if is_error && !e.is_auth() => Err(UsageError::BadOutput(snippet(result))),
+        Err(e) if is_error && !e.needs_user() => Err(UsageError::BadOutput(snippet(result))),
         other => other,
     }
 }
@@ -520,6 +541,8 @@ pub fn parse_usage_text(text: &str, now: DateTime<Utc>) -> Result<UsageReading, 
     }
     if matched {
         Ok(r)
+    } else if text.contains("Unknown skill: usage") {
+        Err(UsageError::TooOld)
     } else {
         Err(classify_auth(text).unwrap_or_else(|| UsageError::NoUsageLines(snippet(text))))
     }
@@ -1038,6 +1061,10 @@ pub struct AccountState {
     pub first_activity: Option<i64>,
     /// Consecutive probe misses (see [`crate::probe::PROBE_MISS_LIMIT`]).
     pub probe_misses: u32,
+    /// After a miss only the user can end ([`UsageError::needs_user`]): when
+    /// to look again unasked. Each look runs the whole CLI, which leaves a
+    /// transcript behind, so they get rarer like the backoff's.
+    pub retry_at: Option<i64>,
 }
 
 impl AccountState {
@@ -1053,10 +1080,7 @@ impl AccountState {
             crate::probe::ProbeRun::NotRun => {}
         }
         match polled.result {
-            Err(e) if !polled.idle => {
-                self.misses = self.misses.saturating_add(1);
-                self.last_error = Some(e);
-            }
+            Err(e) if !polled.idle => self.miss(now, e),
             // The endpoint stays parked until it answers itself or the pause
             // runs out, so a probe answer without five_hour can't send the
             // fallback into a 429 block (which the server would lengthen).
@@ -1107,11 +1131,18 @@ impl AccountState {
                 self.backoff.on_success();
             }
             Err(e) => {
-                self.misses = self.misses.saturating_add(1);
                 self.back_off(now, &e);
-                self.last_error = Some(e);
+                self.miss(now, e);
             }
         }
+    }
+
+    /// Count a failed poll.
+    fn miss(&mut self, now: i64, e: UsageError) {
+        let step = BACKOFF_STEPS[(self.misses as usize).min(BACKOFF_STEPS.len() - 1)];
+        self.retry_at = e.needs_user().then_some(now + step);
+        self.misses = self.misses.saturating_add(1);
+        self.last_error = Some(e);
     }
 
     /// Keep a good reading: everything [`AccountState::record`] does with
@@ -1144,6 +1175,7 @@ impl AccountState {
         }
         self.misses = 0;
         self.last_error = None;
+        self.retry_at = None;
     }
 
     /// Three misses in a row (or never read at all after three tries), or a
@@ -1152,8 +1184,12 @@ impl AccountState {
         self.misses >= STALE_AFTER_MISSES || (self.misses > 0 && self.age(now).is_some_and(|a| a > STALE_AFTER_SECS))
     }
 
-    /// Note prompt or tool activity from this account at `ts`.
+    /// Note prompt or tool activity from this account at `ts`. A signed-out
+    /// one in use again has probably signed in: look soon.
     pub fn note_activity(&mut self, ts: i64) {
+        if matches!(self.last_error, Some(UsageError::NotLoggedIn(_))) {
+            self.retry_at = None;
+        }
         if self.first_activity.is_none() && crate::probe::anchor(self).is_some_and(|a| ts > a) {
             self.first_activity = Some(ts);
         }
@@ -1397,7 +1433,7 @@ mod tests {
         assert_eq!(rl.user_message(Some(590)), "No usage data was returned. Trying again in about 10 minutes.");
         assert_eq!(
             UsageError::RateLimited { retry_after_secs: 30 }.user_message(Some(45)),
-            "Usage requests are temporarily limited. Trying again in about 1 minute."
+            "Usage requests are limited. Trying again in about 1 minute."
         );
         assert_eq!(rl.user_message(None), "No usage data was returned. Retrying.");
         assert_eq!(

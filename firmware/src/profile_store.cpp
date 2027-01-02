@@ -83,7 +83,7 @@ bool ota_profile(const esp_partition_t* running, bool pending) {
     esp_restart();
 }
 
-const char* profile_store_marker() { return "CM-SHARED-1:" CONFIG_IDF_TARGET; }
+const char* profile_store_marker() { return "CM-SHARED-1:" CLAWD_FAMILY; }
 
 void profile_store_init() {
     const auto* running = esp_ota_get_running_partition();

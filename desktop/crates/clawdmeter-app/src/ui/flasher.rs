@@ -736,8 +736,11 @@ impl FlasherView {
                         }
                         if let (Some(expected), Some(actual)) = (v.selected_controller, &chip) {
                             if expected.chip() != actual.chip {
-                                v.error = Some(format!("This port has an {}. Choose the port for your {} or go back to change the controller.",
-                                    device::pretty_chip(&actual.chip), expected.name()));
+                                v.error = Some(format!(
+                                    "This port has an {}, not an {}. Choose another port or controller.",
+                                    device::pretty_chip(&actual.chip),
+                                    expected.name()
+                                ));
                                 return;
                             }
                         }
@@ -756,7 +759,7 @@ impl FlasherView {
                             if v.can_wire() {
                                 v.edit_wiring(cx);
                             } else {
-                                v.error = Some("Use an ESP32, ESP32-S3 or ESP32-C6 with at least 4 MB of flash and a matching custom image.".into());
+                                v.error = Some("No custom firmware fits this board. It takes an ESP32, ESP32-S3 or ESP32-C6 with at least 4 MB of flash.".into());
                             }
                             return;
                         }
@@ -1039,12 +1042,11 @@ impl FlasherView {
         let Some(u) = update else {
             let error = match self.bt_seen_at {
                 None if sent.elapsed() > BT_PICKUP => {
-                    "Clawdmeter didn't start the update. Check that it's running and the board is connected, then \
-                     retry."
+                    "The update didn't start. Check that Clawdmeter is running and the board connected."
                 }
                 Some(t) if t.elapsed() > BT_LOST => {
-                    "Clawdmeter stopped reporting the update. Check that it's running. Unless the update finished, \
-                     the board keeps the firmware it had."
+                    "Lost track of the update. Check that Clawdmeter is running. An unfinished update leaves the old \
+                     firmware in place."
                 }
                 _ => return,
             };
@@ -1060,7 +1062,7 @@ impl FlasherView {
                 "confirming" => self.log.push("Waiting for the update to be allowed on the board…".into()),
                 "sending" => self.log.push("Sending firmware over Bluetooth…".into()),
                 "verifying" => self.log.push("Checking the firmware on the board…".into()),
-                "restarting" => self.log.push("Waiting for the board to restart and confirm its preset…".into()),
+                "restarting" => self.log.push("Waiting for the board to restart…".into()),
                 _ => {}
             }
             self.bt_state = Some(u.state.clone());
@@ -1205,13 +1207,8 @@ impl FlasherView {
             Some(Err(e)) => e.clone(),
         };
         let (me1, me2) = (cx.entity().downgrade(), cx.entity().downgrade());
-        let text = if none_yet {
-            format!("{msg} If you have a release folder, open its manifest-v3.json to flash from it.")
-        } else {
-            msg
-        };
         Some(
-            notice(t, if none_yet { Tone::Plain } else { Tone::Warn }, text).child(
+            notice(t, if none_yet { Tone::Plain } else { Tone::Warn }, msg).child(
                 div()
                     .flex()
                     .gap(px(8.))
@@ -1233,9 +1230,9 @@ impl FlasherView {
         // still takes over, as always.
         let bluetooth = self.mode == FlashMode::Page && self.bluetooth_board().is_some();
         let (title, usb) = if bluetooth {
-            ("Update your board", "Or connect the board with a USB data cable. A charge-only cable won't work.")
+            ("Update your board", self.bluetooth_target().map(|_| "Or connect it over USB."))
         } else {
-            ("Connect your board", "Connect the board with a USB data cable. A charge-only cable won't work.")
+            ("Connect your board", None)
         };
         let mut d = div()
             .flex()
@@ -1253,7 +1250,7 @@ impl FlasherView {
             d = d.child(div().w_full().pb(px(4.)).child(c));
         }
         d = d
-            .child(div().max_w(px(420.)).text_center().child(para(t, usb)))
+            .children(usb.map(|s| div().max_w(px(420.)).text_center().child(para(t, s))))
             .child(pill(t, "Waiting for USB", if bluetooth { Tone::Plain } else { Tone::Accent }))
             .child(
                 div()
@@ -1290,12 +1287,11 @@ impl FlasherView {
         let Some((env, have, offer)) = self.bluetooth_board() else {
             let why = match live.device_ota {
                 Some(false) if live.device_ota_slot.unwrap_or(0) > 0 => {
-                    "The board's firmware is newer than this app's Bluetooth updates. Update Clawdmeter on this \
-                     computer first, or install over USB."
+                    "To update this board over Bluetooth, update Clawdmeter first."
                 }
                 Some(false) => "The connected board updates over USB only.",
                 // Firmware from before Bluetooth updates: no INFO.
-                None => "Install the latest firmware over USB. Supported boards can then update over Bluetooth.",
+                None => "After this install over USB, supported boards update over Bluetooth.",
                 Some(true) if matches!(self.source, Some(Ok(_))) => {
                     "Use USB to install this release on the connected board."
                 }
@@ -1312,29 +1308,14 @@ impl FlasherView {
         // that can't tell it went fine).
         let (text, action) = match offer {
             Offer::Update => (
-                format!(
-                    "{name} is connected over Bluetooth and runs {have}. {latest} can be installed without a cable."
-                ),
+                format!("{name} is connected and runs {have}."),
                 Some((format!("Update to {latest}"), ButtonKind::Primary)),
             ),
-            Offer::Reinstall => (
-                format!("{name} is connected over Bluetooth and already runs {have}."),
-                Some((format!("Reinstall {latest}"), ButtonKind::Small)),
-            ),
-            Offer::Older => (
-                format!(
-                    "{name} is connected over Bluetooth and runs {have}, which is newer than the latest release, \
-                     {latest}. To go back to {latest}, install it over USB."
-                ),
-                None,
-            ),
-            Offer::Local => (
-                format!(
-                    "{name} is connected over Bluetooth and runs a local build ({have}). To install {latest}, \
-                     use USB."
-                ),
-                None,
-            ),
+            Offer::Reinstall => {
+                (format!("{name} already runs {have}."), Some((format!("Reinstall {latest}"), ButtonKind::Small)))
+            }
+            Offer::Older => (format!("{name} runs {have}. To go back to {latest}, use USB."), None),
+            Offer::Local => (format!("{name} runs a local build ({have}). To install {latest}, use USB."), None),
         };
         let me = cx.entity().downgrade();
         Some(
@@ -1412,10 +1393,7 @@ impl FlasherView {
             return d.child(p);
         }
         if self.probing {
-            return d.child(para(
-                t,
-                "Checking board details. A board without Clawdmeter firmware may restart into its bootloader.",
-            ));
+            return d.child(para(t, "The board may restart while it's checked."));
         }
         let latest = self.source.as_ref().and_then(|s| s.as_ref().ok()).map(Source::version).unwrap_or_default();
         if self.error.is_some() && self.candidates.is_empty() {
@@ -1430,24 +1408,22 @@ impl FlasherView {
                 if self.saved_profile().is_none() {
                     String::new()
                 } else if up_to_date {
-                    "Firmware is up to date. Reinstalling keeps the wiring saved on this board.".into()
+                    "Firmware is up to date. Reinstalling keeps the saved wiring.".into()
                 } else {
-                    "The update keeps the display and wiring saved on this board.".into()
+                    "The update keeps the saved display and wiring.".into()
                 }
             }
             (Some(_), _) if up_to_date => {
-                format!("Firmware is up to date ({latest}). Continue, or reinstall if needed.")
+                format!("Firmware is up to date ({latest}).")
             }
-            (Some(i), _) if self.pick.as_deref() == Some(i.env.as_str()) => {
-                "Identified from its Clawdmeter firmware. Wrong board? Pick the one on your desk.".to_string()
-            }
+            (Some(i), _) if self.pick.as_deref() == Some(i.env.as_str()) => String::new(),
             (Some(_), _) => "It gets the firmware you picked, not the one it runs now.".to_string(),
-            (None, 1) => "One board in this release matches the detected chip.".to_string(),
-            (None, n) if n > 1 => format!("{n} boards match this chip. Select the model on your desk."),
+            (None, 1) => "One board matches this chip.".to_string(),
+            (None, n) if n > 1 => format!("{n} boards match this chip."),
             _ => String::new(),
         };
         if let Some(name) = self.unlisted.as_ref().filter(|_| !self.candidates.is_empty()) {
-            let text = format!("This release doesn’t list the board this one reports ({name}). If it’s a new model, update Clawdmeter first.");
+            let text = format!("This release has no firmware for {name}. Update Clawdmeter if the board is new.");
             d = d.child(notice(t, Tone::Warn, text));
         }
         if !hint.is_empty() {
@@ -1539,11 +1515,7 @@ impl FlasherView {
         let requires_wiring = self.pick.as_deref().is_some_and(diy::is_custom) && self.saved_profile().is_none();
         if self.can_wire() {
             if requires_wiring {
-                d = d.child(notice(
-                    t,
-                    Tone::Warn,
-                    "This board has no readable wiring profile. Check the display and pins before installing.",
-                ));
+                d = d.child(notice(t, Tone::Warn, "Couldn't read this board's wiring. Check the display and pins."));
             } else {
                 d = d.child(self.custom_link(t, cx, true));
             }
@@ -1777,19 +1749,11 @@ impl FlasherView {
                 t,
                 match self.via {
                     Via::Usb => "Keep the USB cable connected until installation finishes.",
-                    // As short as the USB line: a caption that wraps here
-                    // leaves the progress bar above it unpainted (GPUI 0.2
-                    // resolves the bar's relative width against the column's
-                    // text-measuring pass).
                     Via::Bluetooth => "Keep the board on and nearby until installation finishes.",
                 },
             ));
         if confirming && self.flashing {
-            d = d.child(notice(
-                t,
-                Tone::Accent,
-                "The board asks before installing anything: tap its screen, or press one of its buttons twice.",
-            ));
+            d = d.child(notice(t, Tone::Accent, "Tap the board's screen, or press one of its buttons twice."));
         }
         // Cancel stops the transfer; once the board has the whole image and
         // checks it, there's nothing left to stop.
@@ -1846,15 +1810,19 @@ impl FlasherView {
                 "Firmware installed"
             }))
             .when(self.picked().is_some_and(diy::is_custom), |d| {
-                d.child(div().max_w(px(440.)).text_center().child(para(t,
-                    "Display profile verified. If the screen stays blank, reconnect over USB and check the display and wiring in Flash.")))
+                d.child(
+                    div()
+                        .max_w(px(440.))
+                        .text_center()
+                        .child(para(t, "Screen blank? Reconnect USB and check the wiring in Flash.")),
+                )
             })
             .child(div().max_w(px(440.)).text_center().child(para(
                 t,
                 if self.connected {
                     "Bluetooth connected."
                 } else {
-                    "If the board isn't paired yet, choose Clawdmeter in your Bluetooth settings."
+                    "Not paired yet? Choose Clawdmeter in your Bluetooth settings."
                 },
             )))
             .when(!self.connected, |d| d.child(pill(t, "Waiting for Bluetooth connection", Tone::Accent)))
@@ -1979,6 +1947,7 @@ fn firmware_candidates(manifest: &Manifest, env: &str) -> (Vec<String>, usize) {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Mutex;
 
     use gpui::{Modifiers, TestAppContext, VisualTestContext};
@@ -1997,11 +1966,12 @@ pub(crate) mod tests {
         flash_mb: Option<u32>,
         probes: Mutex<usize>,
         profile: Mutex<Option<Profile>>,
+        unplugged: AtomicBool,
     }
 
     impl FlashHardware for FakeBoard {
         fn ports(&self) -> Vec<String> {
-            if self.bridge {
+            if self.bridge || self.unplugged.load(Ordering::Relaxed) {
                 Vec::new()
             } else {
                 vec!["/dev/fake0".into()]
@@ -2683,6 +2653,46 @@ pub(crate) mod tests {
             ..Default::default()
         };
         ipc::write_status(paths, &snap).unwrap();
+    }
+
+    // A board that is on Bluetooth and then plugged in: Bluetooth is offered
+    // only until USB takes over, and the install goes over USB.
+    #[gpui::test]
+    fn a_board_connected_both_ways_updates_over_usb(cx: &mut TestAppContext) {
+        let (manifest, paths) = release_dir("both-ways");
+        write_live(&paths, None);
+        let hw = Arc::new(FakeBoard { unplugged: AtomicBool::new(true), ..Default::default() });
+        *hw.reports.lock().unwrap() = Some(FirmwareInfo {
+            env: "waveshare_amoled_18".into(),
+            ver: "2.9.0".into(),
+            rev: String::new(),
+            link: String::new(),
+        });
+        let (p, fake) = (paths.clone(), hw.clone());
+        let (view, cx) = cx.add_window_view(move |_, cx| {
+            let mut v = FlasherView::with_hardware(p, Some(manifest), fake, cx);
+            v.set_active(true, cx);
+            v
+        });
+        cx.executor().advance_clock(REFRESH * 4);
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| assert!(v.step == Step::Connect && v.bluetooth_board().is_some()));
+
+        hw.unplugged.store(false, Ordering::Relaxed);
+        cx.executor().advance_clock(REFRESH * 4);
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| {
+            assert!(v.bluetooth_board().is_some(), "still on Bluetooth too");
+            assert!(v.step == Step::Identify, "the page with the Bluetooth offer is gone");
+            assert_eq!(v.pick.as_deref(), Some("waveshare_amoled_18"));
+        });
+        click(cx, "continue");
+        click(cx, "flash");
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| assert!(v.step == Step::Done && v.via() == Via::Usb, "log: {:?}", v.log));
+        assert_eq!(hw.flashed.lock().unwrap().as_ref().map(|f| f.0.as_str()), Some("/dev/fake0"));
+        assert!(ipc::load_firmware_request(&paths).is_none(), "nothing sent over Bluetooth");
+        let _ = std::fs::remove_dir_all(&paths.home);
     }
 
     #[gpui::test]

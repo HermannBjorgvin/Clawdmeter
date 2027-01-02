@@ -27,7 +27,7 @@ Release checks:
 - [ ] python3 -m unittest discover -s tools/ci/tests
 - [ ] Run python3 firmware/test/registry/run.py
 - [ ] Check the final raw applications fit the smallest 3 MiB slots
-- [ ] Verify three application hashes and a distinct USB preset per board in manifest-v3.json
+- [ ] Verify four application hashes and a distinct USB preset per board in manifest-v3.json
 - [ ] Verify the configured legacy pin and its original manifest.json, filenames and hashes
 - [ ] Confirm hardware coverage for USB setup and eligible Bluetooth upgrades, including rollback
 - [ ] Packaging changed? Run the local checks below
@@ -53,7 +53,7 @@ tag=v3.0.0
 dist=$(mktemp -d)
 dist=$(cd "$dist" && pwd)
 export PLATFORMIO_BUILD_FLAGS="-DCLAWD_VERSION=\\\"${tag}\\\""
-for family in shared_esp32 shared_esp32s3 shared_esp32c6; do
+for family in shared_esp32 shared_esp32s3 shared_esp32s3_quad shared_esp32c6; do
     pio run -d firmware -e "$family"
     python tools/ci/merge_firmware.py --env "$family" --version "$tag" --out-dir "$dist"
 done
@@ -74,10 +74,10 @@ Keep USB-only presets out of Bluetooth update offers.
 
 The release workflow publishes the following assets.
 
-- `shared_<chip>-<tag>.bin` holds one raw application per chip, built with
+- `shared_<family>-<tag>.bin` holds one raw application per family, built with
   `CLAWD_VERSION` set to the tag. All presets in a family share that file.
 - `manifest-v3.json` (schema 2) identifies each preset, its application at
-  `0x10000`, a USB boot prefix for its chip and flash layout, and a 4 KiB
+  `0x10000`, a USB boot prefix for its family and flash layout, and a 4 KiB
   preset sector. Each asset has an offset, size and SHA-256 digest.
 - `webtools-<env>.json` installs a stock board with the same application
   and preset. Two boot prefix segments leave NVS untouched on updates.

@@ -537,10 +537,8 @@ impl UpdateView {
         let list = div().flex().flex_col().gap(px(12.));
         match &self.notes {
             Notes::Unloaded | Notes::Loading => list.child(para(t, "Loading the release notes.")),
-            Notes::Failed => list.child(para(t, "Couldn't load the release notes. They are on the GitHub page.")),
-            Notes::Ready(notes) if notes.is_empty() => {
-                list.child(para(t, "No release notes were found. See the GitHub page."))
-            }
+            Notes::Failed => list.child(para(t, "Couldn't load the release notes. They're on GitHub.")),
+            Notes::Ready(notes) if notes.is_empty() => list.child(para(t, "No release notes found.")),
             Notes::Ready(notes) => list.children(notes.iter().map(|n| release_card(t, n))),
         }
     }
@@ -676,9 +674,9 @@ impl Render for UpdateView {
             let detail = if !self.offer {
                 format!("Version {} is a local build, so it isn't offered releases.", crate::version())
             } else if !self.checks {
-                "\"Check for updates\" is off in Settings, so the app doesn't look for releases.".to_owned()
+                "Turn on \"Check for updates\" on the Device page.".to_owned()
             } else {
-                format!("The update check has found no release newer than {}.", crate::version())
+                format!("No release newer than {} was found.", crate::version())
             };
             return page.child(
                 div()
@@ -695,7 +693,7 @@ impl Render for UpdateView {
         let version = tag.trim_start_matches('v');
         let mut detail = format!("You have {}.", crate::version());
         if self.skipped.as_deref() == Some(tag.as_str()) {
-            detail.push_str(" You skipped this update, so the sidebar doesn't mention it.");
+            detail.push_str(" You skipped this update.");
         }
         page.child(
             div()

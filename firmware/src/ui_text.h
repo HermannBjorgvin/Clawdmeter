@@ -4,14 +4,52 @@
 // strings and layout.cpp sizes the screen for the widest of them, so a
 // rewording here is checked by test_layout on every panel size.
 
+// What the pairing hint shows: how to pair, or how a hold is going.
+enum PairHint {
+    PAIR_HINT_NORMAL,    // how to pair on this board
+    PAIR_HINT_HOLDING,   // a hold is running
+    PAIR_HINT_RELEASE,   // the button has been held long enough: letting go opens or stops pairing
+    PAIR_HINT_READY,     // another computer can pair, until pairing closes; covers the meters
+    PAIR_HINT_FULL,      // no place left (reverts by itself)
+    PAIR_HINT_EARLY,     // the button was let go too early, nothing changed (reverts too)
+    PAIR_HINT_LATE,      // the button was held too long, nothing changed (reverts too)
+    PAIR_HINT_COUNT
+};
+
 // Pairing hint: heading, two steps, and a note line, per board kind / state
-// (ui.cpp apply_pair_text).
+// (pair_text).
 static const char* const PAIR_TEXT_PWR[3]     = { "To pair", "hold the power button", "for 3 seconds, then release" };
 static const char* const PAIR_TEXT_BOOT[3]    = { "To pair", "hold the BOOT button", "for 3 seconds, then release" };
 static const char* const PAIR_TEXT_TOUCH[3]   = { "To pair", "touch and hold here", "for 5 seconds" };
+static const char* const PAIR_TEXT_RELEASE[3]      = { "Release now", "to start pairing", "" };
+static const char* const PAIR_TEXT_RELEASE_STOP[3] = { "Release now", "to stop pairing", "" };
 static const char* const PAIR_TEXT_READY[3]   = { "Ready to pair", "choose Clawdmeter", "on your computer" };
 static const char* const PAIR_TEXT_FULL[3]    = { "3 of 3 paired", "clear them in the app", "over USB" };
-static const char* const PAIR_TEXT_HOLDING    = "keep holding...";
+static const char* const PAIR_NOTE_HOLDING    = "keep holding...";
+static const char* const PAIR_NOTE_EARLY      = "released too early";
+static const char* const PAIR_NOTE_LATE       = "held too long";
+
+struct PairText {
+    const char* const* lines;   // heading, two steps
+    const char*        note;
+};
+
+// `pwr`: the board has a PWR-role button; `boot`: it is labelled BOOT; `open`:
+// pairing is open, so a hold stops it. During a hold and after one that missed,
+// what was on screen stays up beside the note.
+inline PairText pair_text(PairHint hint, bool pwr, bool boot, bool open) {
+    const char* const* how = !pwr ? PAIR_TEXT_TOUCH : boot ? PAIR_TEXT_BOOT : PAIR_TEXT_PWR;
+    const char* const* before = open ? PAIR_TEXT_READY : how;
+    switch (hint) {
+    case PAIR_HINT_HOLDING: return { before, PAIR_NOTE_HOLDING };
+    case PAIR_HINT_RELEASE: return { open ? PAIR_TEXT_RELEASE_STOP : PAIR_TEXT_RELEASE, "" };
+    case PAIR_HINT_READY:   return { PAIR_TEXT_READY, "" };
+    case PAIR_HINT_FULL:    return { PAIR_TEXT_FULL, "" };
+    case PAIR_HINT_EARLY:   return { before, PAIR_NOTE_EARLY };
+    case PAIR_HINT_LATE:    return { before, PAIR_NOTE_LATE };
+    default:                return { how, "" };
+    }
+}
 
 // Card pills: session, weekly, then the spend-capped account's spending and
 // period, then a Codex account's main meter. The short set is for panels
