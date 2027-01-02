@@ -37,6 +37,12 @@ struct Layout {
     // clock. NULL: no room, the title stays hidden.
     const lv_font_t* title_font[2];
     int16_t title_y[2];
+    // The followed computer's number in a ring, beside the battery while two or
+    // more are connected, and the title's font and top edge while it shows.
+    const lv_font_t* host_font;
+    int16_t host_x, host_y, host_w, host_border;   // host_w: the ring's diameter
+    const lv_font_t* host_title_font[2];
+    int16_t host_title_y[2];
 
     // The two usage cards, stacked (side by side on a landscape strip).
     LayoutRect card[2];

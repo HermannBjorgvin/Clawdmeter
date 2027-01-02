@@ -19,7 +19,7 @@ namespace CLAWD_BOARD {
 // a hold past PWR_LONGPRESS_MS fires one PWR press event without disturbing
 // the in-flight HID press/release semantics. Because BOOT is shared with
 // PTT there is no hold-to-pair gesture here (caps.has_pwr_button = false):
-// pwr_long_pressed / pwr_released never fire and pairing is cleared by the
+// pwr_long_pressed / pwr_released never fire and pairing is opened by the
 // 5 s touch hold on the pairing hint.
 
 #define BATTERY_POLL_MS  2000

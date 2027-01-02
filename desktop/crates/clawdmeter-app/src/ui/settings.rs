@@ -1030,8 +1030,6 @@ impl SettingsView {
             "Clear the board's pairing",
             if needs_setup {
                 "Finish display setup in Flash first."
-            } else if !on_usb && custom {
-                "Hold BOOT for 3 seconds, then release."
             } else if on_usb {
                 "Forgets every paired computer."
             } else {

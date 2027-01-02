@@ -15,15 +15,21 @@ ble_state_t ble_get_state(void);
 const char* ble_get_device_name(void);
 const char* ble_get_mac_address(void);
 void ble_clear_bonds(void);
-void ble_print_status(void);   // serial `ble`: state, bonds, owner, peers
+bool ble_open_pairing(void);   // let one more computer pair for HOST_PAIR_MS; false when full
+void ble_close_pairing(void);
+bool ble_pairing_open(void);
+void ble_print_status(void);   // serial `ble`: state, bonds, computers, peers
 void ble_disconnect_all(void); // serial `disconnect`: drop every link
 void ble_hold_advertising(void); // stop advertising until the restart (a finished update)
-bool ble_has_data(void);
-// The latest payload, copied for the caller; valid until the next call.
-const char* ble_get_data(void);
-void ble_send_ack(void);
-void ble_send_nack(void);
-void ble_send_dismiss(void);   // TX {"dismiss":true}: the user ended the alert on the device
+// `host` is a computer's slot, 0 to HOST_SLOTS - 1, or HOST_NONE (hosts.h).
+uint8_t ble_linked_hosts(void);   // bit n set = slot n is connected
+void ble_set_host(int host);      // the computer the buttons go to
+int ble_data_host(void);          // one with an unread payload, or HOST_NONE
+// Its latest payload, copied for the caller; valid until the next call.
+const char* ble_get_data(int host);
+void ble_send_ack(int host);
+void ble_send_nack(int host);
+void ble_send_dismiss(int host);   // TX {"dismiss":true}: the user ended the alert on the device
 // A firmware-update reply (ota_proto.h) on TX to `conn` (0xFFFF: every subscriber).
 void ble_ota_reply(const uint8_t* data, size_t len, uint16_t conn);
 // A binary reply on TX to `conn` (a screenshot's, shot_proto.h). False when

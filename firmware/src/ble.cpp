@@ -1,4 +1,5 @@
 #include "ble.h"
+#include "hosts.h"
 #include <Arduino.h>
 #include "hal/console.h"
 #include <NimBLEDevice.h>
@@ -9,6 +10,7 @@
 #include "host/ble_hs.h"
 #endif
 #include <Preferences.h>
+#include <esp_heap_caps.h>
 
 #include "build_info.h"
 #include "hal/board_info_hal.h"
@@ -138,94 +140,186 @@ static ble_state_t state = BLE_STATE_INIT;
 static bool need_advertise = false;
 static volatile bool advertising_held = false;   // ble_hold_advertising
 
-// One-shot supervision-timeout pushback (see onConnParamsUpdate). Written by
-// NimBLE host-task callbacks, consumed by ble_tick() on the loop task.
 static const uint16_t CONN_HANDLE_NONE  = 0xFFFF;
 static const uint16_t DESIRED_TIMEOUT   = 600;   // ×10ms = 6s, matches PPCP
-static volatile uint16_t param_fix_handle = CONN_HANDLE_NONE;  // pending retry
-static volatile uint32_t param_fix_at_ms  = 0;                 // when to send it
-static volatile uint16_t param_fix_spent  = CONN_HANDLE_NONE;  // one per connection
-static volatile uint16_t latency_fix_spent = CONN_HANDLE_NONE; // the same for e-paper's latency
-static volatile bool     param_fix_timeout = false;            // armed for a short timeout
-static volatile uint16_t param_fix_latency = 0;                // the central's latency
+
+// One per connection. Written by NimBLE host-task callbacks; ble_tick() on the
+// loop task sends the one-shot supervision-timeout pushback (see
+// onConnParamsUpdate).
+struct Link {
+    volatile uint16_t conn;
+    volatile int8_t   host;           // slot in `hosts`, or HOST_NONE
+    volatile bool     fix_due;
+    volatile uint32_t fix_at_ms;
+    volatile bool     fix_timeout;    // armed for a short timeout
+    volatile uint16_t fix_latency;    // the central's latency
+    volatile bool     timeout_spent;  // one per connection
+    volatile bool     latency_spent;  // the same for e-paper's latency
+    volatile uint32_t refused_at;     // its pairing was refused; 0 = no
+};
+static Link links[CONFIG_BT_NIMBLE_MAX_CONNECTIONS];
+
+static Link* link_of(uint16_t conn) {
+    for (Link& l : links)
+        if (l.conn == conn) return &l;
+    return nullptr;
+}
+
+static int host_of(uint16_t conn) {
+    const Link* l = link_of(conn);
+    return l ? l->host : HOST_NONE;
+}
+
+static void link_reset(Link* l, uint16_t conn) {
+    l->fix_due = false;
+    l->timeout_spent = false;
+    l->latency_spent = false;
+    l->refused_at = 0;
+    l->host = HOST_NONE;
+    l->conn = conn;
+}
+
 // RX writes land in rx_buf on the NimBLE host task (core 0); the loop parses
 // on core 1. Both sides copy under rx_lock, and the loop parses its own copy
 // (parse_buf), so a write never changes the text mid-parse.
-static char rx_buf[BLE_BUF_SIZE];
+static char rx_buf[HOST_SLOTS][BLE_BUF_SIZE];
 static char parse_buf[BLE_BUF_SIZE];
 static portMUX_TYPE rx_lock = portMUX_INITIALIZER_UNLOCKED;
-static volatile bool data_ready = false;
+static volatile uint32_t data_ready[HOST_SLOTS] = {};   // 0 = read, else the order of arrival
+static uint32_t rx_count = 0;
 static volatile bool has_received_data = false;
 static char mac_str[18];
 
-// --- Single-owner lock -----------------------------------------------------
+// --- Paired computers -----------------------------------------------------
 //
 // The board is a BLE peripheral that any central in range could connect to and
-// write usage data to. To stop the display rotating to another machine's
-// account, it locks to ONE owner: the identity address of the machine it is
-// bonded to, persisted in NVS. Only that owner (over a bonded+encrypted link)
-// may write usage data; a second machine that pairs is rejected so the board
-// stays paired to a single machine. The hold-power bond-clear gesture resets
-// the owner so the board can be handed to a different machine.
+// write usage data to. It accepts only the computers in `hosts`: the identity
+// addresses it is bonded to, persisted in NVS. The first one to pair is added;
+// others only while pairing is open (ble_open_pairing). ble_clear_bonds()
+// forgets them all.
 static Preferences prefs;
-static char owner_addr[18] = {0};   // owner identity address, e.g. "aa:bb:cc:dd:ee:ff"
-static bool owner_set = false;
+static HostList hosts = {};
+static const char* const HOST_KEYS[HOST_SLOTS] = { "owner", "host2", "host3" };   // "owner": what older firmware reads
 static const char* ZERO_ADDR = "00:00:00:00:00:00";
+static volatile bool pairing = false;
+static volatile uint32_t pairing_at = 0;
 
-static void save_owner() {
+static void save_host(int slot) {
     prefs.begin("clawd", false);
-    prefs.putString("owner", owner_addr);
+    if (hosts.addr[slot][0]) prefs.putString(HOST_KEYS[slot], hosts.addr[slot]);
+    else                     prefs.remove(HOST_KEYS[slot]);
     prefs.end();
 }
 
-static void clear_owner() {
-    owner_set = false;
-    owner_addr[0] = '\0';
-    prefs.begin("clawd", false);
-    prefs.remove("owner");
-    prefs.end();
+// deleteBond() gives up while advertising if the peer shared an IRK.
+static bool forget_bond(const NimBLEAddress& a) {
+    return NimBLEDevice::deleteBond(a) || ble_store_util_delete_peer(a.getBase()) == 0;
 }
 
-static void load_owner() {
-    prefs.begin("clawd", true);
-    String o = prefs.getString("owner", "");
-    prefs.end();
-    if (o.length() == 17) {  // "aa:bb:cc:dd:ee:ff"
-        strncpy(owner_addr, o.c_str(), sizeof(owner_addr) - 1);
-        owner_addr[sizeof(owner_addr) - 1] = '\0';
-        owner_set = true;
-        device_console().printf("BLE: owner loaded = %s\n", owner_addr);
-    }
+static bool has_bond(const char* addr) {
+    for (int i = 0; i < NimBLEDevice::getNumBonds(); i++)
+        if (NimBLEDevice::getBondedAddress(i).toString() == addr) return true;
+    return false;
 }
 
-// Delete every stored bond that isn't the owner, so the board stays paired to
-// exactly one machine. Removing a bond shifts the indices, so restart from 0.
+// Delete every stored bond that isn't one of `hosts`. Removing a bond shifts
+// the indices, so restart from 0.
 static void prune_foreign_bonds() {
-    if (!owner_set) return;
     bool removed;
     do {
         removed = false;
         int n = NimBLEDevice::getNumBonds();
         for (int i = 0; i < n; i++) {
             NimBLEAddress a = NimBLEDevice::getBondedAddress(i);
-            if (strcmp(a.toString().c_str(), owner_addr) != 0) {
-                device_console().printf("BLE: pruning non-owner bond %s\n", a.toString().c_str());
-                NimBLEDevice::deleteBond(a);
-                removed = true;
+            if (host_find(&hosts, a.toString().c_str()) == HOST_NONE) {
+                device_console().printf("BLE: pruning unknown bond %s\n", a.toString().c_str());
+                removed = forget_bond(a);
                 break;
             }
         }
     } while (removed);
 }
 
-static void claim_owner(const std::string& id) {
-    strncpy(owner_addr, id.c_str(), sizeof(owner_addr) - 1);
-    owner_addr[sizeof(owner_addr) - 1] = '\0';
-    owner_set = true;
-    save_owner();
-    device_console().printf("BLE: owner claimed = %s\n", owner_addr);
+static void load_hosts() {
+    prefs.begin("clawd", true);
+    for (int i = 0; i < HOST_SLOTS; i++) {
+        if (!prefs.isKey(HOST_KEYS[i])) continue;
+        String a = prefs.getString(HOST_KEYS[i], "");
+        if (a.length() == 17) strcpy(hosts.addr[i], a.c_str());  // "aa:bb:cc:dd:ee:ff"
+    }
+    prefs.end();
+    for (int i = 0; i < HOST_SLOTS; i++) {
+        if (!hosts.addr[i][0]) continue;
+        if (has_bond(hosts.addr[i]) && host_find(&hosts, hosts.addr[i]) == i) {
+            device_console().printf("BLE: computer %d = %s\n", i + 1, hosts.addr[i]);
+        } else {
+            device_console().printf("BLE: computer %d has no bond of its own, dropped\n", i + 1);
+            hosts.addr[i][0] = '\0';
+            save_host(i);
+        }
+    }
+    if (host_count(&hosts) == 0) {
+        for (int i = 0; i < NimBLEDevice::getNumBonds(); i++) {
+            int slot;
+            if (host_admit(&hosts, NimBLEDevice::getBondedAddress(i).toString().c_str(), true, &slot) == HOST_ADDED)
+                save_host(slot);
+        }
+    }
     prune_foreign_bonds();
 }
+
+// NimBLE stores a peer's keys when a pairing completes, right before it reports
+// the link encrypted (onAuthenticationComplete), on the same task. A reconnect
+// with keys it already has stores none.
+static ble_store_write_fn* store_write = nullptr;
+static bool new_keys = false;
+
+static int on_store_write(int obj_type, const union ble_store_value* val) {
+    if (obj_type == BLE_STORE_OBJ_TYPE_PEER_SEC) new_keys = true;
+    return store_write(obj_type, val);
+}
+
+static int admit_host(NimBLEConnInfo& info, bool fresh) {
+    const std::string id = info.getIdAddress().toString();
+    if (id == ZERO_ADDR || !info.isEncrypted()) return HOST_NONE;
+    int slot;
+    const HostAdmit admit = host_admit(&hosts, id.c_str(), ble_pairing_open(), &slot);
+    if (host_ends_pairing(admit, fresh)) pairing = false;
+    switch (admit) {
+    case HOST_ADDED:
+        save_host(slot);
+        device_console().printf("BLE: computer %d added = %s\n", slot + 1, id.c_str());
+        break;
+    case HOST_REFUSED_CLOSED:
+        device_console().printf("BLE: refusing %s, pairing is closed\n", id.c_str());
+        break;
+    case HOST_REFUSED_FULL:
+        device_console().printf("BLE: refusing %s, %d computers are paired\n", id.c_str(), HOST_SLOTS);
+        break;
+    case HOST_KNOWN:
+        break;
+    }
+    if (Link* l = link_of(info.getConnHandle())) l->host = slot;
+    return slot;
+}
+
+// NimBLE's default makes room by deleting the oldest bond, which leaves that
+// computer retrying with a dead key. Refusing at FULL ends a pairing before
+// the keys are exchanged, with no further callback: ble_tick() drops the link.
+class StoreCallbacks : public NimBLEDeviceCallbacks {
+    int onStoreStatus(struct ble_store_status_event* event, void* arg) override {
+        (void)arg;
+        if (event->event_code != BLE_STORE_EVENT_FULL) return BLE_HS_ESTORE_CAP;
+        if (host_count(&hosts) < HOST_SLOTS) return 0;
+        struct ble_gap_conn_desc desc;
+        if (ble_gap_conn_find(event->full.conn_handle, &desc) == 0 &&
+            host_find(&hosts, NimBLEAddress(desc.peer_id_addr).toString().c_str()) != HOST_NONE)
+            return 0;
+        device_console().printf("BLE: refusing a pairing, %d computers are paired\n", HOST_SLOTS);
+        if (Link* l = link_of(event->full.conn_handle)) l->refused_at = millis() | 1;
+        return BLE_HS_ESTORE_CAP;
+    }
+};
 
 static void start_advertising() {
     NimBLEAdvertising* adv = NimBLEDevice::getAdvertising();
@@ -245,7 +339,7 @@ static void start_advertising() {
     scanResp.setCompleteServices(NimBLEUUID(SERVICE_UUID));
     adv->setScanResponseData(scanResp);
     adv->enableScanResponse(true);
-    // Re-advertising only fills the second connection slot. E-paper can
+    // Re-advertising only fills the other connection slots. E-paper can
     // spend less power by advertising at 1022.5 ms (units of 0.625 ms).
     if (board_caps().ble_power_save && server && server->getConnectedCount() > 0) {
         adv->setMinInterval(1636);
@@ -253,7 +347,7 @@ static void start_advertising() {
     }
     bool ok = adv->start();
     // Only reflect ADVERTISING in the UI state when no client is connected.
-    // With MAX_CONNECTIONS=2, onConnect re-advertises to fill the second slot;
+    // onConnect re-advertises to fill the other slots;
     // without this guard the UI would flip CONNECTED → ADVERTISING on every
     // first connect and never come back until a second client arrived.
     if (!server || server->getConnectedCount() == 0) {
@@ -264,10 +358,8 @@ static void start_advertising() {
         server ? (unsigned)server->getConnectedCount() : 0);
 }
 
-// Who gets a notification sent with its own bytes. HID input reports go to
-// the peers that subscribed over an encrypted link (`encrypted_only`), so a
-// central in the spare connection slot that never paired gets no keystrokes;
-// the TX device events ({"dismiss":true}, {"next":true}) to any subscriber.
+// Who gets a notification sent with its own bytes: the subscribed peers of one
+// computer in `hosts`, so a central that never paired gets no keystrokes.
 // NimBLE reports a bonded host's stored subscriptions when it reconnects as
 // well as new ones. Each notification goes out with its own bytes: a bare
 // notify() only queues an update and NimBLE reads the characteristic when it
@@ -275,7 +367,7 @@ static void start_advertising() {
 // event, then a write's ack) would all go out as the last.
 class NotifySubscribers : public NimBLECharacteristicCallbacks {
 public:
-    explicit NotifySubscribers(bool encrypted_only = true) : encrypted_only(encrypted_only) {
+    NotifySubscribers() {
         for (uint16_t& h : handles) h = CONN_HANDLE_NONE;
     }
 
@@ -298,48 +390,57 @@ public:
     }
 
     // False if a subscribed peer didn't take it (no buffer free), to retry.
-    bool send(NimBLECharacteristic* chr, const uint8_t* report, size_t len) const {
+    bool send(NimBLECharacteristic* chr, const uint8_t* report, size_t len, int host) const {
         bool ok = true;
         for (uint16_t h : handles) {
-            if (h == CONN_HANDLE_NONE) continue;
-            if (encrypted_only && !server->getPeerInfoByHandle(h).isEncrypted()) continue;
+            if (h == CONN_HANDLE_NONE || host == HOST_NONE || host_of(h) != host) continue;
             ok = chr->notify(report, len, h) && ok;
         }
         return ok;
     }
 
 private:
-    bool encrypted_only;
     uint16_t handles[CONFIG_BT_NIMBLE_MAX_CONNECTIONS];
 };
 
-static NotifySubscribers kbd_subscribers, consumer_subscribers;
-static NotifySubscribers tx_subscribers(false);
+static NotifySubscribers kbd_subscribers, consumer_subscribers, tx_subscribers;
+static int key_host = HOST_NONE;   // the computer the buttons go to
 
 // The last report of each kind that a subscriber didn't take; ble_tick()
 // sends it again. A report is the whole state, so a resend can't reorder.
 static uint8_t kbd_retry[8];
 static uint8_t consumer_retry[2];
 static bool kbd_retry_due = false, consumer_retry_due = false;
+static uint8_t release_due = 0;   // bit n: slot n lost the buttons, tell it that all keys are up
 
 class ServerCallbacks : public NimBLEServerCallbacks {
     // The GAP preference is compiled once per family. Ask for e-paper's
     // extra idle latency on the actual link. It has its own one-shot, so
     // asking for it never uses up the reply to a later timeout clamp.
     static void arm_param_update(NimBLEConnInfo& info) {
-        const uint16_t h = info.getConnHandle();
-        const bool timeout = h != param_fix_spent && info.getConnTimeout() < DESIRED_TIMEOUT;
-        const bool latency = h != latency_fix_spent && board_caps().ble_power_save &&
+        Link* l = link_of(info.getConnHandle());
+        if (!l) return;
+        const bool timeout = !l->timeout_spent && info.getConnTimeout() < DESIRED_TIMEOUT;
+        const bool latency = !l->latency_spent && board_caps().ble_power_save &&
                              info.getConnLatency() < 4;
         if (!timeout && !latency) return;
-        param_fix_latency = info.getConnLatency();
-        param_fix_timeout = timeout;
-        param_fix_at_ms   = millis() + 2000;
-        param_fix_handle  = h;   // last: ble_tick() on the other core acts on it
+        l->fix_latency = info.getConnLatency();
+        l->fix_timeout = timeout;
+        l->fix_at_ms   = millis() + 2000;
+        l->fix_due     = true;   // last: ble_tick() on the other core acts on it
     }
 
     void onConnect(NimBLEServer* s, NimBLEConnInfo& info) override {
         state = BLE_STATE_CONNECTED;
+        Link* l = link_of(info.getConnHandle());
+        if (!l) l = link_of(CONN_HANDLE_NONE);
+        if (l) link_reset(l, info.getConnHandle());
+        // A bonded reconnect is often encrypted before NimBLE reports it here,
+        // so onAuthenticationComplete had no link to note the computer in.
+        if (l && info.isEncrypted()) {
+            l->host = host_find(&hosts, info.getIdAddress().toString().c_str());
+            arm_param_update(info);
+        }
         device_console().printf("BLE: connected from %s (active=%u)\n",
             info.getAddress().toString().c_str(),
             (unsigned)s->getConnectedCount());
@@ -350,9 +451,8 @@ class ServerCallbacks : public NimBLEServerCallbacks {
         device_console().printf("BLE: connparams itvl=%u(%.2fms) lat=%u timeout=%u(%ums)\n",
             info.getConnInterval(), info.getConnInterval() * 1.25f,
             info.getConnLatency(), info.getConnTimeout(), info.getConnTimeout() * 10);
-        // Keep advertising while a connection slot is still free so a second
-        // central (e.g. the host app alongside an OS-held HID link) can
-        // discover and connect. NimBLE auto-stops advertising on each accept.
+        // Keep advertising while a connection slot is still free so another
+        // computer can discover and connect. NimBLE auto-stops advertising on each accept.
         if (s->getConnectedCount() < CONFIG_BT_NIMBLE_MAX_CONNECTIONS) {
             need_advertise = true;
         }
@@ -372,11 +472,7 @@ class ServerCallbacks : public NimBLEServerCallbacks {
         // Only flip the UI state to DISCONNECTED when the last client leaves.
         if (s->getConnectedCount() == 0) state = BLE_STATE_DISCONNECTED;
         need_advertise = true;
-        // Drop any pending/spent param pushback for this handle — NimBLE
-        // reuses conn handles, so stale state would leak onto the next link.
-        if (param_fix_handle == info.getConnHandle()) param_fix_handle = CONN_HANDLE_NONE;
-        if (param_fix_spent  == info.getConnHandle()) param_fix_spent  = CONN_HANDLE_NONE;
-        if (latency_fix_spent == info.getConnHandle()) latency_fix_spent = CONN_HANDLE_NONE;
+        if (Link* l = link_of(info.getConnHandle())) link_reset(l, CONN_HANDLE_NONE);
         kbd_subscribers.drop(info.getConnHandle());
         consumer_subscribers.drop(info.getConnHandle());
         ota_on_disconnect(info.getConnHandle());
@@ -404,10 +500,10 @@ class ServerCallbacks : public NimBLEServerCallbacks {
         arm_param_update(info);
     }
 
-    // Lock the board to a single owner machine. The first machine to bond
-    // becomes the owner; any other machine that pairs is un-bonded and dropped
-    // so the board never shows (or rotates to) a second machine's account.
+    // A machine that pairs without being admitted is un-bonded and dropped.
     void onAuthenticationComplete(NimBLEConnInfo& info) override {
+        const bool fresh = new_keys;
+        new_keys = false;
         std::string id = info.getIdAddress().toString();
         device_console().printf("BLE: auth complete peer=%s bonded=%d enc=%d\n",
             id.c_str(), info.isBonded() ? 1 : 0, info.isEncrypted() ? 1 : 0);
@@ -416,13 +512,11 @@ class ServerCallbacks : public NimBLEServerCallbacks {
         // also arm here, not just in onConnParamsUpdate.
         arm_param_update(info);
         if (id == ZERO_ADDR) return;
-        if (!owner_set) {
-            claim_owner(id);
-        } else if (strcmp(id.c_str(), owner_addr) != 0) {
-            device_console().printf("BLE: rejecting non-owner %s (owner=%s)\n", id.c_str(), owner_addr);
-            NimBLEDevice::deleteBond(info.getIdAddress());
+        const bool known = host_find(&hosts, id.c_str()) != HOST_NONE;
+        if (!info.isEncrypted() && (known || host_count(&hosts) == 0)) return;
+        if (admit_host(info, fresh) == HOST_NONE) {
+            forget_bond(info.getIdAddress());
             server->disconnect(info);
-            return;
         }
     }
 
@@ -430,41 +524,39 @@ class ServerCallbacks : public NimBLEServerCallbacks {
 
 class RxCallbacks : public NimBLECharacteristicCallbacks {
     void onWrite(NimBLECharacteristic* chr, NimBLEConnInfo& info) override {
-        // Only accept usage data over a bonded+encrypted link, and only from the
-        // owner machine. Another machine's app in range is ignored so the
-        // display never rotates to a foreign account. The first encrypted writer
-        // claims ownership when none is set yet (e.g. a fresh pairing).
-        std::string id = info.getIdAddress().toString();
+        // Only accept usage data over a bonded+encrypted link, and only from a
+        // computer in `hosts`.
         if (!info.isEncrypted()) {
             device_console().println("BLE: dropping RX write from unencrypted link");
             return;
         }
-        if (!owner_set && id != ZERO_ADDR) {
-            claim_owner(id);
+        int host = host_of(info.getConnHandle());
+        if (host == HOST_NONE) {
+            host = host_find(&hosts, info.getIdAddress().toString().c_str());
+            if (Link* l = link_of(info.getConnHandle())) l->host = host;
         }
-        if (owner_set && strcmp(id.c_str(), owner_addr) != 0) {
-            device_console().printf("BLE: dropping RX write from non-owner %s\n", id.c_str());
+        if (host == HOST_NONE) {
+            device_console().println("BLE: dropping RX write from an unknown computer");
             return;
         }
         std::string val = chr->getValue();
         size_t len = std::min(val.length(), (size_t)(BLE_BUF_SIZE - 1));
         portENTER_CRITICAL(&rx_lock);
-        memcpy(rx_buf, val.c_str(), len);
-        rx_buf[len] = '\0';
-        data_ready = true;
+        memcpy(rx_buf[host], val.c_str(), len);
+        rx_buf[host][len] = '\0';
+        data_ready[host] = ++rx_count;
         portEXIT_CRITICAL(&rx_lock);
         has_received_data = true;
     }
 };
 
 // Firmware update frames (ota_proto.h), and screenshot requests
-// (shot_proto.h), which share the characteristic: only the owner, over an
-// encrypted link, and they never claim ownership the way a first RX write
-// does.
+// (shot_proto.h), which share the characteristic: only a computer in `hosts`,
+// over an encrypted link.
 class OtaCallbacks : public NimBLECharacteristicCallbacks {
     void onWrite(NimBLECharacteristic* chr, NimBLEConnInfo& info) override {
         std::string id = info.getIdAddress().toString();
-        if (!info.isEncrypted() || !owner_set || strcmp(id.c_str(), owner_addr) != 0) {
+        if (!info.isEncrypted() || host_find(&hosts, id.c_str()) == HOST_NONE) {
             device_console().printf("BLE: dropping OTA write from %s (enc=%d)\n", id.c_str(), info.isEncrypted() ? 1 : 0);
             return;
         }
@@ -535,6 +627,9 @@ static void gatt_revision_check() {
 }
 
 void ble_init(void) {
+    for (Link& l : links) link_reset(&l, CONN_HANDLE_NONE);
+    static StoreCallbacks storeCb;
+    NimBLEDevice::setDeviceCallbacks(&storeCb);
     NimBLEDevice::init(DEVICE_NAME);
     // Take a whole payload (the app sends up to 500 bytes) in one Write
     // Request. At the default (255 or 256) the host splits anything over about
@@ -549,10 +644,10 @@ void ble_init(void) {
 #endif
     NimBLEDevice::setSecurityAuth(true, false, true);  // bonding, no MITM, SC
 
-    // Restore the locked owner (if any) and drop any stale non-owner bonds so
-    // the board stays paired to a single machine across reboots.
-    load_owner();
-    prune_foreign_bonds();
+    store_write = ble_hs_cfg.store_write_cb;
+    ble_hs_cfg.store_write_cb = on_store_write;
+
+    load_hosts();
 
     // Format MAC address
     NimBLEAddress addr = NimBLEDevice::getAddress();
@@ -638,6 +733,7 @@ void ble_init(void) {
 }
 
 void ble_tick(void) {
+    if (pairing && !ble_pairing_open()) pairing = false;
     if (need_advertise) {
         need_advertise = false;
         if (!advertising_held) start_advertising();
@@ -667,22 +763,34 @@ void ble_tick(void) {
     if (state != BLE_STATE_CONNECTED) {
         kbd_retry_due = consumer_retry_due = false;
     } else {
-        if (kbd_retry_due) kbd_retry_due = !kbd_subscribers.send(input_kbd, kbd_retry, sizeof(kbd_retry));
+        if (kbd_retry_due) kbd_retry_due = !kbd_subscribers.send(input_kbd, kbd_retry, sizeof(kbd_retry), key_host);
         if (consumer_retry_due)
-            consumer_retry_due = !consumer_subscribers.send(input_consumer, consumer_retry, sizeof(consumer_retry));
+            consumer_retry_due = !consumer_subscribers.send(input_consumer, consumer_retry, sizeof(consumer_retry), key_host);
+        static const uint8_t released[sizeof(kbd_retry)] = {};
+        for (int i = 0; i < HOST_SLOTS; i++) {
+            if ((release_due & (1 << i)) &&
+                kbd_subscribers.send(input_kbd, released, sizeof(kbd_retry), i) &&
+                consumer_subscribers.send(input_consumer, released, sizeof(consumer_retry), i))
+                release_due &= ~(1 << i);
+        }
     }
     // Deferred one-shot supervision-timeout pushback (see onConnParamsUpdate).
-    if (param_fix_handle != CONN_HANDLE_NONE &&
-        (int32_t)(millis() - param_fix_at_ms) >= 0) {
-        uint16_t h = param_fix_handle;
-        param_fix_handle = CONN_HANDLE_NONE;
-        if (param_fix_timeout) param_fix_spent = h;
-        latency_fix_spent = h;
-        if (server && server->getConnectedCount() > 0) {
+    for (Link& l : links) {
+        if (l.refused_at && (int32_t)(millis() - l.refused_at) >= 500) {
+            l.refused_at = 0;
+            server->disconnect(l.conn);
+            continue;
+        }
+        if (!l.fix_due || (int32_t)(millis() - l.fix_at_ms) < 0) continue;
+        const uint16_t h = l.conn;
+        l.fix_due = false;
+        if (l.fix_timeout) l.timeout_spent = true;
+        l.latency_spent = true;
+        if (server && h != CONN_HANDLE_NONE) {
             // Keep a higher latency the central chose (macOS offers 22)
             // on e-paper, capped to stay under the 6 s timeout.
             uint16_t lat = board_caps().ble_power_save ? 4 : 0;
-            if (lat && param_fix_latency > lat) lat = param_fix_latency < 90 ? param_fix_latency : 90;
+            if (lat && l.fix_latency > lat) lat = l.fix_latency < 90 ? l.fix_latency : 90;
             device_console().println("BLE: requesting 6s supervision timeout");
             server->updateConnParams(h, 12, 24, lat, DESIRED_TIMEOUT);
         }
@@ -707,36 +815,68 @@ void ble_clear_bonds(void) {
     // leaving a stale bond in NVS that breaks re-pairing.
     for (int guard = NimBLEDevice::getNumBonds(); guard > 0 && NimBLEDevice::getNumBonds() > 0; guard--) {
         NimBLEAddress a = NimBLEDevice::getBondedAddress(0);
-        bool ok = NimBLEDevice::deleteBond(a);
-        if (!ok) {
-            // ble_gap_unpair() stops at the first missing record (e.g. our_sec
-            // already gone) and leaves the peer's security entry behind, so
-            // delete each record directly and ignore "not found".
-            struct ble_store_key_sec key;
-            memset(&key, 0, sizeof(key));
-            key.peer_addr = *a.getBase();
-            int r1 = ble_store_delete_peer_sec(&key);
-            int r2 = ble_store_delete_our_sec(&key);
-            device_console().printf("BLE: unpair failed; direct delete peer_sec rc=%d our_sec rc=%d\n", r1, r2);
-        }
-        device_console().printf("BLE: delete bond %s -> %s\n", a.toString().c_str(), ok ? "ok" : "forced");
+        const bool ok = forget_bond(a);
+        device_console().printf("BLE: delete bond %s -> %s\n", a.toString().c_str(), ok ? "ok" : "failed");
     }
-    clear_owner();  // release ownership so the board can be handed to another machine
+    pairing = false;
+    hosts = {};
+    for (Link& l : links) l.host = HOST_NONE;
+    for (int i = 0; i < HOST_SLOTS; i++) {
+        save_host(i);
+        data_ready[i] = 0;
+    }
     device_console().printf("BLE: bonds cleared (remaining=%d)\n", NimBLEDevice::getNumBonds());
-    if (state == BLE_STATE_CONNECTED) {
-        server->disconnect(server->getPeerInfo(0).getConnHandle());
-    }
+    ble_disconnect_all();
     need_advertise = true;
+}
+
+bool ble_open_pairing(void) {
+    if (host_count(&hosts) == HOST_SLOTS) return false;
+    pairing_at = millis();
+    pairing = true;
+    device_console().println("BLE: pairing open");
+    return true;
+}
+
+void ble_close_pairing(void) { pairing = false; }
+
+bool ble_pairing_open(void) { return pairing && millis() - pairing_at < HOST_PAIR_MS; }
+
+uint8_t ble_linked_hosts(void) {
+    uint8_t mask = 0;
+    for (const Link& l : links)
+        if (const int h = l.host; h != HOST_NONE) mask |= 1 << h;
+    return mask;
+}
+
+void ble_set_host(int host) {
+    if (host == key_host) return;
+    if (key_host != HOST_NONE) release_due |= 1 << key_host;
+    memset(kbd_retry, 0, sizeof(kbd_retry));
+    memset(consumer_retry, 0, sizeof(consumer_retry));
+    kbd_retry_due = consumer_retry_due = host != HOST_NONE && (release_due & (1 << host));
+    if (host != HOST_NONE) release_due &= ~(1 << host);
+    key_host = host;
 }
 
 void ble_print_status(void) {
     static const char* names[] = {"INIT", "ADVERTISING", "CONNECTED", "DISCONNECTED"};
-    device_console().printf("BLE status: state=%s adv=%d bonds=%d owner=%s\n",
+    device_console().printf("BLE status: state=%s adv=%d bonds=%d pairing=%d\n",
         names[state], NimBLEDevice::getAdvertising()->isAdvertising() ? 1 : 0,
-        NimBLEDevice::getNumBonds(), owner_set ? owner_addr : "none");
+        NimBLEDevice::getNumBonds(), ble_pairing_open() ? 1 : 0);
+    const uint8_t linked = ble_linked_hosts();
+    for (int i = 0; i < HOST_SLOTS; i++) {
+        if (!hosts.addr[i][0]) continue;
+        device_console().printf("BLE status: computer=%d id=%s linked=%d active=%d\n",
+            i + 1, hosts.addr[i], (linked >> i) & 1, i == key_host ? 1 : 0);
+    }
+    device_console().printf("BLE status: internal_free=%u largest_block=%u\n",
+        (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+        (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
     if (!server) return;
-    for (uint8_t i = 0; i < server->getConnectedCount(); i++) {
-        NimBLEConnInfo ci = server->getPeerInfo(i);
+    for (const Link& l : links) {
+        if (l.conn == CONN_HANDLE_NONE) continue;
+        NimBLEConnInfo ci = server->getPeerInfoByHandle(l.conn);
         device_console().printf("BLE status: peer=%s id=%s enc=%d bonded=%d\n",
             ci.getAddress().toString().c_str(), ci.getIdAddress().toString().c_str(),
             ci.isEncrypted() ? 1 : 0, ci.isBonded() ? 1 : 0);
@@ -753,53 +893,57 @@ void ble_disconnect_all(void) {
     // Collect the handles first: each disconnect shrinks the peer list.
     uint16_t handles[CONFIG_BT_NIMBLE_MAX_CONNECTIONS];
     uint8_t n = 0;
-    for (uint8_t i = 0; i < server->getConnectedCount() && n < CONFIG_BT_NIMBLE_MAX_CONNECTIONS; i++) {
-        handles[n++] = server->getPeerInfo(i).getConnHandle();
-    }
+    for (const Link& l : links)
+        if (l.conn != CONN_HANDLE_NONE) handles[n++] = l.conn;
     for (uint8_t i = 0; i < n; i++) server->disconnect(handles[i]);
 }
 
-bool ble_has_data(void) {
-    return data_ready;
+int ble_data_host(void) {
+    int first = HOST_NONE;
+    portENTER_CRITICAL(&rx_lock);
+    for (int i = 0; i < HOST_SLOTS; i++)
+        if (data_ready[i] && (first == HOST_NONE || data_ready[i] < data_ready[first])) first = i;
+    portEXIT_CRITICAL(&rx_lock);
+    return first;
 }
 
-const char* ble_get_data(void) {
+const char* ble_get_data(int host) {
     portENTER_CRITICAL(&rx_lock);
-    memcpy(parse_buf, rx_buf, sizeof(parse_buf));
-    data_ready = false;
+    memcpy(parse_buf, rx_buf[host], sizeof(parse_buf));
+    data_ready[host] = 0;
     portEXIT_CRITICAL(&rx_lock);
     return parse_buf;
 }
 
 // Acks go out like the events (tx_send_event, below): a bare notify()
 // reads TX when NimBLE sends, so a later event could go out twice.
-static void tx_send_event(void);
+static void tx_send_event(int host);
 
-void ble_send_ack(void) {
+void ble_send_ack(int host) {
     if (state == BLE_STATE_CONNECTED && tx_char) {
         tx_char->setValue("{\"ack\":true}");
-        tx_send_event();
+        tx_send_event(host);
     }
 }
 
-void ble_send_nack(void) {
+void ble_send_nack(int host) {
     if (state == BLE_STATE_CONNECTED && tx_char) {
         tx_char->setValue("{\"err\":true}");
-        tx_send_event();
+        tx_send_event(host);
     }
 }
 
-// The TX value just set, to each subscriber with its own bytes, so an ack
+// The TX value just set, to one computer with its own bytes, so an ack
 // set later in the same loop pass can't replace an event before it's sent.
-static void tx_send_event(void) {
+static void tx_send_event(int host) {
     const NimBLEAttValue v = tx_char->getValue();
-    tx_subscribers.send(tx_char, v.data(), v.size());
+    tx_subscribers.send(tx_char, v.data(), v.size(), host);
 }
 
-void ble_send_dismiss(void) {
+void ble_send_dismiss(int host) {
     if (state == BLE_STATE_CONNECTED && tx_char) {
         tx_char->setValue("{\"dismiss\":true}");
-        tx_send_event();
+        tx_send_event(host);
         device_console().println("BLE: alert dismissed on the device");
     }
 }
@@ -821,7 +965,7 @@ int ble_tx_free_blocks(void) {
 void ble_send_next_account(void) {
     if (state == BLE_STATE_CONNECTED && tx_char) {
         tx_char->setValue("{\"next\":true}");
-        tx_send_event();
+        tx_send_event(key_host);
         device_console().println("BLE: next account asked for");
     }
 }
@@ -845,7 +989,7 @@ void ble_keyboard_report(const uint8_t report[8]) {
     if (state != BLE_STATE_CONNECTED || !input_kbd) return;
     input_kbd->setValue(report, 8);
     memcpy(kbd_retry, report, sizeof(kbd_retry));
-    kbd_retry_due = !kbd_subscribers.send(input_kbd, report, 8);
+    kbd_retry_due = !kbd_subscribers.send(input_kbd, report, 8, key_host);
 }
 
 void ble_consumer_press(uint16_t usage) {
@@ -853,7 +997,7 @@ void ble_consumer_press(uint16_t usage) {
     uint8_t report[2] = {(uint8_t)(usage & 0xFF), (uint8_t)(usage >> 8)};
     input_consumer->setValue(report, sizeof(report));
     memcpy(consumer_retry, report, sizeof(consumer_retry));
-    consumer_retry_due = !consumer_subscribers.send(input_consumer, report, sizeof(report));
+    consumer_retry_due = !consumer_subscribers.send(input_consumer, report, sizeof(report), key_host);
 }
 
 void ble_consumer_release(void) {

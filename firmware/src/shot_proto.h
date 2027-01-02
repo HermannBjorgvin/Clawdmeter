@@ -6,7 +6,7 @@
 // docs/protocol.md ("Screenshots").
 //
 // The request shares the OTA characteristic, which takes writes only from
-// the owner over an encrypted link (ble.cpp OtaCallbacks):
+// a paired computer over an encrypted link (ble.cpp OtaCallbacks):
 //   SHOT  0x10                take a screenshot and send it
 // The replies go out on TX to that connection alone. Their first byte is
 // 0x90 or above, apart from the update replies (0x81-0x87):

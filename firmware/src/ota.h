@@ -1,7 +1,7 @@
 #pragma once
 // Firmware updates over Bluetooth (docs/protocol.md, "Firmware updates").
 //
-// ble.cpp hands over the owner's frames from the OTA characteristic and its
+// ble.cpp hands over a paired computer's frames from the OTA characteristic and its
 // link events; the receive buffer fills on the NimBLE host task, and the loop
 // task does everything that touches flash in ota_tick(), so a sector erase
 // never holds up Bluetooth. Replies go out on TX (ble_ota_reply).

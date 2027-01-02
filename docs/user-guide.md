@@ -159,7 +159,7 @@ If setup was interrupted or the saved settings were erased, enter the wiring aga
 If the board won’t enter the bootloader, hold **BOOT**, tap **EN**, then
 release **BOOT** when the write starts.
 
-To clear Bluetooth pairings, hold **BOOT** for 3 seconds and release. Tap it for
+To pair another computer, hold **BOOT** for 3 seconds and release. Tap it for
 brightness on AMOLEDs and screens with a wired backlight. Custom boards have
 no touch input and use USB for firmware updates.
 
@@ -210,7 +210,7 @@ on the computer's Bluetooth. Pairing and settings are kept.
   restart. If the board resets first or gets no confirmation within
   three minutes, it returns to the previous firmware. If Bluetooth
   doesn't reconnect, try pairing again or use USB.
-- Only the computer the board is paired with can start an update, only with
+- Only a computer the board is paired with can start an update, only with
   firmware built for that board, and only after someone allows it on the
   board itself. Nothing is installed without that tap or press.
 
@@ -229,12 +229,39 @@ keyboard because its buttons send key presses.
 - Windows: Settings → Bluetooth & devices → Add device → Bluetooth → Clawdmeter.
 
 For normal operation, the app looks for an OS-known Clawdmeter rather than
-connecting to arbitrary nearby devices. On boards with a software-controlled
-PWR button, hold it for about 3 seconds, then release to clear the device's
-Bluetooth bonds. Once disconnected, the screen says **keep holding...**, then
-**Release now**, then **Ready to pair**; it also says when you let go too
-early or held too long (6 seconds or more), which clears nothing. The
-LCD-4's PWR key resets the board; it does not clear pairing.
+connecting to arbitrary nearby devices.
+
+### More than one computer
+
+Up to three computers can be paired, and all three connected at once. The first
+one pairs right away. For each further one, hold PWR for about 3 seconds and
+release: the board shows "Ready to pair" for two minutes, or until a computer
+has paired. Hold it again to go back earlier. The screen follows the hold:
+**keep holding...**, then **Release now**. It also says when you let go too early
+or held too long (6 seconds or more), which changes nothing. On boards without a
+software-controlled PWR button, such as the LCD-4, whose PWR key resets the
+board, turn off Bluetooth on the connected computers for a moment, then hold a
+finger on the pairing hint for five seconds.
+
+The board follows one computer at a time: its usage, its settings, and the
+buttons go to it. A new Claude prompt, an alert, a changed device setting or a
+switch to another account there (picked, or made by **Most recent**) moves the
+board to another computer, and it stays there afterwards; Claude finishing
+doesn't move it, nor does a prompt on a computer set to show a Codex account.
+Changed quiet hours alone don't either. When the
+computer it follows disconnects, it goes back to the connected one it followed
+last; when only the app there is closed, one still running it takes over after
+two to four minutes. While two or more are connected, a small circled 1, 2 or 3 beside the
+battery says which computer it is. Each keeps its number.
+
+A fourth computer can't pair. To make room, use **Clear the board's pairing** on
+the Device page over USB. It forgets every computer, so remove Clawdmeter from
+the Bluetooth settings of each one before pairing it again. A computer that
+tried to pair while the board wasn't ready also has to remove it first. One the
+board already knows can pair again without the hold.
+
+Older firmware knows one computer: after going back to it, only computer 1
+stays paired.
 
 ## Hooks and privacy
 
@@ -590,7 +617,7 @@ and character rules.
 | --- | --- |
 | BOOT | By default, hold to send Space to the focused window, for Claude Code voice input. GPIO 0 on S3; GPIO 9 on C6. |
 | Secondary, where fitted | By default, send Shift+Tab to the focused window. S3 2.16: GPIO 18; C6 2.16: GPIO 10; LCD-1.54: GPIO 5. |
-| PWR, where software-controlled | Short press: by default, brightness. Hold about 3 seconds and release: clear pairing. |
+| PWR, where software-controlled | Short press: by default, brightness. Hold about 3 seconds and release: [pair another computer](#more-than-one-computer). |
 
 Each button can do something else. **Controls**, under Buttons on the app's
 Device page, shows your board's buttons as keys, in the order they sit on it
@@ -618,10 +645,10 @@ Click one to change it:
   such as Teams' Ctrl+Space; otherwise they are tapped.
 
 PWR can only tap: a short press registers when you let go, so it has no
-Hold switch, and volume doesn't repeat on it. Holding PWR to clear the
-pairing works whatever its action. On boards without a touchscreen, the
-first press of BOOT (or of PWR, if it's the only button) during an alert
-dismisses the alert instead.
+Hold switch, and volume doesn't repeat on it. Holding PWR to
+[pair another computer](#more-than-one-computer) works whatever its action.
+On boards without a touchscreen, the first press of BOOT (or of PWR, if it's
+the only button) during an alert dismisses the alert instead.
 
 The board sends key positions as on a US keyboard, and your computer reads
 them with its own layout. The app records the character a key types and
@@ -636,9 +663,8 @@ Media keys and F13–F24 came with a change to the board's Bluetooth keyboard
 description. After updating from older firmware, the board tells your
 computer when they next connect, so it reads the description again. If
 media keys or F13–F24 still do nothing, your computer kept the old
-description: forget Clawdmeter in your Bluetooth settings, clear the
-board's pairing (hold PWR about 3 seconds and release, or **Clear the
-board's pairing** on the Device page over USB) and pair it again. You only
+description: forget Clawdmeter in your Bluetooth settings and pair it
+again. You only
 need to do this once. After going back to older firmware and updating again,
 re-pair the same way if the keys misbehave.
 
@@ -778,8 +804,8 @@ device address to try first.
   computer and check that Clawdmeter is running in the menu bar or tray (the
   update goes over its link), then retry. A USB flash always works.
 - **Cannot reconnect:** check pairing in your OS's Bluetooth settings.
-  On the LCD-4, hold the pairing hint on the touchscreen for five seconds
-  to clear pairing; its PWR key is a hardware reset.
+  If the computer was refused or the board's pairing was cleared, remove
+  Clawdmeter there and [pair it again](#more-than-one-computer).
 - **Usage stops updating:** check Accounts for a login problem or retry
   delay. Manual refresh respects the same delay; see [refresh timing](#refresh-timing).
   Settings links to the log file.

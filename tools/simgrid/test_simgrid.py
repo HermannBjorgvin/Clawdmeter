@@ -95,6 +95,7 @@ class RunTest(unittest.TestCase):
             e = eng.Engine("154,round", log_dir=out)
             try:
                 e.liveliness(1)      # Clawd stays in his seat
+                e.step(500)          # the boards read it before the link goes
                 e.link(False)
                 e.step(1000)
                 for board in ("154", "round"):
@@ -121,6 +122,13 @@ class RunTest(unittest.TestCase):
                     e.button(board, "pwr", False)
                     self.assertEqual(len(set(seen.values())), len(seen), board)
                     e.step(9000)
+                    # The first hold opened pairing for two minutes; another one stops it.
+                    self.assertEqual(hint(), seen["ready to pair"], board)
+                    e.button(board, "pwr", True)
+                    e.step(3500)
+                    self.assertNotIn(hint(), seen.values(), board)      # "to stop pairing"
+                    e.button(board, "pwr", False)
+                    e.step(200)
                     self.assertEqual(hint(), seen["how to pair"], board)
 
                     # A touch on the glass doesn't bring the face up over it.

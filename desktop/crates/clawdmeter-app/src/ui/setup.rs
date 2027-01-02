@@ -296,15 +296,9 @@ impl SetupView {
                     .text_center()
                     .child(para(t, "Clawdmeter shows up as a keyboard, so its buttons can press keys.")),
             )
-            .child(
-                card(t).w(px(520.)).child(div().text_size(px(14.)).line_height(px(21.)).child(how)).child(
-                    div()
-                        .text_size(px(12.5))
-                        .text_color(t.mute)
-                        .line_height(px(18.))
-                        .child(unpair_hint(self.board_info(cx))),
-                ),
-            )
+            .child(card(t).w(px(520.)).child(div().text_size(px(14.)).line_height(px(21.)).child(how)).child(
+                div().text_size(px(12.5)).text_color(t.mute).line_height(px(18.)).child(pair_hint(self.board_info(cx))),
+            ))
             .child(status)
     }
 
@@ -401,17 +395,20 @@ fn linux_pairing(desktop: &str) -> &'static str {
     }
 }
 
-/// How to clear a pairing to another computer, for the board at hand.
-fn unpair_hint(board: Option<&crate::boards::BoardInfo>) -> &'static str {
+/// How to pair a board that already has a computer, for the board at hand.
+fn pair_hint(board: Option<&crate::boards::BoardInfo>) -> &'static str {
     match board {
         Some(b) if clawdmeter_flash::diy::is_custom(b.env) => {
-            "Won't pair? To clear all pairings, hold BOOT for 3 seconds, then release."
+            "Already paired with another computer? Hold BOOT for 3 seconds, then release."
         }
-        Some(b) if b.pwr_button => "Won't pair? To clear all pairings, hold PWR for 3 seconds, then release.",
-        Some(_) => "Won't pair? To clear all pairings, hold a finger on the pairing hint for 5 seconds.",
+        Some(b) if b.pwr_button => "Already paired with another computer? Hold PWR for 3 seconds, then release.",
+        Some(_) => {
+            "Already paired with another computer? Turn off Bluetooth there, then hold a finger on the pairing \
+             hint for 5 seconds."
+        }
         None => {
-            "Won't pair? To clear all pairings, hold PWR for 3 seconds, then release. Without a PWR button, hold \
-             a finger on the board's pairing hint for 5 seconds."
+            "Already paired with another computer? Hold PWR for 3 seconds, then release. Without a PWR button, turn \
+             off Bluetooth there, then hold a finger on the board's pairing hint for 5 seconds."
         }
     }
 }
@@ -565,12 +562,12 @@ mod tests {
     }
 
     #[test]
-    fn unpair_advice_follows_the_board() {
+    fn pair_advice_follows_the_board() {
         let lcd4 = crate::boards::board("waveshare_lcd_4");
         let amoled = crate::boards::board("waveshare_amoled_216");
-        assert!(unpair_hint(lcd4).contains("hold a finger on"));
-        assert!(!unpair_hint(lcd4).contains("PWR"), "the LCD-4's PWR key is a reset");
-        assert!(unpair_hint(amoled).contains("hold PWR for 3 seconds"));
-        assert!(unpair_hint(None).contains("Without a PWR button"));
+        assert!(pair_hint(lcd4).contains("hold a finger on"));
+        assert!(!pair_hint(lcd4).contains("PWR"), "the LCD-4's PWR key is a reset");
+        assert!(pair_hint(amoled).contains("Hold PWR for 3 seconds"));
+        assert!(pair_hint(None).contains("Without a PWR button"));
     }
 }

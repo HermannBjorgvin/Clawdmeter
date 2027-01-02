@@ -47,7 +47,8 @@ bool sim_ctrl_touch(uint16_t* x, uint16_t* y);  // finger down, and where
 bool sim_ctrl_button(int btn);                  // InputButton held
 
 // BLE stand-in hooks for the controller (ble_sim.cpp).
-void sim_ble_push(const char* json);   // deliver a payload, as the app's write
+void sim_ble_push(int host, const char* json);   // deliver a payload, as that computer's app writes it
+void sim_ble_set_host(int host, bool connected);
 void sim_ble_set_link(bool connected);
 
 // The panel as last flushed (display.cpp): RGB565, brightness 0..255, and a

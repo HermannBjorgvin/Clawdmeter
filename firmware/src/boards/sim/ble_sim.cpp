@@ -1,8 +1,9 @@
 // BLE stub + scenario playback. Implements ble.h without any transport: a
 // JSONL scenario file stands in for the app, delivered through the same
-// ble_has_data()/ble_get_data() path main.cpp uses on hardware — so JSON
+// ble_data_host()/ble_get_data() path main.cpp uses on hardware — so JSON
 // parsing, usage-rate tracking, and the chime trigger all run for real.
 #include "../../ble.h"
+#include "../../hosts.h"
 #include "sim_platform.h"
 #include <Arduino.h>
 #include <ArduinoJson.h>
@@ -24,6 +25,11 @@ static int      n_states = 0;
 static int      cur = 0;
 static bool     playing = true;
 static bool     connected = true;
+static uint8_t  linked = 1;            // computers connected while `connected`, bit n = slot n
+static uint8_t  paired = 1;
+static bool     pairing = false;
+static uint32_t pairing_at = 0;
+static int      key_host = HOST_NONE;
 static bool     pending = false;      // a state is queued for main's next poll
 static uint32_t delivered_ms = 0;
 
@@ -32,6 +38,7 @@ static uint32_t delivered_ms = 0;
 // controller every payload comes this way (sim_ble_push), with no scenario.
 #define MAX_INJECT 8
 static char     inject_q[MAX_INJECT][MAX_LINE];
+static int      inject_host[MAX_INJECT];
 static int      inject_n = 0;
 static bool     es_delivered = false;   // some payload carried `es` (signals has a baseline)
 static uint32_t inject_es = 9000;
@@ -103,13 +110,28 @@ void ble_init(void) {
     refresh_title();
 }
 
-void sim_ble_push(const char* json) {
-    if (inject_n >= MAX_INJECT) return;
+void sim_ble_push(int host, const char* json) {
+    if (inject_n >= MAX_INJECT || !(ble_linked_hosts() & (1 << host))) return;
+    inject_host[inject_n] = host;
     snprintf(inject_q[inject_n], MAX_LINE, "%s", json);
     inject_n++;
 }
 
-void sim_ble_set_link(bool c) { connected = c; }
+void sim_ble_set_host(int host, bool c) {
+    const uint8_t bit = 1 << host;
+    if (!c) {
+        linked &= ~bit;
+        return;
+    }
+    if (!(paired & bit)) pairing = false;
+    paired |= bit;
+    linked |= bit;
+}
+
+void sim_ble_set_link(bool c) {
+    connected = c;
+    if (c && !linked) sim_ble_set_host(0, true);
+}
 
 void ble_tick(void) {
     if (!connected || pending || !playing || n_states == 0) return;
@@ -121,21 +143,42 @@ void ble_tick(void) {
 }
 
 ble_state_t ble_get_state(void) {
-    return connected ? BLE_STATE_CONNECTED : BLE_STATE_DISCONNECTED;
+    return ble_linked_hosts() ? BLE_STATE_CONNECTED : BLE_STATE_DISCONNECTED;
 }
 const char* ble_get_device_name(void) { return "Clawdmeter (sim)"; }
 const char* ble_get_mac_address(void) { return "00:51:4D:00:00:01"; }
 
-void ble_clear_bonds(void) { printf("[sim] pair gesture completed — bonds cleared\n"); }
-void ble_print_status(void) { printf("BLE status: state=%s (sim)\n", connected ? "CONNECTED" : "ADVERTISING"); }
+void ble_clear_bonds(void) {
+    printf("[sim] bonds cleared\n");
+    paired = linked = 0;
+    inject_n = 0;
+}
+void ble_print_status(void) { printf("BLE status: state=%s (sim)\n", ble_linked_hosts() ? "CONNECTED" : "ADVERTISING"); }
 void ble_disconnect_all(void) { printf("[sim] disconnect\n"); }
 
-bool ble_has_data(void) { return connected && (pending || inject_n > 0); }
-const char* ble_get_data(void) {
+bool ble_open_pairing(void) {
+    if (paired == (1 << HOST_SLOTS) - 1) return false;
+    pairing = true;
+    pairing_at = millis();
+    return true;
+}
+void ble_close_pairing(void) { pairing = false; }
+bool ble_pairing_open(void) { return pairing && millis() - pairing_at < HOST_PAIR_MS; }
+uint8_t ble_linked_hosts(void) { return connected ? linked : 0; }
+void ble_set_host(int host) { key_host = host; }
+int ble_data_host(void) {
+    if (!connected) return HOST_NONE;
+    return inject_n > 0 ? inject_host[0] : pending ? 0 : HOST_NONE;
+}
+const char* ble_get_data(int host) {
+    (void)host;
     static char out[MAX_LINE];
     if (inject_n > 0) {
         memcpy(out, inject_q[0], MAX_LINE);
-        for (int i = 1; i < inject_n; i++) memcpy(inject_q[i - 1], inject_q[i], MAX_LINE);
+        for (int i = 1; i < inject_n; i++) {
+            memcpy(inject_q[i - 1], inject_q[i], MAX_LINE);
+            inject_host[i - 1] = inject_host[i];
+        }
         inject_n--;
     } else {
         pending = false;
@@ -145,15 +188,15 @@ const char* ble_get_data(void) {
     if (strstr(out, "\"es\"")) es_delivered = true;
     return out;
 }
-void ble_send_ack(void)  {}
-void ble_send_nack(void) { printf("[sim] payload NACKed — check the scenario JSON\n"); }
+void ble_send_ack(int host)  { (void)host; }
+void ble_send_nack(int host) { (void)host; printf("[sim] payload NACKed — check the scenario JSON\n"); }
 void ble_request_refresh(void) {}
-void ble_send_dismiss(void) { printf("[sim] TX {\"dismiss\":true}\n"); }
+void ble_send_dismiss(int host) { printf("[sim] TX to computer %d {\"dismiss\":true}\n", host + 1); }
 void ble_send_next_account(void) { printf("[sim] TX {\"next\":true}\n"); }
 void ble_set_battery_level(int pct) { (void)pct; }
 
 void ble_keyboard_report(const uint8_t r[8]) {
-    printf("[sim] HID report mod=0x%02X keys=%02X %02X %02X\n", r[0], r[2], r[3], r[4]);
+    printf("[sim] HID report to computer %d mod=0x%02X keys=%02X %02X %02X\n", key_host + 1, r[0], r[2], r[3], r[4]);
 }
 void ble_consumer_press(uint16_t usage) { printf("[sim] HID consumer 0x%03X\n", usage); }
 void ble_consumer_release(void) { printf("[sim] HID consumer release\n"); }
@@ -179,7 +222,7 @@ void sim_playback_jump(int idx) {
     refresh_title();
 }
 void sim_playback_toggle_link(void) {
-    connected = !connected;
+    sim_ble_set_link(!connected);
     refresh_title();
 }
 
@@ -195,6 +238,7 @@ static void inject(void (*edit)(JsonDocument&)) {
     doc["rp"] = false;
     edit(doc);
     serializeJson(doc, inject_q[inject_n], MAX_LINE);
+    inject_host[inject_n] = 0;
     inject_n++;
 }
 

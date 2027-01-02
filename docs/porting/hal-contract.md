@@ -124,7 +124,7 @@ in `main.cpp` for commands at 115200 baud, newline-terminated.
 | `chime` (or `buzz`)       | plays the ding (no reply) |
 | `chime <gain> [volume]`   | tunes a board's speaker until reboot (gain 0..1, volume 0..100: the ES8311's volume, or on a board with no codec a scale on the samples) and plays the ding. Replies `{"chime":{"gain":0.70,"volume":77}}`. |
 | `unpair`                  | clears every BLE bond and re-advertises. Replies `{"unpair":true}`. |
-| `ble`                     | `BLE status:` lines: state, bond count, owner, then each connected peer's address, identity address, encryption and bond flags. |
+| `ble`                     | `BLE status:` lines: state, bond count, whether pairing is open, each paired computer (its number, whether it's connected and the one the board follows), free internal memory and its largest block, then each connected peer's address, identity address, encryption and bond flags. |
 | `disconnect`              | drops every BLE connection (no reply); the board re-advertises. |
 | `perf`                    | prints the redraw cost (refreshes, time, pixels sent, longest gap) of the last face rise, settle, drop and performance. |
 | `info`                    | one JSON line: `{"env":"waveshare_amoled_18","ver":"v1.9.0","rev":"co5300_cst816","link":"ble"}`. `env` comes from `CLAWD_ENV` (the public board ID selected in `board_registry.cpp` by the [hardware profile](adding-a-board.md#hardware-profiles)), `ver` from `-DCLAWD_VERSION` (defaults to `dev`; CI sets `PLATFORMIO_BUILD_FLAGS='-DCLAWD_VERSION=\"vX.Y.Z\"'`), `rev` from `board_hal_rev()`. |

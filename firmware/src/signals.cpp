@@ -14,6 +14,7 @@ static char     sample_account[sizeof(((UsageData*)0)->account)] = "";  // `an` 
 static bool     have_sample_account = false;                            // ... once there's been one
 static char     shown_account[sizeof(((UsageData*)0)->account)] = "";   // `an` of the last payload with one
 static bool     shown_auto = false;  // its `al`
+static bool     host_changed = false;
 
 void signals_clear(void) {
     hooks_seen = false;
@@ -26,7 +27,18 @@ void signals_clear(void) {
     have_sample_account = false;
     shown_account[0] = '\0';
     shown_auto = false;
+    host_changed = false;
     usage_rate_clear();
+}
+
+void signals_host_changed(bool have, uint32_t seq) {
+    have_seq = have;
+    last_seq = seq;
+    sessions = -1;
+    hooks_seen = false;
+    host_changed = true;
+    usage_rate_restart();
+    usage_rate_set_activity_at(0, -1);
 }
 
 SignalsUpdate signals_ingest_at(const UsageData* d, uint32_t now_ms) {
@@ -73,6 +85,10 @@ SignalsUpdate signals_ingest_at(const UsageData* d, uint32_t now_ms) {
         }
         memcpy(sample_account, d->account, sizeof(sample_account));
         have_sample_account = true;
+        if (host_changed) {
+            u.meter_kind_changed = true;
+            host_changed = false;
+        }
     }
     // The account on the device changed, or how it was picked (`al`: the
     // most recent one or a chosen one), in any payload naming one,

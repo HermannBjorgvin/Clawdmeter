@@ -25,10 +25,16 @@ void ui_update_battery(int percent, bool charging, bool usb_power);  // percent 
 // the pairing hint or the stale-data idle view.
 bool ui_meters_live(void);
 
-// The pairing hint (shown while disconnected) is on screen.
+// The followed computer's number beside the battery; 0 hides it.
+void ui_set_host(int number);
+
+// The pairing hint (shown while disconnected or pairing) is on screen.
 bool ui_pair_hint_visible(void);
 // It says how a hold is going or how it ended, not just how to pair.
 bool ui_pair_hint_answering(void);
+
+// Pairing is open: the hint says so until it closes, and a hold then stops it.
+void ui_set_pairing_open(bool open);
 
 // What it says about a hold (PairHint, ui_text.h).
 void ui_set_pair_hint(PairHint hint);

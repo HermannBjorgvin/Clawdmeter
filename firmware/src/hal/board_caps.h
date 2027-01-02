@@ -37,7 +37,7 @@ struct BoardCaps {
                              // expander pin or GPIO): brightness and
                              // hold-to-pair. Without one (LCD-4: KEY/PWR is a
                              // hardware reset) a 5 s touch hold on the pairing
-                             // hint clears the bonds instead (pair_hold.h).
+                             // hint opens pairing instead (pair_hold.h).
     bool    has_touch;       // a touchscreen. Without one BOOT (the only
                              // button when button_count is 0) dismisses an
                              // active alert before it does anything else

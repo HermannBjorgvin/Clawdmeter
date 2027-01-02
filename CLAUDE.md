@@ -155,7 +155,7 @@ The app writes one complete JSON object per write to RX
   (`clawd_prefs.cpp`) so they apply from boot.
 - Firmware updates over Bluetooth: INFO (`…-0005`, read: JSON `env ver rev
   ota otav shot`, `ota` the update slot's bytes, 0 = USB only) and OTA (`…-0006`,
-  binary frames, the owner only); replies go on TX with a first byte ≥ 0x80.
+  binary frames, a paired computer only); replies go on TX with a first byte ≥ 0x80.
   `docs/protocol.md` "Firmware updates", `firmware/src/ota*.cpp`,
   `clawdmeter-ble`'s `ota.rs`. Nothing is written until someone taps the
   board or double-presses a button (CONFIRM, 30 s, `OtaGate`: one
@@ -164,7 +164,7 @@ The app writes one complete JSON object per write to RX
   the desktop verifies the board ID and version and sends ACCEPT. A reset
   or three minutes without confirmation rolls it back.
 - Screenshots over Bluetooth (a developer tool, for checking UI without a
-  cable): SHOT (`0x10`) on OTA, the owner only; the board sends the serial
+  cable): SHOT (`0x10`) on OTA, a paired computer only; the board sends the serial
   `screenshot`'s picture, run-length encoded, on TX to that connection
   (`0x90`–`0x92`; INFO's `shot` says it can). `docs/protocol.md`
   "Screenshots", `firmware/src/shot*.cpp` and `screenshot.cpp`,

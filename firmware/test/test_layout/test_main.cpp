@@ -132,6 +132,16 @@ static void check_title(const char* text) {
     check_apart("title vs battery", t, battery());
 }
 
+static Box host() { return { L.host_x, L.host_y, L.host_w, L.host_w }; }
+static void check_host_title(const char* text) {
+    const lv_font_t* f = L.host_title_font[title_fmt];
+    const int w = text_w(f, text);
+    const Box t = { L.title_cx - w / 2, L.host_title_y[title_fmt], w, line_h(f) };
+    check_on_glass("title beside the number", t);
+    check_apart("title vs corner Clawd", t, logo_art());
+    check_apart("title vs number", t, host());
+}
+
 static void check_resets_card(void);
 
 // The Fable label beside a reset line, as ui.cpp places it: for every reset
@@ -174,6 +184,17 @@ static void check_panel(const Panel& p) {
     for (title_fmt = 0; title_fmt < 2; title_fmt++)
         if (L.title_font[title_fmt]) each_title(title_fmt == 1, check_title);
     if (p.w >= 200 && !L.title_font[0]) fail("no room for the title", { 0, 0, p.w, 0 });
+
+    // The followed computer's number.
+    const Box number = host();
+    check_on_glass("number", number);
+    check_apart("number vs battery", number, battery());
+    check_apart("number vs corner Clawd", number, logo_art());
+    check_apart("number vs card", number, card(0));
+    check_apart("number vs lone card", number, { layout_lone_card_x(L), layout_lone_card_y(L), L.card[0].w, L.card[0].h });
+    for (title_fmt = 0; title_fmt < 2; title_fmt++)
+        if (L.host_title_font[title_fmt]) each_title(title_fmt == 1, check_host_title);
+    if (p.w >= 200 && !L.host_title_font[0]) fail("no room for the title beside the number", { 0, 0, p.w, 0 });
 
     // Cards: on the glass, apart, below the header, above the status line.
     for (int i = 0; i < 2; i++) {
@@ -238,8 +259,8 @@ static void check_panel(const Panel& p) {
     // Pairing hint: every state's lines on the glass for every kind of
     // button, apart, under the header and over the status line.
     const Box status = status_box(STATUS_TEXT_REQUIRED[0]);
-    for (int state = 0; state < 3 * PAIR_HINT_COUNT; state++) {
-        const PairText text = pair_text((PairHint)(state / 3), state % 3 != 0, state % 3 == 2);
+    for (int state = 0; state < 6 * PAIR_HINT_COUNT; state++) {
+        const PairText text = pair_text((PairHint)(state / 6), state % 3 != 0, state % 3 == 2, state % 6 >= 3);
         Box prev = { 0, 0, 0, 0 };
         for (int i = 0; i < 4; i++) {
             const char* s = i < 3 ? text.lines[i] : text.note;
@@ -277,11 +298,14 @@ static bool same_text(const PairText& a, const PairText& b) {
     return strcmp(a.note, b.note) == 0;
 }
 static void test_pairing_hint_answers_a_hold(void) {
-    for (int kind = 0; kind < 3; kind++)           // touch, PWR, BOOT as PWR
+    for (int kind = 0; kind < 6; kind++) {         // touch, PWR, BOOT as PWR; then the same with pairing open
+        const bool pwr = kind % 3 != 0, boot = kind % 3 == 2, open = kind >= 3;
         for (int a = 0; a < PAIR_HINT_COUNT; a++)
             for (int b = a + 1; b < PAIR_HINT_COUNT; b++)
-                TEST_ASSERT_FALSE(same_text(pair_text((PairHint)a, kind != 0, kind == 2),
-                                            pair_text((PairHint)b, kind != 0, kind == 2)));
+                TEST_ASSERT_FALSE(same_text(pair_text((PairHint)a, pwr, boot, open), pair_text((PairHint)b, pwr, boot, open)));
+    }
+    // While pairing is open, letting go stops it.
+    TEST_ASSERT_FALSE(same_text(pair_text(PAIR_HINT_RELEASE, true, false, false), pair_text(PAIR_HINT_RELEASE, true, false, true)));
 }
 
 // The boards on main keep the layout they were tuned with.

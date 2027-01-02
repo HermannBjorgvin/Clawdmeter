@@ -223,9 +223,11 @@ class Engine:
         self.now = 0
         self.state = dict(USAGE, lv=3, tf=24)
         self.connected = True
+        self.hosts = {1}            # the computers connected
+        self.host = 1               # the one payloads come from
         self.heartbeat = True
         self.battery_state = (87, False, False)
-        self.es = None              # last hook-event sequence sent
+        self.es = {}                # last hook event each computer sent, as (kind, sequence)
         self.timers = []            # (due_ms, seq, fn) run as the clock passes them
         self._seq = 0
         self.last_sent = None
@@ -268,7 +270,7 @@ class Engine:
             p["rp"] = 1
         if extra:
             p.update(extra)
-        self._broadcast("payload " + json.dumps(p, separators=(",", ":")))
+        self._broadcast(f"payload {self.host} " + json.dumps(p, separators=(",", ":")))
         self.last_sent = self.now
         if not replay:
             self._schedule_heartbeat()
@@ -359,14 +361,15 @@ class Engine:
         with self.lock:
             # Like the app: an event goes out ahead of the poll, so its usage
             # numbers are the last poll's and the write is marked rp:1.
-            if self.es is None:          # the first sequence is a baseline
-                self.es = 9000
-                self.state.update(e=kind, es=self.es)
+            if self.host not in self.es:  # the first sequence is a baseline
+                self.state.update(e=kind, es=9000)
                 self._send({"rp": 1})
-            self.es += 1
-            self.state.update(e=kind, es=self.es)
+                self.es[self.host] = (kind, 9000)
+            es = self.es[self.host][1] + 1
+            self.es[self.host] = (kind, es)
+            self.state.update(e=kind, es=es)
             self._send({"rp": 1})
-            return {"es": self.es}
+            return {"es": es}
 
     def sessions(self, n=1):
         """Active Claude Code sessions (n)."""
@@ -388,10 +391,28 @@ class Engine:
         """The BLE link up or down on every board."""
         with self.lock:
             self.connected = bool(on)
+            if self.connected:       # also after an unpair, which drops every computer
+                self.hosts.add(self.host)
+                self._broadcast(f"host {self.host} 1")
             self._broadcast(f"link {int(self.connected)}")
             if self.connected:
                 self._send()
             return {"link": self.connected}
+
+    def computer(self, n=2, on=True):
+        """Connect computer 1-3, which sends the payloads from now on, or
+        disconnect it. The boards follow it after an event p or an alert."""
+        n = int(n)
+        with self.lock:
+            self._broadcast(f"host {n} {int(bool(on))}")
+            (self.hosts.add if on else self.hosts.discard)(n)
+            if on or (n == self.host and self.hosts):
+                self.host = n if on else min(self.hosts)
+                self.state.pop("e", None)
+                self.state.pop("es", None)
+                if self.host in self.es:
+                    self.state["e"], self.state["es"] = self.es[self.host]
+            return {"computer": self.host}
 
     def battery(self, pct=87, charging=False, usb=False):
         """Battery percentage, charging, and USB-only (no battery) on every board."""
@@ -475,6 +496,8 @@ class Engine:
         with self.lock:
             sims = [self._sim(board)] if board else None
             self._broadcast(f"cmd {line}", sims)
+            if line == "unpair" and not sims:
+                self.hosts.clear()
             return {}
 
     # ─── one board's inputs ──────────────────────────────────────────────────
@@ -638,7 +661,7 @@ class Engine:
 
 # Actions callable by name from the CLI, scripts and the web GUI.
 ACTIONS = ("step", "payload", "preset", "stale", "alert", "clear", "activity", "event",
-           "sessions", "liveliness", "pace_marker", "clock", "link", "battery", "scenario", "scenario_play",
+           "sessions", "liveliness", "pace_marker", "clock", "link", "computer", "battery", "scenario", "scenario_play",
            "scenario_pause", "scenario_step", "beat", "serial", "touch", "tap", "button",
            "press", "shot", "record", "record_stop", "status")
 

@@ -65,6 +65,23 @@ static void test_event_in_replay_fires_once(void) {
     TEST_ASSERT_FALSE(signals_ingest_at(&d, 4000).event_fired);
 }
 
+static void test_another_computer_is_never_a_reset_or_a_rise(void) {
+    UsageData d = parse("{\"s\":80,\"a\":3,\"e\":\"s\",\"es\":4,\"n\":2,\"ok\":true}");
+    signals_ingest_at(&d, 1000);
+    signals_host_changed(true, 4);
+    TEST_ASSERT_EQUAL_INT(-1, signals_activity_at(1000));
+    d = parse("{\"s\":5,\"e\":\"p\",\"es\":5,\"rp\":1,\"ok\":true}");
+    SignalsUpdate u = signals_ingest_at(&d, 2000);
+    TEST_ASSERT_TRUE(u.event_fired);
+    TEST_ASSERT_FALSE(u.session_reset);
+    d = parse("{\"s\":5,\"e\":\"p\",\"es\":5,\"ok\":true}");
+    u = signals_ingest_at(&d, 3000);
+    TEST_ASSERT_FALSE(u.session_reset);
+    TEST_ASSERT_TRUE(u.meter_kind_changed);
+    d = parse("{\"s\":6,\"ok\":true}");
+    TEST_ASSERT_FALSE(signals_ingest_at(&d, 4000).meter_kind_changed);
+}
+
 static void test_seq_restart_still_fires(void) {
     UsageData d = parse("{\"e\":\"p\",\"es\":57}");
     signals_ingest_at(&d, 1000);
@@ -257,6 +274,7 @@ int main(void) {
     RUN_TEST(test_old_daemon_payload_fires_nothing);
     RUN_TEST(test_first_seq_is_baseline_then_fires_once);
     RUN_TEST(test_event_in_replay_fires_once);
+    RUN_TEST(test_another_computer_is_never_a_reset_or_a_rise);
     RUN_TEST(test_seq_restart_still_fires);
     RUN_TEST(test_activity_lift_in_group);
     RUN_TEST(test_replay_skips_rate_but_keeps_activity);
