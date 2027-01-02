@@ -11,12 +11,17 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 
 HERE = Path(__file__).resolve().parent
 SRC = HERE.parents[1] / "src"
 PRESETS = re.findall(r"^PRESET\((\w+), (\w+), (\d+)\)$",
                      (SRC / "board_presets.def").read_text(), re.M)
+# The registry's weak references to hooks a board leaves out are null at run
+# time. Apple's linker rejects them unless told to leave them to the loader,
+# which looks up everything at launch so a missing function can't go unnoticed.
+LINK = ["-Wl,-undefined,dynamic_lookup,-bind_at_load"] if sys.platform == "darwin" else []
 LEGACY = re.findall(r'LEGACY\((\w+), "([0-9a-f]{64})"\)', (SRC / "legacy_boards.def").read_text())
 
 
@@ -42,7 +47,7 @@ def check(family: str, out: Path) -> None:
     app = out / family
     subprocess.run([*cxx, SRC / "board_registry.cpp", SRC / "build_info.cpp",
                     SRC / "profile_store.cpp", HERE / "smoke.cpp",
-                    *objects, "-o", app], check=True)
+                    *objects, *LINK, "-o", app], check=True)
 
     names = set()
     for board, size in boards:
