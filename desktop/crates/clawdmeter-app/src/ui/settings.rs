@@ -418,13 +418,11 @@ impl SettingsView {
                 v.device.unpair = Some(match r {
                     Ok(Some(_)) => (
                         Tone::Ok,
-                        "The board's pairing is cleared. Remove Clawdmeter from this computer's Bluetooth settings, \
-                         then pair it again."
-                            .into(),
+                        "Pairing cleared. Remove Clawdmeter from the Bluetooth settings, then pair it again.".into(),
                     ),
                     Ok(None) => (
                         Tone::Bad,
-                        "No response from the device. Reconnect USB or update the firmware, then try again.".into(),
+                        "The board didn't answer. Reconnect USB or update the firmware, then try again.".into(),
                     ),
                     Err(e) => (Tone::Bad, e.to_string()),
                 });
@@ -536,10 +534,10 @@ impl SettingsView {
             Tone::Ok,
             match p.action {
                 HookAction::Install => {
-                    format!("Hooks installed in {accounts}. Your original settings are kept in settings.json.bak.")
+                    format!("Hooks installed in {accounts}.")
                 }
                 HookAction::Remove => {
-                    format!("Hooks removed from {accounts}. Your original settings are kept in settings.json.bak.")
+                    format!("Hooks removed from {accounts}.")
                 }
             },
         ));
@@ -597,12 +595,10 @@ impl SettingsView {
                 _ => "Turns with the board, using its motion sensor.".to_owned(),
             },
             Some(Rotation::Fixed(q)) => format!("{}. Applies right away.", turn_name(b, q)),
-            None => "Not set here: the board keeps its own. A choice applies right away.".to_owned(),
+            None => "Not set: the board keeps its own.".to_owned(),
         };
         if unsupported {
-            help = "The saved orientation isn't available on this board, so it keeps its own. \
-                    A choice applies right away."
-                .to_owned();
+            help = "This board can't show the saved orientation, so it keeps its own.".to_owned();
         }
         let fixed_turn = match current {
             Some(Rotation::Fixed(q)) => Some(q),
@@ -699,7 +695,10 @@ impl SettingsView {
             .or_else(|| snap.as_ref().and_then(|s| s.device_firmware.clone()));
         let board = env.as_deref().and_then(boards::board);
         let custom = env.as_deref().is_some_and(diy::is_custom);
-        let over_bluetooth = !custom && live.is_some_and(|s| s.device_env == env && s.device_ota == Some(true));
+        // Plugged in, it updates over USB.
+        let over_bluetooth = !custom
+            && self.device.port.is_none()
+            && live.is_some_and(|s| s.device_env == env && s.device_ota == Some(true));
         let needs_setup = self.device.info.as_ref().is_some_and(|i| custom && i.link == "setup");
         let name: SharedString = match (board, &env) {
             (Some(b), _) => b.name.into(),
@@ -765,14 +764,13 @@ impl SettingsView {
                         .child(div().font_family(FONT_DISPLAY).text_size(px(20.)).child(name))
                         .when_some(detail, |d, x| d.child(div().text_size(px(12.5)).text_color(t.mute).child(x))),
                 )
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap(px(6.))
-                        .child(pill(t, link, link_tone))
-                        .when(over_bluetooth, |d| d.child(pill(t, "Updates over Bluetooth", Tone::Plain))),
-                )
+                .child(div().flex().flex_wrap().gap(px(6.)).child(pill(t, link, link_tone)).when(over_bluetooth, |d| {
+                    d.child(div().debug_selector(|| "bluetooth-updates".into()).child(pill(
+                        t,
+                        "Updates over Bluetooth",
+                        Tone::Plain,
+                    )))
+                }))
                 .child(div().text_size(px(13.)).text_color(t.dim).child(firmware))
                 .child(div().text_size(px(13.)).text_color(t.mute).child(usb))
                 .child(div().flex().pt(px(4.)).child(button(
@@ -795,7 +793,7 @@ impl SettingsView {
         pane = pane.child(field(
             t,
             "Clock",
-            "Replaces the Usage title with a clock. Auto follows this computer's time format.",
+            "Shows the time as the title. Auto follows this computer.",
             segmented(
                 t,
                 "clock",
@@ -819,8 +817,7 @@ impl SettingsView {
         pane = pane.child(field(
             t,
             "Reset time",
-            "How the meters say when usage resets: in 4h 16m, at 4:40pm, or both. On a narrow board \
-             a line shows the time alone, or the countdown where even that doesn't fit.",
+            "In 4h 16m, at 4:40pm, or both where there's room.",
             segmented(
                 t,
                 "reset-time",
@@ -874,7 +871,7 @@ impl SettingsView {
         pane = pane.child(field(
             t,
             "Attention animation",
-            "How long Clawd points and waves when Claude needs you. The alert stays up either way.",
+            "How long Clawd waves for you. The alert itself stays up.",
             segmented(
                 t,
                 "attention-anim",
@@ -893,7 +890,7 @@ impl SettingsView {
         pane = pane.child(field(
             t,
             "Screensaver",
-            "How long the device sits quiet before Clawd's face covers the meters. Off keeps the meters up.",
+            "Quiet time before Clawd's face covers the meters.",
             segmented(
                 t,
                 "screensaver",
@@ -913,7 +910,7 @@ impl SettingsView {
         pane = pane.child(field(
             t,
             "Face on tap",
-            "Tapping the meters brings Clawd's face up for a few minutes. Off, a tap leaves the meters as they are.",
+            "A tap on the meters brings up Clawd's face for a few minutes.",
             toggle(t, "tap-face", tap, true, move |_, _, cx| {
                 let _ = me.update(cx, |v, cx| {
                     v.save(|s, _| s.tap_face = !tap);
@@ -925,8 +922,7 @@ impl SettingsView {
         pane = pane.child(field(
             t,
             "Display sleep",
-            "Darkens the panel while plugged in: through quiet hours, or while the Bluetooth link to the computer \
-             is down. A touch or a button lights it for a moment.",
+            "While plugged in, goes dark in quiet hours or when the computer is away. A touch or button lights it for 30 seconds.",
             segmented(
                 t,
                 "display-sleep",
@@ -946,8 +942,7 @@ impl SettingsView {
                 .child(field(
                     t,
                     "Quiet from",
-                    "The panel goes dark and the chimes silent at this time every day, whatever the computer is doing. \
-                     Type the hour and the minute, or step them with the arrows.",
+                    "The display goes dark and the chimes silent.",
                     self.time_field(t, QuietEnd::From, cx),
                 ))
                 .child(field(
@@ -962,7 +957,7 @@ impl SettingsView {
         pane = pane.child(field(
             t,
             "Pace marker",
-            "Marks how far into the session and the week you are. Bars turn amber when usage is ahead of it.",
+            "Marks how much of the session and week has passed. Usage ahead of it turns amber.",
             toggle(t, "pace-marker", pace, true, move |_, _, cx| {
                 let _ = me.update(cx, |v, cx| {
                     v.save(|s, _| s.pace_marker = !pace);
@@ -997,7 +992,7 @@ impl SettingsView {
             .child(field(
                 t,
                 "Alert chime",
-                "Chimes when Claude needs you, on boards with a speaker or buzzer.",
+                "When Claude needs you, on boards with a speaker or buzzer.",
                 toggle(t, "alert-chime", alert, true, move |_, _, cx| {
                     let _ = me1.update(cx, |v, cx| {
                         v.save(|s, _| s.alert_chime = !alert);
@@ -1008,8 +1003,7 @@ impl SettingsView {
             .child(field(
                 t,
                 "Session reset chime",
-                "Chimes when your session usage resets, on boards with a speaker or buzzer. \
-                 On accounts with no 5-hour limit, that's the weekly usage.",
+                "When the session resets, or the week without a 5-hour limit.",
                 toggle(t, "reset-chime", reset, true, move |_, _, cx| {
                     let _ = me2.update(cx, |v, cx| {
                         v.save(|s, _| s.reset_chime = !reset);
@@ -1022,7 +1016,7 @@ impl SettingsView {
         pane = pane.child(field(
             t,
             "Check for updates",
-            "Checks GitHub every 6 hours. Firmware updates appear here and in the tray, app updates in the sidebar.",
+            "Checks GitHub for new versions every 6 hours.",
             toggle(t, "update-check", on, true, move |_, _, cx| {
                 let _ = me.update(cx, |v, cx| {
                     v.save(|s, _| s.update_check = !on);
@@ -1034,7 +1028,7 @@ impl SettingsView {
         pane = pane.child(field(
             t,
             "Clear saved device",
-            "Clears the app's saved address and searches for a paired Clawdmeter. Bluetooth pairing stays in place.",
+            "Forgets the board's address and searches again. It stays paired with this computer.",
             button(t, "forget", "Clear", ButtonKind::Small, true, move |_, _, _| command(&p, AppCommand::Forget)),
         ));
         let on_usb = self.device.port.is_some();
@@ -1043,13 +1037,13 @@ impl SettingsView {
             t,
             "Clear the board's pairing",
             if needs_setup {
-                "Finish display setup in Flash before clearing the board’s pairing."
+                "Finish display setup in Flash first."
             } else if !on_usb && custom {
-                "Hold BOOT for 3 seconds and release to clear the board’s pairing."
+                "Hold BOOT for 3 seconds, then release."
             } else if on_usb {
-                "Makes the board forget every computer it was paired with, so it can pair again."
+                "Forgets every paired computer."
             } else {
-                "Makes the board forget every computer it was paired with. Connect USB to use this."
+                "Forgets every paired computer. Needs USB."
             },
             button(
                 t,
@@ -1125,10 +1119,8 @@ impl SettingsView {
         field_stacked(
             t,
             "Colors",
-            "The board's colors, Clawd's included. System theme switches between Dark and Light with this \
-             computer's light or dark mode, Solarized between Solarized Dark and Light. Pick a theme, or \
-             Custom + to choose each color yourself (the first time, it starts from the theme you're on). The \
-             board repaints with the app's next update, within seconds while usage is current.",
+            "System theme and Solarized follow this computer's light or dark mode. Custom + lets you \
+             pick every color yourself.",
             body,
         )
     }
@@ -1176,15 +1168,9 @@ impl SettingsView {
             );
         }
         let me = cx.entity().downgrade();
-        let mut body = div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap(px(10.))
-            .child(caption(t, "Pick a color, then click a swatch or type a hex code such as 647d99."))
-            .child(chips);
+        let mut body = div().w_full().flex().flex_col().gap(px(10.)).child(chips);
         if let Some(tok) = pick {
-            body = body.child(self.color_grid(t, tok, cx));
+            body = body.child(caption(t, "A swatch, or a hex code such as 647d99.")).child(self.color_grid(t, tok, cx));
         }
         body.child(div().flex().child(button(
             t,
@@ -1521,7 +1507,7 @@ impl SettingsView {
         let action = self.settings.buttons[b.index()];
         let listening = self.recording == Some(b);
         let (glyph, label, hint) = match listening {
-            true => ("keyboard", "Press keys…".to_owned(), "Recording a shortcut"),
+            true => ("keyboard", "Press keys…".to_owned(), "Recording"),
             false => (
                 action_icon(action),
                 action.label(LabelStyle::current()),
@@ -1850,25 +1836,15 @@ impl SettingsView {
             )))
             .child(para(
                 t,
-                "The default Claude Code folder is ~/.claude. Add a config folder for each other account you want \
-                 to monitor. The device follows the account whose usage increased most recently (weekly usage, on \
-                 accounts with no 5-hour limit), unless you pick one at the top of the Overview.",
+                "Add a Claude Code folder for each account besides ~/.claude. The device shows the one used last, or your \
+                 pick on the Overview.",
             ))
             .child(caption(
                 t,
-                "Codex accounts are a trial. ~/.codex is found on its own; add other Codex folders (the ones with an \
-                 auth.json) the same way.",
+                "Codex accounts are a trial. ~/.codex is found on its own; add other folders that hold an auth.json.",
             ))
-            .when_some(self.snap.as_ref(), |d, snap| {
-                d.child(caption(
-                    t,
-                    match &snap.claude {
-                        Some(c) => {
-                            format!("Usage is read with {}.", crate::claude_label(Path::new(c), &self.paths.home))
-                        }
-                        None => "Claude Code not found, usage updates every 12 min.".to_owned(),
-                    },
-                ))
+            .when(self.snap.as_ref().is_some_and(|s| s.claude.is_none()), |d| {
+                d.child(caption(t, "Claude Code not found, usage updates every 12 min."))
             });
         let active = self.snap.as_ref().and_then(|s| s.account.clone());
         let errors: Vec<ipc::AccountError> = self.snap.as_ref().map(|s| s.errors.clone()).unwrap_or_default();
@@ -1888,7 +1864,7 @@ impl SettingsView {
                 (Some(e), _) => (e.message.clone(), Some(pill(t, "Needs attention", Tone::Bad))),
                 (None, true) => (String::new(), Some(pill(t, "On device", Tone::Ok))),
                 (None, false) if self.snap.is_some() => ("Not selected for the device".to_string(), None),
-                (None, false) => ("Start Clawdmeter to check usage.".to_string(), None),
+                (None, false) => (String::new(), None),
             };
             let me = cx.entity().downgrade();
             let dir = d.clone();
@@ -1962,10 +1938,9 @@ impl SettingsView {
         pane = pane.child(list).child(caption(
             t,
             if only_one {
-                "Removing a folder stops monitoring it; its files and installed hooks stay in place. The last \
-                 folder can't be removed."
+                "Removing a folder keeps its files and hooks. The last one has to stay."
             } else {
-                "Removing a folder stops monitoring it; its files and installed hooks stay in place."
+                "Removing a folder keeps its files and hooks."
             },
         ));
         if self.snap.is_none() {
@@ -1978,9 +1953,8 @@ impl SettingsView {
         let mut pane = div().flex().flex_col().gap(px(14.)).when(!self.embedded, |d| {
             d.child(heading(t, "Hooks")).child(para(
                 t,
-                "Hooks let Clawd react to activity and show alerts. The event log stores timestamps, event types, \
-                 and session IDs. Alerts also store notification or question text for the device. Usage meters work \
-                 without hooks.",
+                "Hooks let Clawd react to activity and show alerts. Times, event types, session IDs and alert texts are \
+                 saved on this computer. The meters work without hooks.",
             ))
         });
         let busy = self.preview.is_some();
@@ -1996,12 +1970,12 @@ impl SettingsView {
                     Some(("Review removal", HookAction::Remove)),
                 ),
                 HookStatus::Missing => (
-                    "Clawdmeter hooks are not installed. Other hooks are kept.".into(),
+                    "Your other hooks are kept.".into(),
                     ("Not installed", Tone::Plain),
                     Some(("Review install", HookAction::Install)),
                 ),
                 HookStatus::Legacy => (
-                    "Uses attention-hook.sh. Update to the built-in Clawdmeter hooks.".into(),
+                    "Uses the old attention-hook.sh.".into(),
                     ("Legacy hooks", Tone::Warn),
                     Some(("Review update", HookAction::Install)),
                 ),
@@ -2102,8 +2076,7 @@ impl SettingsView {
                         });
                     })),
             );
-            pane =
-                pane.child(caption(t, "Review before applying. Your original settings are kept in settings.json.bak."));
+            pane = pane.child(caption(t, "Your original settings are kept in settings.json.bak."));
             for plan in &p.plans {
                 // Diff what changes, not how the file was formatted: compare
                 // against the old file pretty-printed the way it will be saved.
@@ -2311,8 +2284,7 @@ impl SettingsView {
             pane = pane.child(field(
                 t,
                 "Show usage in the menu bar",
-                "Shows the higher of your session and weekly usage beside the Clawd icon, then your Fable usage if \
-                 you have a Fable limit, such as 91% · 100%.",
+                "The higher of your session and weekly usage, and Fable's if it has a limit: 91% · 100%.",
                 toggle(t, "menu-bar-usage", on, true, move |_, _, cx| {
                     let _ = me.update(cx, |v, cx| {
                         v.save(|s, _| s.menu_bar_usage = !on);
@@ -2343,8 +2315,7 @@ impl SettingsView {
         pane = pane.child(field_stacked(
             t,
             "Usage checks",
-            "Automatic checks every 3 minutes while working, then less often when quiet. Retry delays apply to \
-             every check.",
+            "Automatic: every 3 minutes while you work, less often when it's quiet.",
             segmented(t, "poll", &options, &poll, true, move |c, _, cx| {
                 let _ = me.update(cx, |v, cx| {
                     let paths = v.paths.clone();
@@ -2373,8 +2344,8 @@ impl SettingsView {
                     notice(
                         t,
                         Tone::Plain,
-                        "Claude Code wasn't found, so usage updates every 12 minutes. Install Claude Code or the Claude \
-                         desktop app for updates while you work, or set claude_path in the config file.",
+                        "Claude Code wasn't found, so usage updates only every 12 minutes. Install it or the Claude desktop \
+                         app, or set claude_path in the config file.",
                     )
                     .child(div().flex().pl(px(18.)).child(button(
                         t,
@@ -2391,7 +2362,7 @@ impl SettingsView {
         pane = pane.child(field(
             t,
             "Quit Clawdmeter",
-            "Stops usage updates and closes Clawdmeter. The device retains its last reading.",
+            "The device keeps its last reading.",
             button(t, "quit", "Quit", ButtonKind::Small, self.snap.is_some(), move |_, window, _| {
                 command(&p, AppCommand::Quit);
                 window.remove_window();
@@ -2572,9 +2543,9 @@ fn action_hint(b: Button, a: ButtonAction, several: bool) -> &'static str {
         ButtonAction::Space if b.can_hold() => "Push to talk",
         ButtonAction::ShiftTab => "Claude Code mode",
         ButtonAction::Space | ButtonAction::Tab | ButtonAction::Enter | ButtonAction::Escape => "Key",
-        ButtonAction::Brightness => "Cycles the brightness",
-        ButtonAction::NextAccount if several => "Shows the next account",
-        ButtonAction::NextAccount => "Needs two accounts",
+        ButtonAction::Brightness => "Cycles brightness",
+        ButtonAction::NextAccount if several => "Switches account",
+        ButtonAction::NextAccount => "Needs 2 accounts",
         ButtonAction::Media(_) => "Media key",
         ButtonAction::Chord(c) if c.hold && b.can_hold() => "Shortcut, held",
         ButtonAction::Chord(_) => "Shortcut",
@@ -2837,11 +2808,11 @@ fn hsl_rgb(h: f32, s: f32, l: f32) -> u32 {
 /// What Clawd does at a liveliness level, under the slider.
 fn liveliness_info(level: u8) -> &'static str {
     match level {
-        1 => "Still in his corner, a new verb once a minute. Taps and alerts still get a reaction.",
-        2 => "Mostly still: fewer corner acts, and shows only after long busy stretches.",
-        3 => "Corner acts now and then, a show after a busy stretch, a screensaver while you're away.",
-        4 => "Livelier: more corner acts, and shows come sooner and more often.",
-        _ => "Frequent shows and reactions. Even a moderately busy stretch earns a show.",
+        1 => "Still in his corner. Taps and alerts get a reaction.",
+        2 => "Mostly still, with shows only after long busy stretches.",
+        3 => "Corner acts now and then, a show after a busy stretch.",
+        4 => "More corner acts, and shows come sooner and more often.",
+        _ => "Frequent shows, even after a moderately busy stretch.",
     }
 }
 
@@ -3017,6 +2988,34 @@ mod tests {
         cx.run_until_parked();
     }
 
+    // A board on Bluetooth that takes updates that way says so, unless it's
+    // also plugged in.
+    #[gpui::test]
+    fn bluetooth_updates_are_for_an_unplugged_board(cx: &mut TestAppContext) {
+        let paths = home("both-ways");
+        let snap = ipc::StatusSnapshot {
+            updated_at: clawdmeter_core::unix_now(),
+            link: "connected".into(),
+            device_env: Some("waveshare_amoled_216".into()),
+            device_ver: Some("v3.0.0".into()),
+            device_ota: Some(true),
+            ..Default::default()
+        };
+        ipc::write_status(&paths, &snap).unwrap();
+        let usb = device::EspPort { path: "/dev/fake0".into(), vid: 0x303a, pid: 0x1001, serial_number: None };
+        for port in [None, Some(usb)] {
+            let (p, plugged) = (paths.clone(), port.is_some());
+            let (_, cx) = cx.add_window_view(move |_, cx| {
+                let mut v = SettingsView::with_usb(p, Page::Device, false, cx);
+                v.snap = live_status(&v.paths);
+                v.device.port = port;
+                v
+            });
+            cx.run_until_parked();
+            assert_eq!(cx.debug_bounds("bluetooth-updates").is_some(), !plugged, "plugged in: {plugged}");
+        }
+    }
+
     // "Next account" needs another account to show: it's offered with two
     // or more (a Codex home counts), or while it's what the button does.
     #[gpui::test]
@@ -3040,8 +3039,8 @@ mod tests {
                 assert!(std::fs::read_to_string(&paths.config_file).unwrap().contains("button_pwr = next-account"));
             }
         }
-        assert_eq!(action_hint(Button::Pwr, ButtonAction::NextAccount, true), "Shows the next account");
-        assert_eq!(action_hint(Button::Pwr, ButtonAction::NextAccount, false), "Needs two accounts");
+        assert_eq!(action_hint(Button::Pwr, ButtonAction::NextAccount, true), "Switches account");
+        assert_eq!(action_hint(Button::Pwr, ButtonAction::NextAccount, false), "Needs 2 accounts");
     }
 
     #[gpui::test]

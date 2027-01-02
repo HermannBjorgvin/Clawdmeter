@@ -183,8 +183,8 @@ new version once the board reconnects. Expect a minute or a few, depending
 on the computer's Bluetooth. Pairing and settings are kept.
 
 - The **Device** page shows **Updates over Bluetooth** next to the
-  connection for a board that takes them; its **Update firmware** button
-  opens Flash.
+  connection for a board that takes them, unless it's plugged in over USB;
+  its **Update firmware** button opens Flash.
 - The first firmware with Bluetooth updates has to be installed over USB.
   Until then the Flash page says so under the USB prompt.
 - The two Sunton boards (ESP32-2432S024C and ESP32-2432S028R) and the
@@ -219,8 +219,12 @@ on the computer's Bluetooth. Pairing and settings are kept.
 Pair **Clawdmeter** in your computer's Bluetooth settings. It appears as a
 keyboard because its buttons send key presses.
 
-- Linux: use the desktop Bluetooth settings, or run `bluetoothctl`, then
-  `scan on`, `pair <MAC>`, and `trust <MAC>`.
+- GNOME: Settings → Bluetooth → **Clawdmeter**.
+- KDE Plasma: System Settings → Bluetooth → **Pair Device…** (**Add New
+  Device…** before 6.2) → Clawdmeter.
+- Other Linux desktops, in a terminal: `bluetoothctl`, then `scan on`,
+  `pair <address>` and `trust <address>`, with the address `scan on` shows
+  for Clawdmeter.
 - macOS: System Settings → Bluetooth → **Connect** next to Clawdmeter.
 - Windows: Settings → Bluetooth & devices → Add device → Bluetooth → Clawdmeter.
 
@@ -723,8 +727,8 @@ folders, then the copy the Claude desktop app downloads for itself (the newest
 version under its `claude-code` folder: `~/.config/Claude/claude-code` on
 Linux, verified; `~/Library/Application Support/Claude/claude-code` on macOS
 and `%APPDATA%\Claude\claude-code` on Windows, from the desktop app's code).
-Settings → Advanced and the Accounts page say which one is in use. Without
-Claude Code, usage still updates every 12 minutes from the usage endpoint.
+Settings → Advanced says which one is in use. Without Claude Code, usage still
+updates every 12 minutes from the usage endpoint.
 
 A Codex account is read from the endpoint the Codex CLI uses
 (`chatgpt.com/backend-api/wham/usage`) with the sign-in in its `auth.json`,

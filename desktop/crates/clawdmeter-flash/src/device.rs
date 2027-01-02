@@ -72,26 +72,26 @@ impl std::fmt::Display for DeviceError {
         match self {
             DeviceError::PermissionDenied { port } if cfg!(target_os = "linux") => write!(
                 f,
-                "No permission to open {port}. Add yourself to the dialout group (uucp on Arch): \
-                 sudo usermod -aG dialout $USER, then log out and back in."
+                "No permission to open {port}. Run sudo usermod -aG dialout $USER (on Arch, uucp), then log out and \
+                 back in."
             ),
             DeviceError::PermissionDenied { port } => write!(f, "Permission denied for {port}."),
             DeviceError::Busy { port } => {
-                write!(f, "{port} is in use. Close the serial monitor or other app using it, then retry.")
+                write!(f, "{port} is in use by another app, such as a serial monitor.")
             }
-            DeviceError::Disconnected => write!(f, "The board disconnected. Reconnect USB and retry."),
+            DeviceError::Disconnected => write!(f, "The board disconnected."),
             DeviceError::NoBootloader(_) => {
-                write!(f, "The board didn't respond. Unplug it, hold BOOT while you plug it back in, then try again.")
+                write!(f, "The board didn't respond. Unplug it, then hold BOOT while you plug it back in.")
             }
             DeviceError::WrongChip { found, expected } => write!(
                 f,
-                "This board has an {}, but that firmware is for an {}. Go back and pick your board again.",
-                pretty_chip(found),
-                pretty_chip(expected)
+                "That firmware is for an {}, not an {}. Go back and pick another.",
+                pretty_chip(expected),
+                pretty_chip(found)
             ),
             DeviceError::Profile(e) => f.write_str(e),
             DeviceError::Serial(e) => write!(f, "Couldn't talk to the board ({e})."),
-            DeviceError::Flash(e) => write!(f, "Flashing stopped ({e}). Unplug the board, plug it back in and retry."),
+            DeviceError::Flash(e) => write!(f, "Flashing stopped ({e}). Reconnect the board and retry."),
             DeviceError::NotUsb(p) => write!(f, "{p} isn't a USB serial port."),
             DeviceError::NotConfirmed { found: None, .. } => {
                 write!(f, "Firmware written, but the board didn't answer. Unplug it and plug it back in.")
@@ -1229,10 +1229,7 @@ mod tests {
         assert_eq!(pretty_chip("esp32s3"), "ESP32-S3");
         assert_eq!(pretty_chip("esp32"), "ESP32");
         let e = DeviceError::WrongChip { found: "esp32c6".into(), expected: "esp32s3".into() };
-        assert_eq!(
-            e.to_string(),
-            "This board has an ESP32-C6, but that firmware is for an ESP32-S3. Go back and pick your board again."
-        );
+        assert_eq!(e.to_string(), "That firmware is for an ESP32-S3, not an ESP32-C6. Go back and pick another.");
         let p = DeviceError::PermissionDenied { port: "/dev/ttyACM0".into() }.to_string();
         // Only Linux has a group to join; elsewhere the message names the port.
         if cfg!(target_os = "linux") {
