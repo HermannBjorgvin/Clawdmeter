@@ -2,6 +2,7 @@
 #include "data.h"
 #include "ble.h"
 #include "reset_time.h"
+#include "ui_text.h"
 
 // The meters room: clock, the two usage cards, the status line, battery and
 // the corner Clawd's seat. Rooms, transitions and attention sequencing belong
@@ -26,12 +27,10 @@ bool ui_meters_live(void);
 
 // The pairing hint (shown while disconnected) is on screen.
 bool ui_pair_hint_visible(void);
+// It says how a hold is going or how it ended, not just how to pair.
+bool ui_pair_hint_answering(void);
 
-enum PairHint {
-    PAIR_HINT_NORMAL,    // how to pair on this board
-    PAIR_HINT_HOLDING,   // a touch hold toward clearing the pairing is running
-    PAIR_HINT_CLEARED,   // bonds were just cleared: ready to pair (reverts by itself)
-};
+// What it says about a hold (PairHint, ui_text.h).
 void ui_set_pair_hint(PairHint hint);
 
 // Attention message on the status line (scrolls when long); NULL clears it

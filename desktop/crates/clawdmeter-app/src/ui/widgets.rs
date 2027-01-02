@@ -322,11 +322,23 @@ pub fn usage_tone(pct: u32) -> Tone {
 /// A rounded progress bar, `frac` 0..1.
 pub fn bar(t: &Theme, frac: f32, color: Rgba) -> impl IntoElement {
     div()
+        .debug_selector(|| "bar".into())
+        // Flex, not a block: taffy 0.9 lays out a block's children even while
+        // only measuring it, before its width is known. When text on the page
+        // wraps, it can keep that layout, and the fill is 0 px wide.
+        .flex()
         .h(px(8.))
         .w_full()
         .rounded(px(R_PILL))
         .bg(t.track)
-        .child(div().h_full().w(gpui::relative(frac.clamp(0., 1.))).rounded(px(R_PILL)).bg(color))
+        .child(
+            div()
+                .debug_selector(|| "bar-fill".into())
+                .h_full()
+                .w(gpui::relative(frac.clamp(0., 1.)))
+                .rounded(px(R_PILL))
+                .bg(color),
+        )
 }
 
 /// Semantic tone for pills and dots.

@@ -11,7 +11,7 @@ Clawdmeter shows your Claude Code usage limits on an [ESP32 development board](#
 
 ## Board support
 
-These two boards are ones I own and am able to test myself. 31 other boards are also supported, see the [alternative board section](#alternative-board-support).
+These two boards are ones I own and am able to test myself. 32 other boards are also supported, see the [alternative board section](#alternative-board-support).
 
 | &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | Board | |
 | :---: | --- | --- |
@@ -109,6 +109,7 @@ discussion, whether a board works or not, and so are fixes.
 | <img src="desktop/crates/clawdmeter-app/assets/boards/lilygo_t_display_s3.svg" height="90" alt=""> | [LILYGO T-Display S3](https://lilygo.cc/products/t-display-s3) | 170×320 IPS TFT, no touch. BOOT is push-to-talk, the second button (IO14) is the PWR role. |
 | <img src="desktop/crates/clawdmeter-app/assets/boards/lilygo_t4s3.svg" height="90" alt=""> | [LILYGO T4-S3](https://lilygo.cc/products/t4-s3) | 450×600 AMOLED, one button (BOOT; long-hold cycles brightness / scene). |
 | <img src="desktop/crates/clawdmeter-app/assets/boards/m5stack_core2.svg" height="90" alt=""> | [M5Stack Core2 ESP32 IoT Development Kit](https://shop.m5stack.com/products/m5stack-core2-esp32-iot-development-kit-v1-1) | 320×240 IPS touch screen, classic ESP32 with PSRAM, speaker. The three circles under the screen are touch buttons: A = Space, C = Shift+Tab, B = PWR (brightness, hold to pair). v1.0 (AXP192) and v1.1 (AXP2101) detected at boot. |
+| <img src="desktop/crates/clawdmeter-app/assets/boards/m5stack_cores3.svg" height="90" alt=""> | [M5Stack CoreS3 SE](https://shop.m5stack.com/products/m5stack-cores3-se-iot-controller-w-o-battery-bottom) | 320×240 IPS touch screen, ESP32-S3 with PSRAM, speaker. The power button is PWR (brightness, hold to pair). |
 | <img src="desktop/crates/clawdmeter-app/assets/boards/m5stack_fire.svg" height="90" alt=""> | [M5Stack FIRE IoT Development Kit (PSRAM) V2.7](https://shop.m5stack.com/products/m5stack-fire-iot-development-kit-psram-v2-7) | 320×240 IPS, classic ESP32 with PSRAM, no touch screen: A = Space, C = Shift+Tab, B = PWR (brightness, hold to pair). |
 | <img src="desktop/crates/clawdmeter-app/assets/boards/m5sticks3.svg" height="90" alt=""> | [M5Stack M5StickS3](https://shop.m5stack.com/products/m5sticks3-esp32s3-mini-iot-dev-kit) | 135×240 ST7789P3 stick, no touch, speaker. BtnA is Space/voice, BtnB is PWR. |
 | <img src="desktop/crates/clawdmeter-app/assets/boards/sensecap_indicator_d1l.svg" height="90" alt=""> | [Seeed Studio SenseCAP Indicator D1L](https://www.seeedstudio.com/SenseCAP-Indicator-D1L-p-5646.html) | 480×480 RGB touch screen. Side button: brightness / hold to pair; no HID buttons or sound. |

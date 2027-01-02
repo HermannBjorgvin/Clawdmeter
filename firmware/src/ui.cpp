@@ -85,7 +85,7 @@ static lv_obj_t* pair_group;    // pairing hint — shown when disconnected
 static lv_obj_t* pair_lines[4]; // its lines: heading, two steps, the hold note
 static PairHint  pair_hint = PAIR_HINT_NORMAL;
 static uint32_t  pair_hint_since = 0;
-#define PAIR_CLEARED_SHOW_MS 8000   // "Ready to pair" stays this long
+#define PAIR_RESULT_SHOW_MS 8000   // how a hold ended ("Ready to pair") stays this long
 static lv_obj_t* bar_session;
 static lv_obj_t* lbl_session_pct;
 static lv_obj_t* lbl_session_label;
@@ -660,18 +660,13 @@ static lv_obj_t* make_usage_panel(lv_obj_t* parent, const LayoutRect& r, const c
 // Pairing hint — shown when disconnected so the screen isn't empty and the
 // user knows how to (re)pair. Boards with a PWR button name the 3-second
 // release gesture (main.cpp pair_tick); boards without one (LCD-4) name the
-// 5 s touch hold on this hint that clears an old pairing (pair_hold.h), and
-// only those lines change while the hold runs and after a clear.
+// 5 s touch hold on this hint that clears an old pairing (pair_hold.h). The
+// lines follow the hold while it runs and say how it ended (pair_text).
 static void apply_pair_text(void) {
     if (!pair_lines[0]) return;
-    const bool pwr = board_caps().has_pwr_button;
-    const char* const* lines = pwr ? (board_caps().pwr_button_is_boot ? PAIR_TEXT_BOOT : PAIR_TEXT_PWR) : PAIR_TEXT_TOUCH;
-    const char* note = "";
-    // Only the touch hold talks back; the PWR hint stays as it is.
-    if (!pwr && pair_hint == PAIR_HINT_HOLDING) note = PAIR_TEXT_HOLDING;
-    else if (!pwr && pair_hint == PAIR_HINT_CLEARED) lines = PAIR_TEXT_CLEARED;
-    for (int i = 0; i < 3; i++) lv_label_set_text(pair_lines[i], lines[i]);
-    lv_label_set_text(pair_lines[3], note);
+    const PairText t = pair_text(pair_hint, board_caps().has_pwr_button, board_caps().pwr_button_is_boot);
+    for (int i = 0; i < 3; i++) lv_label_set_text(pair_lines[i], t.lines[i]);
+    lv_label_set_text(pair_lines[3], t.note);
     lv_obj_set_style_text_color(pair_lines[3], pair_hint == PAIR_HINT_NORMAL ? COL_DIM : COL_ACCENT, 0);
 }
 
@@ -709,6 +704,7 @@ static void build_pair_group(lv_obj_t* parent) {
 }
 
 bool ui_pair_hint_visible(void) { return view_state == 0; }
+bool ui_pair_hint_answering(void) { return pair_hint != PAIR_HINT_NORMAL; }
 
 void ui_set_pair_hint(PairHint hint) {
     if (hint == pair_hint) return;
@@ -1292,7 +1288,8 @@ bool ui_meters_live(void) { return view_state == 2; }
 
 void ui_tick_anim(void) {
     update_view_state();
-    if (pair_hint == PAIR_HINT_CLEARED && lv_tick_get() - pair_hint_since >= PAIR_CLEARED_SHOW_MS)
+    const bool pair_result = pair_hint == PAIR_HINT_CLEARED || pair_hint == PAIR_HINT_EARLY || pair_hint == PAIR_HINT_LATE;
+    if (pair_result && lv_tick_get() - pair_hint_since >= PAIR_RESULT_SHOW_MS)
         ui_set_pair_hint(PAIR_HINT_NORMAL);
     const bool still = minimal_mode();   // minimal: nothing moves but the numbers
 

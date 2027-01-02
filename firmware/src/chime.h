@@ -14,8 +14,9 @@
 // expander line. May be null (an amp with no enable line): the codec's DAC is
 // then muted between dings (with codec_first, it is muted either way).
 //
-// es8311_addr 0 is an I2S amplifier that needs no setup (the M5Stack Core2's
-// NS4168): no codec is driven and `volume` scales the rendered samples.
+// es8311_addr 0 is an I2S amplifier with no codec (the M5Stack Core2's NS4168,
+// or the CoreS3 SE's AW88298, which its amp_enable hook sets up): `volume` scales
+// the rendered samples.
 
 typedef void (*amp_enable_fn)(bool on);
 

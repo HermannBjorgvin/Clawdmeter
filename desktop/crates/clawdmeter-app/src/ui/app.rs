@@ -91,6 +91,10 @@ impl AppView {
                         );
                     }
                     window.activate_window();
+                    // On macOS that only orders the window within this app,
+                    // which stays behind the active one.
+                    #[cfg(target_os = "macos")]
+                    cx.activate(true);
                 }
                 // The desktop's button layout can change while we're open
                 // (GNOME Tweaks).
@@ -523,6 +527,89 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // The Flash page follows an update of a firmware whose version is short
+    // (a release) or long enough to wrap in the log under the bar (a CI
+    // build): the bar's fill is the update's share of its width in both.
+    #[gpui::test]
+    fn the_progress_bar_fills_above_text_that_wraps(cx: &mut TestAppContext) {
+        let root = std::env::temp_dir().join(format!("cm-app-bar-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let paths = Paths::under(&root);
+        std::fs::create_dir_all(&paths.state_dir).unwrap();
+        for version in ["v3.0.0", "v3.0.0-ci.0123456789abcdef0123456789abcdef0123456789abcdef"] {
+            let snap = ipc::StatusSnapshot {
+                updated_at: clawdmeter_core::unix_now(),
+                link: "connected".into(),
+                firmware_update: Some(ipc::UpdateSnapshot {
+                    id: 1,
+                    state: "sending".into(),
+                    version: version.into(),
+                    done: 40,
+                    total: 100,
+                    error: None,
+                    reinstall: false,
+                }),
+                ..Default::default()
+            };
+            ipc::write_status(&paths, &snap).unwrap();
+            let p = paths.clone();
+            let (_view, cx) = cx.add_window_view(move |window, cx| {
+                let overview = cx.new(|cx| OverviewView::new(p.clone(), cx));
+                let settings = cx.new(|cx| SettingsView::with_usb(p.clone(), Page::Device, false, cx));
+                let board = Arc::new(FakeBoard::default());
+                let flasher = cx.new(|cx| FlasherView::with_hardware(p.clone(), None, board, cx));
+                AppView::build(p, Page::Flash, overview, settings, flasher, window, cx)
+            });
+            cx.simulate_resize(gpui::size(px(880.), px(640.)));
+            cx.executor().advance_clock(REFRESH);
+            cx.run_until_parked();
+            let bar = cx.debug_bounds("bar").expect("the bar").size.width;
+            let fill = cx.debug_bounds("bar-fill").expect("its fill").size.width;
+            assert!((fill - bar * 0.4).abs() <= px(1.), "{version}: {fill:?} of {bar:?}");
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // The Overview's meters keep their fill in a narrow window, where the
+    // firmware notice under them wraps.
+    #[gpui::test]
+    fn the_meters_fill_above_a_notice_that_wraps(cx: &mut TestAppContext) {
+        let root = std::env::temp_dir().join(format!("cm-app-meters-{}", std::process::id()));
+        let claude = root.join(".claude");
+        let config = format!("config_dirs = {}\ncodex_dirs =\n", claude.display());
+        let (paths, _view, overview, cx) = overview_window(cx, &root, &config, &claude);
+        let snap = ipc::StatusSnapshot {
+            updated_at: clawdmeter_core::unix_now(),
+            account: Some(claude.display().to_string()),
+            link: "connected".into(),
+            session_pct: Some(34),
+            week_pct: Some(62),
+            window_started: true,
+            // The longest one the notice takes, so it wraps whatever else it says.
+            latest_firmware: Some("3.0.0-ci.0123456789abcdef0123456789abcde".into()),
+            device_firmware: Some("2.9.1".into()),
+            device_env: Some("waveshare_amoled_216".into()),
+            device_ver: Some("v2.9.1".into()),
+            device_ota: Some(true),
+            ..Default::default()
+        };
+        ipc::write_status(&paths, &snap).unwrap();
+        for width in [1200., 720.] {
+            cx.simulate_resize(gpui::size(px(width), px(640.)));
+            cx.executor().advance_clock(REFRESH * 2);
+            cx.run_until_parked();
+            assert!(overview.read_with(cx, |o, _| o.update_available()), "the notice is there");
+            for (track, fill, share) in
+                [("meter-Session", "meter-fill-Session", 0.34), ("meter-Weekly", "meter-fill-Weekly", 0.62)]
+            {
+                let bar = cx.debug_bounds(track).expect(track).size.width;
+                let fill = cx.debug_bounds(fill).expect(fill).size.width;
+                assert!((fill - bar * share).abs() <= px(1.), "{track} at {width} px: {fill:?} of {bar:?}");
+            }
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// The app window on the Overview, under `root`, with `config` and a
     /// status showing `shown`.
     fn overview_window<'a>(
@@ -701,6 +788,37 @@ mod tests {
             assert!(note.left() >= title.right(), "{note:?} runs into the title at {width} px");
             let refresh = cx.debug_bounds("refresh").expect("the refresh button");
             assert_eq!(refresh.right(), px(width - 32.), "at {width} px");
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // Waiting out the gap between checks, the refresh note reads the same as
+    // the tray's; a narrow window has no room for the first word.
+    #[gpui::test]
+    fn the_refresh_note_is_shorter_in_a_narrow_window(cx: &mut TestAppContext) {
+        use crate::ui::widgets::drawn;
+        let root = std::env::temp_dir().join(format!("cm-app-short-note-{}", std::process::id()));
+        let claude = root.join("acct");
+        let config = format!("config_dirs = {}\ncodex_dirs =\n", claude.display());
+        let (paths, _view, _overview, cx) = overview_window(cx, &root, &config, &claude);
+        let now = clawdmeter_core::unix_now();
+        let snap = ipc::StatusSnapshot {
+            updated_at: now,
+            account: Some(claude.display().to_string()),
+            link: "connected".into(),
+            read_at: Some(now - 60),
+            refresh_at: Some(now + 3_640),
+            ..Default::default()
+        };
+        ipc::write_status(&paths, &snap).unwrap();
+        cx.executor().advance_clock(REFRESH * 2);
+        cx.run_until_parked();
+        for (width, long) in [(880., true), (720., false)] {
+            crate::ui::widgets::forget_drawn();
+            cx.simulate_resize(gpui::size(px(width), px(640.)));
+            cx.run_until_parked();
+            assert_eq!(drawn("Check again in 1 h 0 min").is_some(), long, "at {width} px");
+            assert_eq!(drawn("Again in 1 h 0 min").is_some(), !long, "at {width} px");
         }
         let _ = std::fs::remove_dir_all(&root);
     }

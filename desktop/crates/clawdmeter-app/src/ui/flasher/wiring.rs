@@ -154,7 +154,7 @@ impl FlasherView {
                 ("Screen not listed?", "Give your coding agent this prompt and a link to your screen.")
             }
             Missing::Connection(_) => {
-                ("Board not detected?", "Ask your coding agent to check USB and profile support.")
+                ("Board not detected?", "Give your coding agent this prompt to check USB and profile support.")
             }
         };
         let open = self.profile_help != Help::Closed;
@@ -453,9 +453,7 @@ impl FlasherView {
         let hardware = match self.selected_controller {
             Some(Controller::Esp32) => "Use the board’s USB serial adapter.",
             Some(Controller::S3 | Controller::C6) => "Use the board’s native USB port, usually marked USB or USB-JTAG.",
-            None => {
-                "Choose the board’s USB port. Flash reads its saved settings, or lists the boards that match its chip."
-            }
+            None => "Flash reads the board’s settings, or lists the boards with its chip.",
         };
         let mut body = div()
             .flex()
@@ -495,10 +493,7 @@ impl FlasherView {
                         .on_click(cx.listener(move |v, _, _, cx| v.choose_port(&port, cx))),
                 );
             }
-            body = body.child(caption(
-                t,
-                "Unplug and reconnect your board to see which port appears. Checking it may restart the board.",
-            ));
+            body = body.child(caption(t, "Choosing a port may restart the board."));
         }
         body.child(self.missing_profile(t, Missing::Connection(self.selected_controller), cx))
             .child(self.custom_back(t, cx))

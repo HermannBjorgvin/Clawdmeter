@@ -226,9 +226,7 @@ async fn confirm_restart(
         if let Some(t) = task.take() {
             t.abort();
         }
-        return failed(
-            "The board didn't confirm the new firmware. Reconnect and check the version on the Device page.".into(),
-        );
+        return failed("The board didn't confirm the new firmware. Reconnect it, then check its version.".into());
     }
     if task.is_some() {
         return None;
@@ -356,10 +354,7 @@ fn start_update(link: Option<&DeviceLink>, req: &FirmwareRequest) -> Result<Upda
         return Err("The connected Bluetooth board changed. Reconnect and try again.".into());
     }
     let updater = link.updater().ok_or(match link.info() {
-        Some(i) if i.ota_slot > 0 => {
-            "The board's firmware uses a newer update protocol. Update Clawdmeter on this \
-                                      computer first, or install over USB."
-        }
+        Some(i) if i.ota_slot > 0 => "To update this board over Bluetooth, update Clawdmeter first. Or use USB.",
         _ => "This board's firmware can't be updated over Bluetooth.",
     })?;
     let reinstall = same_version(&updater.info().ver, &req.version);
@@ -376,7 +371,7 @@ fn start_update(link: Option<&DeviceLink>, req: &FirmwareRequest) -> Result<Upda
     if !clawdmeter_flash::delivery::can_update(&info.env, &info.ver, &req.version, info.ota_slot, image.len())
         || !clawdmeter_flash::delivery::matches_app(&info.env, &image)
     {
-        return Err("This application cannot be installed on the connected board over Bluetooth. Use USB.".into());
+        return Err("This firmware can't go on the connected board over Bluetooth. Use USB.".into());
     }
     let progress = Arc::new(Mutex::new(UpdateProgress::Starting));
     let cancel = Arc::new(AtomicBool::new(false));

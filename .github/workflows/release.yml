@@ -1,7 +1,7 @@
 name: Release
 
 # Push a tag like v3.0.0 to publish a GitHub Release with:
-#   shared_<chip>-<tag>.bin   raw application, one per chip
+#   shared_<family>-<tag>.bin raw application, one per family
 #   boot_*.bin, preset_*.bin  USB boot prefixes and preset sectors
 #   manifest-v<major>.json    current catalog (schema 2)
 #   manifest.json             pinned legacy catalog and dedicated images

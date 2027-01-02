@@ -323,7 +323,9 @@ static int wrapped_lines(const lv_font_t* f, const char* text, int16_t w) {
 // offsets below the first card's top, lower where a wrapped line above
 // needs the room.
 static void fit_pairing(Layout& L, const Design& d) {
-    static const char* const* const SETS[] = { PAIR_TEXT_PWR, PAIR_TEXT_BOOT, PAIR_TEXT_TOUCH, PAIR_TEXT_CLEARED };
+    static const char* const* const SETS[] = { PAIR_TEXT_PWR, PAIR_TEXT_BOOT, PAIR_TEXT_TOUCH,
+                                               PAIR_TEXT_RELEASE, PAIR_TEXT_CLEARED };
+    static const char* const NOTES[] = { PAIR_NOTE_HOLDING, PAIR_NOTE_EARLY, PAIR_NOTE_LATE };
     int t = 0;
     for (; t + 2 < TEXT_FONT_COUNT; t++) {
         int16_t w = 0;
@@ -341,10 +343,12 @@ static void fit_pairing(Layout& L, const Design& d) {
     int16_t shift = 0, bottom = 0;
     for (int i = 0; i < 4; i++) {
         int lines = 1;
-        for (const char* const* s : SETS) {
-            const int n = wrapped_lines(L.pair_font[i], i < 3 ? s[i] : PAIR_TEXT_HOLDING, L.pair_w);
+        const auto fit = [&](const char* s) {
+            const int n = wrapped_lines(L.pair_font[i], s, L.pair_w);
             if (n > lines) lines = n;
-        }
+        };
+        if (i < 3) for (const char* const* s : SETS) fit(s[i]);
+        else       for (const char* s : NOTES) fit(s);
         if (lines > 1) L.pair_wrap = true;
         int16_t y = d.pair_y[i] + shift;
         if (y < bottom) { shift += bottom - y; y = bottom; }

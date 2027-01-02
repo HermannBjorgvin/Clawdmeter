@@ -436,9 +436,9 @@ impl KeyChord {
 fn unmappable_message(key: &str) -> String {
     let shown = if key.chars().count() == 1 { key.to_uppercase() } else { key.to_owned() };
     if key.chars().count() == 1 && !key.is_ascii() {
-        format!("{shown} isn't on a US keyboard, and the board types US key positions. Try a letter, digit or F-key.")
+        format!("The board types as a US keyboard, which has no {shown}. Try a letter, digit or F-key.")
     } else {
-        format!("The board can't send {shown}. Try a letter, digit, F-key, arrow or another editing key.")
+        format!("The board can't send {shown}. Try a letter, digit, F-key or arrow.")
     }
 }
 

@@ -284,6 +284,12 @@ bool director_button(bool main_button) {
     return false;
 }
 
+void director_show_meters(void) {
+    engage();
+    resume_screensaver = false;
+    if (!minimal) to_meters(false);
+}
+
 void director_set_attn_anim(int seconds) {
     clawd_set_attn_anim(seconds);             // a running alert follows it on the next tick
 }
@@ -718,11 +724,9 @@ void director_tick(void) {
 // ─── QA ──────────────────────────────────────────────────────────────────────
 bool director_debug(const char* name) {
     if (strcmp(name, "home") == 0) {
-        // "Show me the meters" (a tap anywhere but home, without the peek).
-        engage();
-        if (attention_on) { end_attention(ATTN_END_TAP); return true; }
-        resume_screensaver = false;
-        if (!minimal) to_meters(false);
+        // A tap anywhere but home, without the peek.
+        if (attention_on) { engage(); end_attention(ATTN_END_TAP); return true; }
+        director_show_meters();
         return true;
     }
     if (strcmp(name, "attention") == 0)   { director_alert("Clawdmeter test alert"); return true; }

@@ -90,6 +90,53 @@ class RunTest(unittest.TestCase):
                 with open(os.path.join(a, name), "rb") as fa, open(os.path.join(b, name), "rb") as fb:
                     self.assertEqual(fa.read(), fb.read(), name)
 
+    def test_a_pwr_hold_shows_on_the_pairing_hint(self):
+        with tempfile.TemporaryDirectory() as out:
+            e = eng.Engine("154,round", log_dir=out)
+            try:
+                e.liveliness(1)      # Clawd stays in his seat
+                e.link(False)
+                e.step(1000)
+                for board in ("154", "round"):
+                    def hint():
+                        im = e.frame(board).convert("RGB")
+                        # The lines of text, clear of the corner Clawd and the status line.
+                        return im.crop((0, im.height // 4, im.width, im.height * 3 // 4)).tobytes()
+
+                    seen = {"how to pair": hint()}
+                    e.button(board, "pwr", True)
+                    e.step(2000)
+                    seen["keep holding"] = hint()
+                    e.step(1500)
+                    seen["release now"] = hint()
+                    e.button(board, "pwr", False)
+                    e.step(200)
+                    seen["ready to pair"] = hint()
+                    e.press(board, "pwr", hold_ms=2000)
+                    e.step(200)
+                    seen["too early"] = hint()
+                    e.button(board, "pwr", True)
+                    e.step(6500)
+                    seen["too long"] = hint()
+                    e.button(board, "pwr", False)
+                    self.assertEqual(len(set(seen.values())), len(seen), board)
+                    e.step(9000)
+                    self.assertEqual(hint(), seen["how to pair"], board)
+
+                    # A touch on the glass doesn't bring the face up over it.
+                    e.button(board, "pwr", True)
+                    e.step(1900)
+                    e.tap(board, 120, 150, hold_ms=50)
+                    e.step(1600)
+                    self.assertEqual(hint(), seen["release now"], board)
+                    e.button(board, "pwr", False)
+                    e.step(200)
+                    e.tap(board, 120, 150, hold_ms=50)
+                    e.step(3000)
+                    self.assertEqual(hint(), seen["ready to pair"], board)
+            finally:
+                e.close()
+
 
 if __name__ == "__main__":
     unittest.main()

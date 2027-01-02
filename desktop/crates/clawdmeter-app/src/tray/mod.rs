@@ -593,7 +593,7 @@ fn refresh_item(snap: &StatusSnapshot, pressed: bool, now: i64) -> (String, bool
             );
             (msg.trim_end_matches('.').to_owned(), false)
         }
-        RefreshState::Wait(secs) => (format!("Can check again in {}", wait_text(secs)), false),
+        RefreshState::Wait(secs) => (format!("Check again in {}", wait_text(secs)), false),
         RefreshState::Ready => ("Refresh usage".into(), true),
     }
 }
@@ -1371,7 +1371,7 @@ mod tests {
             "a press shows at once"
         );
         let wait = StatusSnapshot { refresh_at: Some(now + 100), ..Default::default() };
-        assert_eq!(refresh_item(&wait, false, now), ("Can check again in 1 min 40 s".into(), false));
+        assert_eq!(refresh_item(&wait, false, now), ("Check again in 1 min 40 s".into(), false));
         let polling = StatusSnapshot { polling: true, ..Default::default() };
         assert_eq!(refresh_item(&polling, false, now), ("Checking usage…".into(), false));
         let paused = StatusSnapshot { paused_until: Some(now + 600), ..Default::default() };

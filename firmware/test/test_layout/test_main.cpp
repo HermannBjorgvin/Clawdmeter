@@ -5,6 +5,7 @@
 #include <unity.h>
 #include <stdio.h>
 #include <math.h>
+#include <string.h>
 #include <initializer_list>
 #include "../../src/layout.cpp"
 #include "reset_time.h"
@@ -234,14 +235,15 @@ static void check_panel(const Panel& p) {
         check_apart("status line vs cards", status_box(s), card(1));
     }
 
-    // Pairing hint: every variant's lines on the glass, apart, under the
-    // header and over the status line.
-    static const char* const* const SETS[] = { PAIR_TEXT_PWR, PAIR_TEXT_BOOT, PAIR_TEXT_TOUCH, PAIR_TEXT_CLEARED };
+    // Pairing hint: every state's lines on the glass for every kind of
+    // button, apart, under the header and over the status line.
     const Box status = status_box(STATUS_TEXT_REQUIRED[0]);
-    for (const char* const* set : SETS) {
+    for (int state = 0; state < 3 * PAIR_HINT_COUNT; state++) {
+        const PairText text = pair_text((PairHint)(state / 3), state % 3 != 0, state % 3 == 2);
         Box prev = { 0, 0, 0, 0 };
         for (int i = 0; i < 4; i++) {
-            const char* s = i < 3 ? set[i] : PAIR_TEXT_HOLDING;
+            const char* s = i < 3 ? text.lines[i] : text.note;
+            if (!*s) continue;
             const lv_font_t* f = L.pair_font[i];
             int w = text_w(f, s);
             int lines = 1;
@@ -267,6 +269,19 @@ static void test_every_panel_fits(void) {
         check_panel({"Custom", p.width, p.height, p.round});
         if (p.turns & 0b1010) check_panel({"Custom landscape", p.height, p.width, p.round});
     }
+}
+
+// On every kind of board, no two states of the pairing hint read the same.
+static bool same_text(const PairText& a, const PairText& b) {
+    for (int i = 0; i < 3; i++) if (strcmp(a.lines[i], b.lines[i]) != 0) return false;
+    return strcmp(a.note, b.note) == 0;
+}
+static void test_pairing_hint_answers_a_hold(void) {
+    for (int kind = 0; kind < 3; kind++)           // touch, PWR, BOOT as PWR
+        for (int a = 0; a < PAIR_HINT_COUNT; a++)
+            for (int b = a + 1; b < PAIR_HINT_COUNT; b++)
+                TEST_ASSERT_FALSE(same_text(pair_text((PairHint)a, kind != 0, kind == 2),
+                                            pair_text((PairHint)b, kind != 0, kind == 2)));
 }
 
 // The boards on main keep the layout they were tuned with.
@@ -466,6 +481,7 @@ static void print_layouts(void) {
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_every_panel_fits);
+    RUN_TEST(test_pairing_hint_answers_a_hold);
     RUN_TEST(test_large_480x480);
     RUN_TEST(test_compact_368x448);
     RUN_TEST(test_medium_320x480);

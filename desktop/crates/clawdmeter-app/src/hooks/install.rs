@@ -182,7 +182,7 @@ impl std::fmt::Display for HookError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             HookError::Parse(_) => {
-                write!(f, "settings.json contains invalid JSON. Fix the file, then retry. Nothing was written.")
+                write!(f, "settings.json contains invalid JSON. Nothing was written.")
             }
             HookError::Shape(w) => write!(f, "Unsupported settings.json layout: {w}. Nothing was written."),
             HookError::Io(e) => write!(f, "{}", crate::errors::io_message(e)),

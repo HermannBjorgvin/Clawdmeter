@@ -165,8 +165,8 @@ pub fn error_message(code: u8) -> &'static str {
         9 => "The board was missing part of the firmware.",
         10 => "The board ran out of memory for the update.",
         11 => "The board stopped waiting for data.",
-        12 => "The update wasn't allowed on the board in time. Tap its screen (or press a button twice) when it asks.",
-        13 => "The board is busy with another update request, or refused one moments ago. Try again in half a minute.",
+        12 => "Not allowed in time. When the board asks, tap its screen or press a button twice.",
+        13 => "The board is busy or has just refused an update. Try again in half a minute.",
         _ => "The board stopped the update.",
     }
 }

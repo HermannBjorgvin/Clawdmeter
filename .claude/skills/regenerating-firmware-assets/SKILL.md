@@ -63,7 +63,7 @@ frames by hand. To find new official animations, use the
 
 ## Check firmware size
 
-Fonts, icons and animation frames contribute to all three applications.
+Fonts, icons and animation frames contribute to all four applications.
 Build each family and compare the final `firmware.bin` sizes against the
 [3 MiB slot limit](../../../docs/porting/adding-a-board.md#flash-and-bluetooth-updates).
 A large-flash development board can hide a regression on the smallest layout.

@@ -183,8 +183,8 @@ new version once the board reconnects. Expect a minute or a few, depending
 on the computer's Bluetooth. Pairing and settings are kept.
 
 - The **Device** page shows **Updates over Bluetooth** next to the
-  connection for a board that takes them; its **Update firmware** button
-  opens Flash.
+  connection for a board that takes them, unless it's plugged in over USB;
+  its **Update firmware** button opens Flash.
 - The first firmware with Bluetooth updates has to be installed over USB.
   Until then the Flash page says so under the USB prompt.
 - The two Sunton boards (ESP32-2432S024C and ESP32-2432S028R) and the
@@ -219,15 +219,22 @@ on the computer's Bluetooth. Pairing and settings are kept.
 Pair **Clawdmeter** in your computer's Bluetooth settings. It appears as a
 keyboard because its buttons send key presses.
 
-- Linux: use the desktop Bluetooth settings, or run `bluetoothctl`, then
-  `scan on`, `pair <MAC>`, and `trust <MAC>`.
+- GNOME: Settings → Bluetooth → **Clawdmeter**.
+- KDE Plasma: System Settings → Bluetooth → **Pair Device…** (**Add New
+  Device…** before 6.2) → Clawdmeter.
+- Other Linux desktops, in a terminal: `bluetoothctl`, then `scan on`,
+  `pair <address>` and `trust <address>`, with the address `scan on` shows
+  for Clawdmeter.
 - macOS: System Settings → Bluetooth → **Connect** next to Clawdmeter.
 - Windows: Settings → Bluetooth & devices → Add device → Bluetooth → Clawdmeter.
 
 For normal operation, the app looks for an OS-known Clawdmeter rather than
 connecting to arbitrary nearby devices. On boards with a software-controlled
 PWR button, hold it for about 3 seconds, then release to clear the device's
-Bluetooth bonds. The LCD-4's PWR key resets the board; it does not clear pairing.
+Bluetooth bonds. Once disconnected, the screen says **keep holding...**, then
+**Release now**, then **Ready to pair**; it also says when you let go too
+early or held too long (6 seconds or more), which clears nothing. The
+LCD-4's PWR key resets the board; it does not clear pairing.
 
 ## Hooks and privacy
 
@@ -694,10 +701,14 @@ Two sources are used per account:
   stored (the macOS Keychain, or `.credentials.json` in the account folder).
   Clawdmeter only reads that token; it never refreshes it. When it has
   expired or is refused, Clawdmeter runs `claude -p /usage` instead, which
-  renews it and sends no message. A rate-limited answer pauses that
-  account's checks until exactly when the server says, across restarts and
-  whatever asks (Refresh now included), because asking during the pause
-  makes it longer; the app shows "Usage paused by Anthropic until HH:MM".
+  renews it and sends no message. When it can't be renewed any more, the app
+  asks you to sign in: run `claude` in a terminal, then `/login`. A Claude
+  Code too old to report usage this way has to be updated. The app looks again
+  after 10, 20, then 30 minutes, when you use a signed-out account again (with
+  the hooks installed), or when you press Refresh. A rate-limited answer
+  pauses that account's checks until exactly when the server says, across
+  restarts and whatever asks (Refresh now included), because asking during the
+  pause makes it longer; the app shows "Usage paused by Anthropic until HH:MM".
   Other misses retry after 10, 20, then 30 minutes. Without any readable
   sign-in it falls back to `claude -p /usage`.
 
@@ -720,8 +731,8 @@ folders, then the copy the Claude desktop app downloads for itself (the newest
 version under its `claude-code` folder: `~/.config/Claude/claude-code` on
 Linux, verified; `~/Library/Application Support/Claude/claude-code` on macOS
 and `%APPDATA%\Claude\claude-code` on Windows, from the desktop app's code).
-Settings → Advanced and the Accounts page say which one is in use. Without
-Claude Code, usage still updates every 12 minutes from the usage endpoint.
+Settings → Advanced says which one is in use. Without Claude Code, usage still
+updates every 12 minutes from the usage endpoint.
 
 A Codex account is read from the endpoint the Codex CLI uses
 (`chatgpt.com/backend-api/wham/usage`) with the sign-in in its `auth.json`,
