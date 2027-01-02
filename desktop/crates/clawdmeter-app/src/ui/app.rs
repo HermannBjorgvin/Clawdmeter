@@ -91,6 +91,10 @@ impl AppView {
                         );
                     }
                     window.activate_window();
+                    // On macOS that only orders the window within this app,
+                    // which stays behind the active one.
+                    #[cfg(target_os = "macos")]
+                    cx.activate(true);
                 }
                 // The desktop's button layout can change while we're open
                 // (GNOME Tweaks).
