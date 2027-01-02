@@ -52,6 +52,18 @@ static void test_fourth_is_refused_and_known_ones_stay(void) {
     TEST_ASSERT_EQUAL(3, host_count(&l));
 }
 
+static void test_pairing_closes_for_whoever_paired(void) {
+    int slot;
+    TEST_ASSERT_TRUE(host_ends_pairing(host_admit(&l, A, true, &slot), true));
+    // Removed on the computer and paired again: new keys for a known one.
+    TEST_ASSERT_TRUE(host_ends_pairing(host_admit(&l, A, true, &slot), true));
+    // It only reconnects while somebody is adding another one.
+    TEST_ASSERT_FALSE(host_ends_pairing(host_admit(&l, A, true, &slot), false));
+    TEST_ASSERT_TRUE(host_ends_pairing(host_admit(&l, B, true, &slot), true));
+    host_admit(&l, C, true, &slot);
+    TEST_ASSERT_FALSE(host_ends_pairing(host_admit(&l, D, true, &slot), true));
+}
+
 static void test_a_freed_place_is_reused_without_moving_others(void) {
     int slot;
     host_admit(&l, A, true, &slot);
@@ -225,6 +237,7 @@ int main(int, char**) {
     RUN_TEST(test_first_computer_pairs_without_opening);
     RUN_TEST(test_others_need_pairing_open);
     RUN_TEST(test_fourth_is_refused_and_known_ones_stay);
+    RUN_TEST(test_pairing_closes_for_whoever_paired);
     RUN_TEST(test_a_freed_place_is_reused_without_moving_others);
     RUN_TEST(test_one_computer_keeps_control_across_a_drop);
     RUN_TEST(test_a_new_prompt_takes_control_a_finish_does_not);

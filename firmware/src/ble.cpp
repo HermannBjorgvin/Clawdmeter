@@ -268,13 +268,25 @@ static void load_hosts() {
     prune_foreign_bonds();
 }
 
-static int admit_host(NimBLEConnInfo& info) {
+// NimBLE stores a peer's keys when a pairing completes, right before it reports
+// the link encrypted (onAuthenticationComplete), on the same task. A reconnect
+// with keys it already has stores none.
+static ble_store_write_fn* store_write = nullptr;
+static bool new_keys = false;
+
+static int on_store_write(int obj_type, const union ble_store_value* val) {
+    if (obj_type == BLE_STORE_OBJ_TYPE_PEER_SEC) new_keys = true;
+    return store_write(obj_type, val);
+}
+
+static int admit_host(NimBLEConnInfo& info, bool fresh) {
     const std::string id = info.getIdAddress().toString();
     if (id == ZERO_ADDR || !info.isEncrypted()) return HOST_NONE;
     int slot;
-    switch (host_admit(&hosts, id.c_str(), ble_pairing_open(), &slot)) {
+    const HostAdmit admit = host_admit(&hosts, id.c_str(), ble_pairing_open(), &slot);
+    if (host_ends_pairing(admit, fresh)) pairing = false;
+    switch (admit) {
     case HOST_ADDED:
-        pairing = false;
         save_host(slot);
         device_console().printf("BLE: computer %d added = %s\n", slot + 1, id.c_str());
         break;
@@ -490,6 +502,8 @@ class ServerCallbacks : public NimBLEServerCallbacks {
 
     // A machine that pairs without being admitted is un-bonded and dropped.
     void onAuthenticationComplete(NimBLEConnInfo& info) override {
+        const bool fresh = new_keys;
+        new_keys = false;
         std::string id = info.getIdAddress().toString();
         device_console().printf("BLE: auth complete peer=%s bonded=%d enc=%d\n",
             id.c_str(), info.isBonded() ? 1 : 0, info.isEncrypted() ? 1 : 0);
@@ -500,7 +514,7 @@ class ServerCallbacks : public NimBLEServerCallbacks {
         if (id == ZERO_ADDR) return;
         const bool known = host_find(&hosts, id.c_str()) != HOST_NONE;
         if (!info.isEncrypted() && (known || host_count(&hosts) == 0)) return;
-        if (admit_host(info) == HOST_NONE) {
+        if (admit_host(info, fresh) == HOST_NONE) {
             forget_bond(info.getIdAddress());
             server->disconnect(info);
         }
@@ -629,6 +643,9 @@ void ble_init(void) {
         device_console().println("BLE: could not set TX level");
 #endif
     NimBLEDevice::setSecurityAuth(true, false, true);  // bonding, no MITM, SC
+
+    store_write = ble_hs_cfg.store_write_cb;
+    ble_hs_cfg.store_write_cb = on_store_write;
 
     load_hosts();
 

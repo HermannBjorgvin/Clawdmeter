@@ -31,6 +31,10 @@ HostAdmit host_admit(HostList* l, const char* addr, bool pairing_open, int* slot
     return HOST_ADDED;
 }
 
+bool host_ends_pairing(HostAdmit admit, bool new_keys) {
+    return admit == HOST_ADDED || (admit == HOST_KNOWN && new_keys);
+}
+
 void host_control_clear(HostControl* c) {
     memset(c, 0, sizeof(*c));
     c->active = HOST_NONE;

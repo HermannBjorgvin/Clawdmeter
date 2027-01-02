@@ -22,6 +22,11 @@ int       host_find(const HostList* l, const char* addr);   // slot or HOST_NONE
 int       host_count(const HostList* l);
 HostAdmit host_admit(HostList* l, const char* addr, bool pairing_open, int* slot);
 
+// Whether this was the pairing that open pairing waited for: a new computer, or
+// one the board knew that paired again (`new_keys`). A known one reconnecting
+// with its old keys isn't.
+bool      host_ends_pairing(HostAdmit admit, bool new_keys);
+
 struct HostSeq {
     bool     have;
     uint32_t last;
