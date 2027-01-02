@@ -198,9 +198,9 @@ counted from when it starts to rise; `peek_hold`):
   left / right glances). Blinks are irregular, some double.
 - After 5 min it goes back on its own: `face-home` without the blink, the
   drop, and he walks back to his seat.
-- Prompts, stops, usage moving, buttons and PWR don't drop it, and the usual
-  corner reactions (pointing, the long-turn wave) are skipped: he's up at the
-  glass, not in his seat. They still count as engagement. A fresh-window joy
+- Prompts, stops, usage moving, buttons and a short PWR press don't drop it,
+  and the usual corner reactions (pointing, the long-turn wave) are skipped:
+  he's up at the glass, not in his seat. They still count as engagement. A fresh-window joy
   keeps its usual 5 min wait for him to sit down; a show that comes due waits
   for him to be home.
 - **The meters going stale or the link dropping** doesn't drop it either
@@ -398,8 +398,11 @@ a board capability, with no NVS override, desktop setting, or serial toggle.
   both, `k1`/`k2`): the director side is unchanged. They also count as
   engagement and wake the screensaver.
 - PWR short press: runs its action (`k3`, default cycle brightness) and
-  counts as engagement (waking the screensaver, face or calm dip). Hold to
-  pair is unchanged.
+  counts as engagement (waking the screensaver, face or calm dip). A hold
+  to pair (1.5 s in) also sends a peek's face away
+  (`director_show_meters`), so the pairing hint can say how the hold is going;
+  until the hint is back to normal, a tap doesn't bring the face up
+  (`director_set_pairing_touch`).
 - Shows are earned rather than opened by a button or a tap.
 
 ## Tunables

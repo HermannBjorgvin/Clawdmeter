@@ -231,7 +231,10 @@ keyboard because its buttons send key presses.
 For normal operation, the app looks for an OS-known Clawdmeter rather than
 connecting to arbitrary nearby devices. On boards with a software-controlled
 PWR button, hold it for about 3 seconds, then release to clear the device's
-Bluetooth bonds. The LCD-4's PWR key resets the board; it does not clear pairing.
+Bluetooth bonds. Once disconnected, the screen says **keep holding...**, then
+**Release now**, then **Ready to pair**; it also says when you let go too
+early or held too long (6 seconds or more), which clears nothing. The
+LCD-4's PWR key resets the board; it does not clear pairing.
 
 ## Hooks and privacy
 
