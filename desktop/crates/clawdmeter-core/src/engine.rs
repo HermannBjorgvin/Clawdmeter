@@ -484,8 +484,14 @@ impl Engine {
 
     /// Listed folders that don't exist (the daemon's `probe::cli_may_run`
     /// check). The probe would create one, so these accounts follow the
-    /// idle source: its cadence, and its backoff.
+    /// idle source: its cadence, and its backoff. One that turns up is looked
+    /// at soon.
     pub fn set_missing_folders(&mut self, dirs: Vec<PathBuf>) {
+        for d in self.missing_folders.iter().filter(|d| !dirs.contains(d)) {
+            if let Some(a) = self.accounts.get_mut(d) {
+                a.retry_at = None;
+            }
+        }
         self.missing_folders = dirs;
     }
 
@@ -616,6 +622,7 @@ impl Engine {
             shown: self.active.as_ref().is_none_or(|a| a == dir),
             last_attempt: st.and_then(|a| a.last_attempt_at),
             last_failed: st.is_some_and(|a| a.last_error.is_some()),
+            retry_at: st.and_then(|a| a.retry_at),
             // The backoff is `/usage`'s (its endpoint's rate limit).
             blocked_until: st.and_then(|a| a.backoff.until()).filter(|_| source == Source::Usage),
             usage_only: source == Source::Usage,
@@ -1655,6 +1662,45 @@ mod tests {
             assert!(e.begin_poll(T0 + 200).is_none(), "a prompt doesn't speed it up ({missing_folder})");
             assert_eq!(plans(&mut e, T0 + 720), vec![ProbePlan::Usage], "{missing_folder}");
         }
+    }
+
+    // Every look at a signed-out account (or a Claude Code too old for
+    // `/usage`) runs the CLI, so they get rarer: 10, 20, then 30 min. A
+    // refresh only waits out the 2-minute gap, and so does an account signed
+    // out that is used again.
+    #[test]
+    fn a_miss_only_the_user_can_end_is_retried_ever_more_rarely() {
+        let a = PathBuf::from("/h/.claude");
+        let out = || Err(UsageError::NotLoggedIn("x".into()));
+        for miss in [UsageError::NotLoggedIn("x".into()), UsageError::TooOld] {
+            let mut e = Engine::new(settings(""));
+            let mut polls = Vec::new();
+            for t in (0..3 * 3600).step_by(10) {
+                if !poll(&mut e, T0 + t, |_| Err(miss.clone())).is_empty() {
+                    polls.push(t / 60);
+                }
+            }
+            assert_eq!(polls, vec![0, 10, 30, 60, 90, 120, 150], "{miss:?}");
+            let t = T0 + 9000;
+            e.request_refresh(t + 60);
+            assert!(e.begin_poll(t + 119).is_none());
+            assert_eq!(poll(&mut e, t + 120, |_| Ok(reading(5))), vec![a.clone()]);
+            assert!(e.status(t + 120).errors.is_empty());
+        }
+        let mut e = Engine::new(settings(""));
+        poll(&mut e, T0, |_| out());
+        poll(&mut e, T0 + 600, |_| out());
+        assert!(e.begin_poll(T0 + 900).is_none());
+        let used = HookEvent { account: Some(a.clone()), ..ev(T0 + 900, "UserPromptSubmit") };
+        e.on_hook_event(&used, T0 + 900);
+        assert_eq!(poll(&mut e, T0 + 900, |_| Ok(reading(5))), vec![a.clone()]);
+        // A listed folder that turns up reads as signed out until then.
+        let mut e = Engine::new(settings(""));
+        e.set_missing_folders(vec![a.clone()]);
+        poll(&mut e, T0, |_| out());
+        assert!(e.begin_poll(T0 + 300).is_none());
+        e.set_missing_folders(Vec::new());
+        assert_eq!(poll(&mut e, T0 + 300, |_| Ok(reading(5))), vec![a]);
     }
 
     // A block survives a restart: nothing calls the endpoint or /usage for

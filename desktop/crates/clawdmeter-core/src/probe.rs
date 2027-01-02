@@ -98,6 +98,12 @@ pub fn choose_source(st: &AccountState, unattributed: Option<i64>, now: i64) -> 
             return Source::Usage;
         }
     }
+    // Signed out: a prompt reached nobody and started nothing, and someone may
+    // have signed in again since. Only the idle source can tell without
+    // sending a message.
+    if matches!(st.last_error, Some(UsageError::NotLoggedIn(_))) {
+        return Source::Usage;
+    }
     if let Some(first) = st.first_activity {
         // That activity started a window; it runs WINDOW_SECS from there.
         // A probe that keeps missing on that inference alone stops: the
@@ -275,15 +281,52 @@ pub fn poll_idle(
                 return Err(e);
             }
             log::info!("{}: {e}; asking claude /usage", config_dir.display());
-            usage::poll_account(c, config_dir, home, now)
+            ask_cli(c, config_dir, home, now)
         }
         (Some(r), _) => r,
         (None, Some(c)) => {
             cli_may_run(config_dir, home)?;
-            usage::poll_account(c, config_dir, home, now)
+            ask_cli(c, config_dir, home, now)
         }
         (None, None) => Err(UsageError::Spawn("no Claude Code sign-in or claude CLI found".into())),
     }
+}
+
+/// `claude -p /usage`, whose answer without limits doesn't say why. The
+/// stored sign-in it leaves behind helps: a subscription whose token is still
+/// expired wasn't renewed (offline), and one Claude Code emptied may not be
+/// renewed any more, so the account needs `/login`. Anything else stays an
+/// ordinary miss: a folder on Bedrock or an API key prints the same cost
+/// summary as a signed-out one, and works.
+fn ask_cli(claude: &Path, config_dir: &Path, home: &Path, now: DateTime<Utc>) -> Result<UsageReading, UsageError> {
+    let answer = usage::poll_account(claude, config_dir, home, now);
+    let Err(UsageError::NoUsageLines(text)) = &answer else { return answer };
+    if text.contains("using your subscription") {
+        let token = crate::oauth::read_token(config_dir, home, now.timestamp());
+        if token.is_some_and(|t| t.expired(now.timestamp())) {
+            return Err(UsageError::NotRenewed);
+        }
+    } else if crate::oauth::sign_in_emptied(config_dir, home) && !other_sign_in(config_dir) {
+        return Err(UsageError::NotLoggedIn("Claude Code emptied the stored sign-in".into()));
+    }
+    answer
+}
+
+/// The folder's settings have Claude Code use something other than the stored
+/// sign-in: a cloud provider, an API key or an `apiKeyHelper` (which empties
+/// an old expired sign-in all the same).
+fn other_sign_in(config_dir: &Path) -> bool {
+    const ENV: [&str; 5] = [
+        "CLAUDE_CODE_USE_BEDROCK",
+        "CLAUDE_CODE_USE_VERTEX",
+        "CLAUDE_CODE_USE_FOUNDRY",
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
+    ];
+    std::fs::read_to_string(config_dir.join("settings.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .is_some_and(|s| s.get("apiKeyHelper").is_some() || ENV.iter().any(|k| s["env"].get(k).is_some()))
 }
 
 /// One account's poll outcome, with where it came from.
@@ -427,6 +470,67 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    // `/usage` without limits, with stand-ins for what Claude Code 2.1.354
+    // does. A refused renewal empties the stored sign-in and prints the cost
+    // summary; unreachable, it leaves the token as it is and prints only the
+    // header.
+    #[cfg(unix)]
+    #[test]
+    fn a_sign_in_claude_code_couldnt_renew() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("cm-signed-out-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cfg = dir.join("cfg");
+        std::fs::create_dir_all(&cfg).unwrap();
+        let (creds, settings) = (cfg.join(".credentials.json"), cfg.join("settings.json"));
+        let fake = dir.join("claude");
+        let now = Utc::now();
+        const EXPIRED: &str = r#"{"claudeAiOauth":{"accessToken":"t","expiresAt":1000}}"#;
+        const EMPTIED: &str = r#"{"claudeAiOauth":{"accessToken":"","refreshToken":"","expiresAt":0}}"#;
+        const HEADER: &str = "You are currently using your subscription to power your Claude Code usage";
+        const COST: &str = "Estimated cost:        $0.0000\nTotal duration (API):  0s";
+        // One poll of a sign-in that `claude` leaves as `after`, printing `result`.
+        let ask = |before: Option<&str>, after: Option<&str>, result: &str| {
+            let _ = std::fs::remove_file(&creds);
+            if let Some(b) = before {
+                std::fs::write(&creds, b).unwrap();
+            }
+            let store = after.map(|a| format!("printf '%s' '{a}' > '{}'\n", creds.display())).unwrap_or_default();
+            let out = serde_json::json!({"is_error": false, "result": result});
+            std::fs::write(&fake, format!("#!/bin/sh\n{store}cat <<'END'\n{out}\nEND\n")).unwrap();
+            std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+            poll_idle(Some(&fake), &cfg, &dir, now).unwrap_err()
+        };
+        let ordinary = |e: UsageError| assert!(matches!(e, UsageError::NoUsageLines(_)), "{e:?}");
+        // Refused now, and refused earlier.
+        for (before, after) in [(EXPIRED, Some(EMPTIED)), (EMPTIED, None)] {
+            let e = ask(Some(before), after, COST);
+            assert!(matches!(e, UsageError::NotLoggedIn(_)), "{before} {after:?}: {e:?}");
+        }
+        // Too old for `/usage`, whatever the sign-in.
+        for before in [None, Some(EXPIRED), Some(EMPTIED)] {
+            assert_eq!(ask(before, None, "Unknown skill: usage"), UsageError::TooOld);
+        }
+        // Not renewed, but not refused either (offline): tried again on the
+        // ladder, with no claim that the account is signed out.
+        let e = ask(Some(EXPIRED), None, HEADER);
+        assert!(e == UsageError::NotRenewed && e.is_transient() && !e.is_auth(), "{e:?}");
+        // Renewed, or a sign-in only Claude Code can read: a miss like any other.
+        let renewed = EXPIRED.replace("1000", &(now.timestamp_millis() + 8 * 3600 * 1000).to_string());
+        ordinary(ask(Some(EXPIRED), Some(&renewed), HEADER));
+        ordinary(ask(None, None, HEADER));
+        // Bedrock or an API key, with no sign-in stored (they can also come
+        // from the environment) or an old one beside it, which an
+        // apiKeyHelper folder empties too.
+        ordinary(ask(None, None, COST));
+        ordinary(ask(Some(EXPIRED), None, COST));
+        for s in [r#"{"apiKeyHelper":"get-key"}"#, r#"{"env":{"CLAUDE_CODE_USE_BEDROCK":"1"}}"#] {
+            std::fs::write(&settings, s).unwrap();
+            ordinary(ask(Some(EXPIRED), Some(EMPTIED), COST));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     // A probe answer without five_hour asks the usage endpoint alone:
     // `claude -p /usage` can't tell either, and would run on every prompt.
     // With no token to ask it with, an expired one, or while it's backing
@@ -550,6 +654,27 @@ mod tests {
         // The endpoint's own answer ends it at once.
         st.record_polled(T0 + 2000, Ok(week()).into());
         assert_eq!((st.backoff.until(), st.backoff.strikes()), (None, 0));
+    }
+
+    #[test]
+    fn a_prompt_while_signed_out_starts_no_window() {
+        for session in [None, Some((30, Some(T0 - 60)))] {
+            let mut st = state(reading(session, None), T0 - 600);
+            st.record(T0, Err(UsageError::NotLoggedIn("x".into())));
+            assert_eq!(choose_source(&st, None, T0 + 60), Source::Usage, "an ended window isn't news either");
+            st.note_activity(T0 + 60);
+            assert_eq!(choose_source(&st, None, T0 + 60), Source::Usage);
+            // Signed in again: the failed prompt doesn't count, a new one does.
+            st.last_attempt_at = Some(T0 + 600);
+            st.record(T0 + 600, Ok(reading(None, None)));
+            assert_eq!(choose_source(&st, None, T0 + 660), Source::Usage);
+            st.note_activity(T0 + 700);
+            assert_eq!(choose_source(&st, None, T0 + 700), Source::Probe);
+        }
+        // The probe can't start a window that is known to be running.
+        let mut st = state(reading(Some((30, Some(T0 + 3600))), None), T0 - 600);
+        st.record(T0, Err(UsageError::NotLoggedIn("x".into())));
+        assert_eq!(choose_source(&st, None, T0 + 60), Source::Probe);
     }
 
     #[test]

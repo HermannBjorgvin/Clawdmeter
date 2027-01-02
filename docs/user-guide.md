@@ -693,10 +693,14 @@ Two sources are used per account:
   stored (the macOS Keychain, or `.credentials.json` in the account folder).
   Clawdmeter only reads that token; it never refreshes it. When it has
   expired or is refused, Clawdmeter runs `claude -p /usage` instead, which
-  renews it and sends no message. A rate-limited answer pauses that
-  account's checks until exactly when the server says, across restarts and
-  whatever asks (Refresh now included), because asking during the pause
-  makes it longer; the app shows "Usage paused by Anthropic until HH:MM".
+  renews it and sends no message. When it can't be renewed any more, the app
+  asks you to sign in: run `claude` in a terminal, then `/login`. A Claude
+  Code too old to report usage this way has to be updated. The app looks again
+  after 10, 20, then 30 minutes, when you use a signed-out account again (with
+  the hooks installed), or when you press Refresh. A rate-limited answer
+  pauses that account's checks until exactly when the server says, across
+  restarts and whatever asks (Refresh now included), because asking during the
+  pause makes it longer; the app shows "Usage paused by Anthropic until HH:MM".
   Other misses retry after 10, 20, then 30 minutes. Without any readable
   sign-in it falls back to `claude -p /usage`.
 
